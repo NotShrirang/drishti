@@ -1,0 +1,74 @@
+import jwt
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.http import JsonResponse
+
+User = get_user_model()
+
+
+class JWTAuthenticationMiddleware:
+    """Middleware for JWT authentication"""
+    
+    # Paths that don't require authentication
+    PUBLIC_PATHS = [
+        '/api/auth/login/',
+        '/admin/',
+    ]
+    
+    def __init__(self, get_response):
+        self.get_response = get_response
+    
+    def __call__(self, request):
+        # Skip non-API paths (admin, static, media, etc.)
+        if not request.path.startswith('/api/'):
+            return self.get_response(request)
+        
+        # Check if path is public
+        for path in self.PUBLIC_PATHS:
+            if request.path.startswith(path):
+                return self.get_response(request)
+        
+        # Get token from header
+        auth_header = request.headers.get('Authorization', '')
+        
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return JsonResponse(
+                {'error': 'Authentication required'},
+                status=401
+            )
+        
+        token = auth_header[7:]  # Remove 'Bearer ' prefix
+        
+        if not token:
+            return JsonResponse(
+                {'error': 'Token not provided'},
+                status=401
+            )
+        
+        try:
+            payload = jwt.decode(token, settings.SECRET_KEY, algorithms=['HS256'])
+            user = User.objects.get(id=payload['user_id'])
+            request.user = user
+            request._force_auth_user = user  # For DRF compatibility
+        except jwt.ExpiredSignatureError:
+            return JsonResponse(
+                {'error': 'Token expired'},
+                status=401
+            )
+        except jwt.InvalidTokenError:
+            return JsonResponse(
+                {'error': 'Invalid token'},
+                status=401
+            )
+        except User.DoesNotExist:
+            return JsonResponse(
+                {'error': 'User not found'},
+                status=401
+            )
+        except Exception as e:
+            return JsonResponse(
+                {'error': f'Authentication error: {str(e)}'},
+                status=401
+            )
+        
+        return self.get_response(request)

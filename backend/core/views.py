@@ -1,0 +1,1842 @@
+import os
+import re
+import jwt
+import gdown
+import zipfile
+import shutil
+import threading
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from django.conf import settings
+from django.utils import timezone
+from django.db.models import Count, Q
+from rest_framework import viewsets, status, permissions
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework.parsers import MultiPartParser, FormParser
+from PIL import Image as PILImage
+
+from .models import User, Batch, ClassLabel, Image, Annotation, Assignment, YOLOModel, AnnotatorStats
+from .serializers import (
+    UserSerializer, UserCreateSerializer, LoginSerializer,
+    BatchListSerializer, BatchDetailSerializer, BatchCreateSerializer,
+    ClassLabelSerializer, ClassLabelUpdateSerializer,
+    ImageListSerializer, ImageDetailSerializer,
+    AnnotationSerializer, AnnotationCreateSerializer,
+    AssignmentSerializer, AssignmentCreateSerializer,
+    BulkAnnotationSaveSerializer,
+    YOLOModelSerializer, YOLOModelListSerializer, VideoBatchCreateSerializer,
+    AnnotatorStatsSerializer as AnnotatorStatsSerializerNew,
+    SmartAssignmentSerializer, WorkReallocationSerializer
+)
+from .utils import (
+    get_video_files, extract_frames_from_video, 
+    run_yolo_inference_batch, get_video_info, count_frames_to_extract
+)
+import time
+
+
+# ============== Authentication ==============
+
+class LoginView(APIView):
+    """Handle user login"""
+    permission_classes = [permissions.AllowAny]
+    
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.validated_data['user']
+            
+            # Generate JWT token
+            payload = {
+                'user_id': user.id,
+                'username': user.username,
+                'role': user.role,
+                'exp': datetime.utcnow() + timedelta(days=7)
+            }
+            token = jwt.encode(payload, settings.SECRET_KEY, algorithm='HS256')
+            
+            return Response({
+                'token': token,
+                'user': UserSerializer(user).data
+            })
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class RegisterView(APIView):
+    """Handle user registration (ML Engineers only)"""
+    permission_classes = [permissions.AllowAny]
+    
+    def post(self, request):
+        # Only ML Engineers can create new users
+        if not request.user.is_authenticated:
+            return Response(
+                {'error': 'Authentication required'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        
+        if getattr(request.user, 'role', None) != 'ml_engineer':
+            return Response(
+                {'error': 'Only ML Engineers can create new users'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        serializer = UserCreateSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.save()
+            return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CurrentUserView(APIView):
+    """Get current user details"""
+    
+    def get(self, request):
+        return Response(UserSerializer(request.user).data)
+
+
+# ============== Users ==============
+
+class UserViewSet(viewsets.ModelViewSet):
+    """ViewSet for managing users"""
+    queryset = User.objects.all()
+    serializer_class = UserSerializer
+    
+    def get_serializer_class(self):
+        if self.action == 'create':
+            return UserCreateSerializer
+        return UserSerializer
+    
+    def get_queryset(self):
+        queryset = User.objects.all()
+        role = self.request.query_params.get('role')
+        if role:
+            queryset = queryset.filter(role=role)
+        return queryset
+    
+    def create(self, request):
+        """Create new user - ML Engineers only"""
+        if not request.user.is_authenticated:
+            return Response(
+                {'error': 'Authentication required'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        
+        if getattr(request.user, 'role', None) != 'ml_engineer':
+            return Response(
+                {'error': 'Only ML Engineers can create new users'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        serializer = UserCreateSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.save()
+            return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['get'])
+    def annotators(self, request):
+        """Get all data annotators with their stats and performance metrics"""
+        annotators = User.objects.filter(role='data_annotator')
+        stats = []
+        
+        for annotator in annotators:
+            assigned_images = Image.objects.filter(assigned_to=annotator)
+            completed = assigned_images.filter(
+                status__in=['annotated', 'verified', 'completed']
+            ).count()
+            
+            # Get batch info
+            batches = Batch.objects.filter(
+                images__assigned_to=annotator
+            ).distinct().values('id', 'name')
+            
+            # Get overall performance stats
+            try:
+                overall_stats = AnnotatorStats.objects.get(annotator=annotator, batch__isnull=True)
+                performance = {
+                    'avg_seconds_per_frame': round(overall_stats.avg_seconds_per_frame, 1),
+                    'avg_seconds_per_box': round(overall_stats.avg_seconds_per_box, 2),
+                    'avg_boxes_per_second': round(overall_stats.avg_boxes_per_second, 2),
+                    'total_boxes_created': overall_stats.total_boxes_created,
+                    'total_time_spent_seconds': round(overall_stats.total_time_spent_seconds, 0),
+                    'total_images_annotated': overall_stats.total_images_annotated,
+                    'last_annotation_at': overall_stats.last_annotation_at.isoformat() if overall_stats.last_annotation_at else None,
+                }
+            except AnnotatorStats.DoesNotExist:
+                performance = {
+                    'avg_seconds_per_frame': 0,
+                    'avg_seconds_per_box': 0,
+                    'avg_boxes_per_second': 0,
+                    'total_boxes_created': 0,
+                    'total_time_spent_seconds': 0,
+                    'total_images_annotated': 0,
+                    'last_annotation_at': None,
+                }
+            
+            stats.append({
+                'user': UserSerializer(annotator).data,
+                'total_assigned': assigned_images.count(),
+                'total_completed': completed,
+                'pending': assigned_images.count() - completed,
+                'batches': list(batches),
+                'performance': performance
+            })
+        
+        return Response(stats)
+
+
+# ============== Batches ==============
+
+class BatchViewSet(viewsets.ModelViewSet):
+    """ViewSet for managing batches"""
+    queryset = Batch.objects.all()
+    
+    def get_queryset(self):
+        queryset = Batch.objects.all()
+        
+        # Data annotators can only see batches where they have assigned images
+        if hasattr(self.request, 'user') and self.request.user.is_authenticated:
+            if getattr(self.request.user, 'role', None) == 'data_annotator':
+                # Get batch IDs where this user has assigned images
+                assigned_batch_ids = Image.objects.filter(
+                    assigned_to=self.request.user
+                ).values_list('batch_id', flat=True).distinct()
+                queryset = queryset.filter(id__in=assigned_batch_ids)
+        
+        return queryset
+    
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return BatchListSerializer
+        if self.action == 'create':
+            return BatchCreateSerializer
+        return BatchDetailSerializer
+    
+    def destroy(self, request, *args, **kwargs):
+        """Delete a batch and all associated files (ML Engineers only)"""
+        batch = self.get_object()
+        
+        # Only ML Engineers can delete batches
+        if not hasattr(request, 'user') or request.user.role != 'ml_engineer':
+            return Response(
+                {'error': 'Only ML Engineers can delete batches'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        # Delete the local files
+        if batch.local_path and os.path.exists(batch.local_path):
+            try:
+                shutil.rmtree(batch.local_path)
+            except Exception as e:
+                print(f"Warning: Failed to delete batch files at {batch.local_path}: {e}")
+        
+        # Also try to delete the batch folder in media/batches/{batch_id}
+        batch_media_path = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch.id))
+        if os.path.exists(batch_media_path):
+            try:
+                shutil.rmtree(batch_media_path)
+            except Exception as e:
+                print(f"Warning: Failed to delete batch media at {batch_media_path}: {e}")
+        
+        # Delete the batch (cascade will handle images, annotations, etc.)
+        batch.delete()
+        
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    
+    def create(self, request):
+        """Create a new batch from GDrive link"""
+        serializer = BatchCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        data = serializer.validated_data
+        gdrive_link = data['gdrive_link']
+        
+        # Extract GDrive ID from link
+        gdrive_id = self._extract_gdrive_id(gdrive_link)
+        if not gdrive_id:
+            return Response(
+                {'error': 'Invalid Google Drive link'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Create batch record
+        batch = Batch.objects.create(
+            name=data['name'],
+            gdrive_link=gdrive_link,
+            gdrive_id=gdrive_id,
+            local_path='',
+            downloaded_by=request.user,
+            status='pending',
+            progress_message='Initializing download...'
+        )
+        
+        # Start background download
+        class_labels = data.get('class_labels', [])
+        thread = threading.Thread(
+            target=self._process_batch_async,
+            args=(batch.id, gdrive_id, class_labels)
+        )
+        thread.daemon = True
+        thread.start()
+        
+        return Response(
+            BatchDetailSerializer(batch).data,
+            status=status.HTTP_201_CREATED
+        )
+    
+    @action(detail=False, methods=['post'])
+    def create_from_videos(self, request):
+        """Create a new batch from raw video files"""
+        serializer = VideoBatchCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        data = serializer.validated_data
+        gdrive_link = data['gdrive_link']
+        
+        # Extract GDrive ID
+        gdrive_id = self._extract_gdrive_id(gdrive_link)
+        if not gdrive_id:
+            return Response(
+                {'error': 'Invalid Google Drive link'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Validate YOLO model exists
+        try:
+            yolo_model = YOLOModel.objects.get(id=data['yolo_model_id'], is_active=True)
+        except YOLOModel.DoesNotExist:
+            return Response(
+                {'error': 'Selected YOLO model not found or not active'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Create batch record
+        batch = Batch.objects.create(
+            name=data['name'],
+            gdrive_link=gdrive_link,
+            gdrive_id=gdrive_id,
+            local_path='',
+            batch_type='raw_videos',
+            extract_every_n_frames=data.get('extract_every_n_frames', 20),
+            yolo_model=yolo_model,
+            downloaded_by=request.user,
+            status='pending',
+            progress_message='Initializing video processing...'
+        )
+        
+        # Start background processing
+        class_labels = data.get('class_labels', [])
+        thread = threading.Thread(
+            target=self._process_video_batch_async,
+            args=(batch.id, gdrive_id, yolo_model.id, class_labels)
+        )
+        thread.daemon = True
+        thread.start()
+        
+        return Response(
+            BatchDetailSerializer(batch).data,
+            status=status.HTTP_201_CREATED
+        )
+    
+    def _process_video_batch_async(self, batch_id, gdrive_id, yolo_model_id, class_labels):
+        """Process video batch with real-time progress tracking and incremental image saving"""
+        try:
+            batch = Batch.objects.get(id=batch_id)
+            yolo_model = YOLOModel.objects.get(id=yolo_model_id)
+            start_time = time.time()
+            
+            # Initialize progress tracking
+            progress = {
+                'stage': 'downloading',
+                'started_at': timezone.now().isoformat(),
+                'current_video': None,
+                'current_video_index': 0,
+                'total_frames_extracted': 0,
+                'current_frame': 0,
+                'total_frames_to_extract': 0,
+                'inference_done': 0,
+                'inference_total': 0,
+                'images_ready': 0,
+                'total_detections': 0,
+            }
+            
+            def update_progress(**kwargs):
+                """Helper to update progress and save batch"""
+                nonlocal batch, progress
+                progress.update(kwargs)
+                batch.processing_progress = progress
+                batch.save(update_fields=['processing_progress', 'progress_message', 'status', 
+                                          'total_videos', 'processed_videos', 'total_images'])
+            
+            # Step 1: Download videos
+            batch.status = 'downloading'
+            batch.progress_message = 'Downloading videos from Google Drive...'
+            update_progress(stage='downloading')
+            
+            download_path = self._download_gdrive_videos(gdrive_id, batch_id)
+            batch.local_path = download_path
+            batch.save()
+            
+            # Step 2: Analyze and split frames
+            batch.status = 'splitting_frames'
+            batch.progress_message = 'Analyzing videos...'
+            update_progress(stage='splitting_frames')
+            
+            staging_dir = os.path.join(download_path, 'staging')
+            frames_dir = os.path.join(download_path, 'frames')
+            output_dir = os.path.join(download_path, 'output')
+            
+            os.makedirs(frames_dir, exist_ok=True)
+            os.makedirs(output_dir, exist_ok=True)
+            
+            # Get all video files
+            video_files = get_video_files(staging_dir)
+            batch.total_videos = len(video_files)
+            
+            if not video_files:
+                raise Exception("No video files found in the downloaded content")
+            
+            # Calculate total frames to extract for progress estimation
+            total_frames_to_extract = count_frames_to_extract(video_files, batch.extract_every_n_frames)
+            update_progress(
+                total_frames_to_extract=total_frames_to_extract,
+                current_video_index=0
+            )
+            
+            # Extract frames from each video with real-time progress
+            all_frame_paths = []
+            total_frames_extracted = 0
+            
+            for idx, video_path in enumerate(video_files):
+                video_name = os.path.splitext(os.path.basename(video_path))[0]
+                video_info = get_video_info(video_path)
+                
+                batch.progress_message = f'Splitting: {video_name} ({idx + 1}/{len(video_files)})'
+                batch.processed_videos = idx
+                update_progress(
+                    current_video=video_name,
+                    current_video_index=idx + 1,
+                    current_frame=0,
+                    video_total_frames=video_info['total_frames']
+                )
+                
+                # Progress callback for frame extraction
+                def frame_progress_callback(current_frame, total_frames, saved_count):
+                    nonlocal total_frames_extracted
+                    batch.progress_message = f'Splitting: {video_name} - Frame {current_frame}/{total_frames}'
+                    update_progress(
+                        current_frame=current_frame,
+                        total_frames_extracted=total_frames_extracted + saved_count
+                    )
+                
+                frame_paths = extract_frames_from_video(
+                    video_path=video_path,
+                    output_dir=frames_dir,
+                    video_name=video_name,
+                    extract_every_n_frames=batch.extract_every_n_frames,
+                    progress_callback=frame_progress_callback
+                )
+                
+                all_frame_paths.extend(frame_paths)
+                total_frames_extracted += len(frame_paths)
+            
+            batch.processed_videos = len(video_files)
+            batch.progress_message = f'Extracted {total_frames_extracted} frames from {len(video_files)} videos'
+            update_progress(
+                total_frames_extracted=total_frames_extracted,
+                inference_total=total_frames_extracted
+            )
+            
+            # Step 3: Create class labels before inference
+            default_colors = [
+                '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7',
+                '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9'
+            ]
+            
+            # Create class labels from model's class names if available
+            class_label_map = {}
+            if yolo_model.class_names:
+                for class_id, class_name in enumerate(yolo_model.class_names):
+                    label, created = ClassLabel.objects.get_or_create(
+                        batch=batch,
+                        class_id=class_id,
+                        defaults={
+                            'name': class_name,
+                            'color': default_colors[class_id % len(default_colors)],
+                            'count': 0
+                        }
+                    )
+                    class_label_map[class_id] = label
+            
+            # Step 4: Run YOLO inference with incremental image saving
+            batch.status = 'inferencing'
+            batch.progress_message = 'Running YOLO inference...'
+            batch.local_path = output_dir
+            update_progress(stage='inferencing', inference_done=0)
+            
+            images_ready = 0
+            total_detections = 0
+            
+            # Progress callback for inference
+            def inference_progress_callback(current_idx, total, filename):
+                batch.progress_message = f'Inference: {filename} ({current_idx}/{total})'
+                update_progress(
+                    inference_done=current_idx,
+                    current_file=filename
+                )
+            
+            # Image callback - called for each processed image to add to DB immediately
+            def image_processed_callback(result):
+                nonlocal images_ready, total_detections, class_label_map
+                
+                # Create Image record immediately
+                image = Image.objects.create(
+                    batch=batch,
+                    filename=result['filename'],
+                    file_path=result['image_path'],
+                    annotation_path=result['annotation_path'],
+                    width=result['width'],
+                    height=result['height'],
+                    status='inferred'
+                )
+                
+                # Create annotations
+                for det in result['detections']:
+                    class_id = det['class_id']
+                    
+                    # Create class label if it doesn't exist
+                    if class_id not in class_label_map:
+                        class_name = result['class_names'].get(class_id, f'Class_{class_id}')
+                        label, created = ClassLabel.objects.get_or_create(
+                            batch=batch,
+                            class_id=class_id,
+                            defaults={
+                                'name': class_name,
+                                'color': default_colors[class_id % len(default_colors)],
+                                'count': 0
+                            }
+                        )
+                        class_label_map[class_id] = label
+                    
+                    # Create annotation
+                    Annotation.objects.create(
+                        image=image,
+                        class_label=class_label_map[class_id],
+                        x_center=det['x_center'],
+                        y_center=det['y_center'],
+                        width=det['width'],
+                        height=det['height']
+                    )
+                    
+                    # Update class label count
+                    class_label_map[class_id].count += 1
+                    class_label_map[class_id].save(update_fields=['count'])
+                    
+                    total_detections += 1
+                
+                images_ready += 1
+                batch.total_images = images_ready
+                update_progress(
+                    images_ready=images_ready,
+                    total_detections=total_detections
+                )
+            
+            # Run inference with callbacks
+            inference_results = run_yolo_inference_batch(
+                model_path=yolo_model.file_path,
+                images_dir=frames_dir,
+                output_dir=output_dir,
+                conf_threshold=0.25,
+                progress_callback=inference_progress_callback,
+                image_callback=image_processed_callback
+            )
+            
+            # Step 5: Finalize
+            batch.status = 'processing'
+            batch.progress_message = 'Finalizing batch...'
+            update_progress(stage='processing')
+            
+            # Cleanup staging and frames directories
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            shutil.rmtree(frames_dir, ignore_errors=True)
+            
+            # Calculate elapsed time
+            elapsed = time.time() - start_time
+            
+            # Done
+            batch.status = 'ready'
+            batch.progress_message = f'Batch ready! {images_ready} images, {total_detections} detections'
+            progress['stage'] = 'complete'
+            progress['elapsed_seconds'] = round(elapsed, 1)
+            batch.processing_progress = progress
+            batch.save()
+            
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            try:
+                batch = Batch.objects.get(id=batch_id)
+                batch.status = 'failed'
+                batch.error_message = str(e)
+                batch.progress_message = 'Processing failed'
+                batch.processing_progress = {
+                    **batch.processing_progress,
+                    'stage': 'failed',
+                    'error': str(e)
+                }
+                batch.save()
+            except:
+                pass
+    
+    def _download_gdrive_videos(self, gdrive_id, batch_id):
+        """Download video files or zip containing videos from GDrive - supports folders"""
+        download_dir = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch_id))
+        staging_dir = os.path.join(download_dir, 'staging')
+        os.makedirs(staging_dir, exist_ok=True)
+        
+        batch = Batch.objects.get(id=batch_id)
+        is_folder = self._is_gdrive_folder(batch.gdrive_link)
+        
+        if is_folder:
+            # Download entire folder from Google Drive
+            batch.progress_message = 'Downloading folder from Google Drive...'
+            batch.save()
+            
+            folder_url = f"https://drive.google.com/drive/folders/{gdrive_id}"
+            
+            try:
+                # Download the folder directly to staging dir
+                downloaded_files = gdown.download_folder(
+                    url=folder_url,
+                    output=staging_dir,
+                    quiet=False,
+                    use_cookies=False
+                )
+                
+                if not downloaded_files:
+                    raise Exception("Failed to download any files from Google Drive folder")
+                
+                batch.progress_message = f'Downloaded {len(downloaded_files)} files from folder'
+                batch.save()
+                
+            except Exception as e:
+                raise Exception(f"Failed to download folder from Google Drive: {str(e)}")
+            
+            return download_dir
+        else:
+            # Download as single file
+            url = f"https://drive.google.com/uc?id={gdrive_id}"
+            
+            batch.progress_message = 'Downloading from Google Drive...'
+            batch.save()
+            
+            # First try to download as a single file
+            temp_path = os.path.join(download_dir, 'temp_download')
+            gdown.download(url, temp_path, quiet=False, fuzzy=True)
+            
+            if not os.path.exists(temp_path):
+                raise Exception("Failed to download from Google Drive")
+            
+            # Check if it's a zip file
+            try:
+                with zipfile.ZipFile(temp_path, 'r') as zip_ref:
+                    batch.status = 'extracting'
+                    batch.progress_message = 'Extracting zip file...'
+                    batch.save()
+                    zip_ref.extractall(staging_dir)
+                os.remove(temp_path)
+            except zipfile.BadZipFile:
+                # Not a zip, check if it's a video file
+                video_extensions = ['.mp4', '.avi', '.mov', '.mkv', '.flv', '.wmv', '.webm']
+                # Try to detect file type
+                detected_ext = None
+                for ext in video_extensions:
+                    # Simple check - in production you'd use magic numbers
+                    if temp_path.lower().endswith(ext):
+                        detected_ext = ext
+                        break
+                
+                if detected_ext is None:
+                    # Default to mp4
+                    detected_ext = '.mp4'
+                
+                # Move to staging with proper extension
+                video_path = os.path.join(staging_dir, f'video{detected_ext}')
+                shutil.move(temp_path, video_path)
+            
+            return download_dir
+    
+    def _process_batch_async(self, batch_id, gdrive_id, class_labels):
+        """Process batch download and extraction in background"""
+        try:
+            batch = Batch.objects.get(id=batch_id)
+            
+            # Update status to downloading
+            batch.status = 'downloading'
+            batch.progress_message = 'Downloading zip file from Google Drive...'
+            batch.save()
+            
+            # Download from GDrive
+            download_path = self._download_gdrive(gdrive_id, batch_id)
+            batch.local_path = download_path
+            batch.save()
+            
+            # Update status to processing
+            batch.status = 'processing'
+            batch.progress_message = 'Processing images and annotations...'
+            batch.save()
+            
+            # Process images and annotations
+            self._process_batch(batch, class_labels)
+            
+            # Done
+            batch.status = 'ready'
+            batch.progress_message = 'Batch ready for annotation'
+            batch.save()
+            
+        except Exception as e:
+            try:
+                batch = Batch.objects.get(id=batch_id)
+                batch.status = 'failed'
+                batch.error_message = str(e)
+                batch.progress_message = 'Download failed'
+                batch.save()
+            except:
+                pass
+    
+    def _extract_gdrive_id(self, link):
+        """Extract GDrive file/folder ID from various link formats"""
+        patterns = [
+            r'drive\.google\.com/drive/folders/([a-zA-Z0-9_-]+)',
+            r'drive\.google\.com/file/d/([a-zA-Z0-9_-]+)',
+            r'drive\.google\.com/open\?id=([a-zA-Z0-9_-]+)',
+            r'id=([a-zA-Z0-9_-]+)',
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, link)
+            if match:
+                return match.group(1)
+        return None
+    
+    def _is_gdrive_folder(self, link):
+        """Check if the GDrive link is for a folder"""
+        folder_patterns = [
+            r'drive\.google\.com/drive/folders/',
+            r'drive\.google\.com/drive/u/\d+/folders/',
+        ]
+        for pattern in folder_patterns:
+            if re.search(pattern, link):
+                return True
+        return False
+    
+    def _download_gdrive(self, gdrive_id, batch_id):
+        """Download from GDrive - supports both folders and zip files"""
+        download_dir = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch_id))
+        os.makedirs(download_dir, exist_ok=True)
+        
+        batch = Batch.objects.get(id=batch_id)
+        is_folder = self._is_gdrive_folder(batch.gdrive_link)
+        
+        if is_folder:
+            # Download entire folder from Google Drive
+            batch.progress_message = 'Downloading folder from Google Drive...'
+            batch.save()
+            
+            folder_url = f"https://drive.google.com/drive/folders/{gdrive_id}"
+            
+            try:
+                # Download the folder - gdown.download_folder returns list of downloaded files
+                downloaded_files = gdown.download_folder(
+                    url=folder_url,
+                    output=download_dir,
+                    quiet=False,
+                    use_cookies=False
+                )
+                
+                if not downloaded_files:
+                    raise Exception("Failed to download any files from Google Drive folder")
+                
+                batch.progress_message = f'Downloaded {len(downloaded_files)} files from folder'
+                batch.save()
+                
+            except Exception as e:
+                raise Exception(f"Failed to download folder from Google Drive: {str(e)}")
+            
+            batch.progress_message = 'Download complete'
+            batch.save()
+            
+            return download_dir
+        else:
+            # Download as file (zip or other)
+            url = f"https://drive.google.com/uc?id={gdrive_id}"
+            temp_path = os.path.join(download_dir, 'temp_download')
+            
+            batch.progress_message = 'Downloading file from Google Drive...'
+            batch.save()
+            
+            # Download the file
+            gdown.download(url, temp_path, quiet=False, fuzzy=True)
+            
+            if not os.path.exists(temp_path):
+                raise Exception("Failed to download file from Google Drive")
+            
+            # Check if it's a zip file
+            try:
+                with zipfile.ZipFile(temp_path, 'r') as zip_ref:
+                    # Update status to extracting
+                    batch.status = 'extracting'
+                    batch.progress_message = 'Extracting zip file...'
+                    batch.save()
+                    
+                    # Get list of files
+                    file_list = zip_ref.namelist()
+                    total_files = len(file_list)
+                    
+                    batch.progress_message = f'Extracting {total_files} files...'
+                    batch.save()
+                    
+                    zip_ref.extractall(download_dir)
+                
+                # Remove zip file after extraction
+                os.remove(temp_path)
+                
+            except zipfile.BadZipFile:
+                # Not a zip file - could be a single image or other file
+                # Try to detect file type and handle appropriately
+                batch.progress_message = 'Processing downloaded file...'
+                batch.save()
+                
+                # Check for image files
+                image_extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.webp']
+                detected_ext = None
+                
+                # Try to determine file type from header/content
+                try:
+                    from PIL import Image as PILImageCheck
+                    with PILImageCheck.open(temp_path) as img:
+                        format_to_ext = {'JPEG': '.jpg', 'PNG': '.png', 'BMP': '.bmp', 'WEBP': '.webp'}
+                        detected_ext = format_to_ext.get(img.format, '.jpg')
+                except:
+                    # Not an image, leave as is
+                    pass
+                
+                if detected_ext:
+                    # Move to proper location with correct extension
+                    final_path = os.path.join(download_dir, f'image{detected_ext}')
+                    shutil.move(temp_path, final_path)
+                else:
+                    # Move to download dir with original name if we can't detect
+                    final_path = os.path.join(download_dir, 'downloaded_file')
+                    shutil.move(temp_path, final_path)
+            
+            batch.progress_message = 'Download complete'
+            batch.save()
+            
+            return download_dir
+    
+    def _process_batch(self, batch, provided_labels):
+        """Process downloaded images and annotations"""
+        batch_path = Path(batch.local_path)
+        
+        # Find all image files
+        image_extensions = {'.jpg', '.jpeg', '.png', '.bmp', '.webp'}
+        image_files = []
+        
+        for file in batch_path.rglob('*'):
+            if file.suffix.lower() in image_extensions:
+                image_files.append(file)
+        
+        # Track class distribution
+        class_counts = {}
+        
+        for img_file in image_files:
+            # Get image dimensions
+            try:
+                with PILImage.open(img_file) as img:
+                    width, height = img.size
+            except Exception:
+                width, height = 0, 0
+            
+            # Create image record
+            image = Image.objects.create(
+                batch=batch,
+                filename=img_file.name,
+                file_path=str(img_file),
+                width=width,
+                height=height,
+                status='inferred'
+            )
+            
+            # Look for annotation file
+            annotation_file = img_file.with_suffix('.txt')
+            if annotation_file.exists():
+                image.annotation_path = str(annotation_file)
+                image.save()
+                
+                # Parse annotations and count classes
+                with open(annotation_file, 'r') as f:
+                    for line in f:
+                        parts = line.strip().split()
+                        if len(parts) >= 5:
+                            class_id = int(parts[0])
+                            class_counts[class_id] = class_counts.get(class_id, 0) + 1
+        
+        batch.total_images = len(image_files)
+        batch.save()
+        
+        # Create class labels
+        default_colors = [
+            '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7',
+            '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9'
+        ]
+        
+        # Use provided labels or create defaults
+        label_map = {l['class_id']: l for l in provided_labels} if provided_labels else {}
+        
+        for class_id, count in sorted(class_counts.items()):
+            label_info = label_map.get(class_id, {})
+            ClassLabel.objects.create(
+                batch=batch,
+                class_id=class_id,
+                name=label_info.get('name', f'Class_{class_id}'),
+                color=label_info.get('color', default_colors[class_id % len(default_colors)]),
+                count=count
+            )
+        
+        # Load annotations into database
+        self._load_annotations(batch)
+    
+    def _load_annotations(self, batch):
+        """Load existing annotations from txt files into database"""
+        for image in batch.images.all():
+            if not image.annotation_path or not os.path.exists(image.annotation_path):
+                continue
+            
+            with open(image.annotation_path, 'r') as f:
+                for line in f:
+                    parts = line.strip().split()
+                    if len(parts) >= 5:
+                        class_id = int(parts[0])
+                        x_center = float(parts[1])
+                        y_center = float(parts[2])
+                        width = float(parts[3])
+                        height = float(parts[4])
+                        
+                        try:
+                            class_label = ClassLabel.objects.get(batch=batch, class_id=class_id)
+                            Annotation.objects.create(
+                                image=image,
+                                class_label=class_label,
+                                x_center=x_center,
+                                y_center=y_center,
+                                width=width,
+                                height=height
+                            )
+                        except ClassLabel.DoesNotExist:
+                            pass
+    
+    @action(detail=True, methods=['post'])
+    def update_labels(self, request, pk=None):
+        """Update class labels for a batch"""
+        batch = self.get_object()
+        serializer = ClassLabelUpdateSerializer(data=request.data)
+        
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        for label_data in serializer.validated_data['labels']:
+            ClassLabel.objects.filter(
+                batch=batch,
+                class_id=label_data['class_id']
+            ).update(
+                name=label_data.get('name', f"Class_{label_data['class_id']}"),
+                color=label_data.get('color', '#00FF00')
+            )
+        
+        return Response(BatchDetailSerializer(batch).data)
+    
+    @action(detail=True, methods=['post'])
+    def mark_completed(self, request, pk=None):
+        """Mark batch as completed"""
+        batch = self.get_object()
+        batch.status = 'completed'
+        batch.save()
+        return Response(BatchDetailSerializer(batch).data)
+    
+    @action(detail=True, methods=['get'])
+    def download_status(self, request, pk=None):
+        """Get download/processing status for polling with detailed progress"""
+        batch = self.get_object()
+        
+        # Get processing progress or empty dict
+        progress = batch.processing_progress or {}
+        
+        return Response({
+            'id': batch.id,
+            'name': batch.name,
+            'status': batch.status,
+            'batch_type': batch.batch_type,
+            'progress_message': batch.progress_message,
+            'error_message': batch.error_message,
+            'total_images': batch.total_images,
+            'total_videos': batch.total_videos,
+            'processed_videos': batch.processed_videos,
+            # Detailed progress for video batches
+            'progress': {
+                'stage': progress.get('stage', batch.status),
+                'current_video': progress.get('current_video'),
+                'current_video_index': progress.get('current_video_index', 0),
+                'total_frames_extracted': progress.get('total_frames_extracted', 0),
+                'total_frames_to_extract': progress.get('total_frames_to_extract', 0),
+                'current_frame': progress.get('current_frame', 0),
+                'inference_done': progress.get('inference_done', 0),
+                'inference_total': progress.get('inference_total', 0),
+                'images_ready': progress.get('images_ready', 0),
+                'total_detections': progress.get('total_detections', 0),
+                'current_file': progress.get('current_file'),
+                'started_at': progress.get('started_at'),
+                'elapsed_seconds': progress.get('elapsed_seconds'),
+            }
+        })
+    
+    @action(detail=True, methods=['get'])
+    def images(self, request, pk=None):
+        """Get images in a batch with pagination"""
+        batch = self.get_object()
+        images = batch.images.all().order_by('id')
+        
+        # Data annotators can only see their assigned images
+        if request.user.role == 'data_annotator':
+            images = images.filter(assigned_to=request.user)
+        
+        # Filter by status
+        status_filter = request.query_params.get('status')
+        if status_filter:
+            images = images.filter(status=status_filter)
+        
+        # Filter by assigned_to (for admins filtering)
+        assigned_to = request.query_params.get('assigned_to')
+        if assigned_to and request.user.role != 'data_annotator':
+            images = images.filter(assigned_to_id=assigned_to)
+        
+        # Pagination parameters
+        page = int(request.query_params.get('page', 1))
+        page_size = int(request.query_params.get('page_size', 20))
+        
+        # Calculate pagination
+        total_count = images.count()
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        
+        paginated_images = images[start_idx:end_idx]
+        
+        return Response({
+            'results': ImageListSerializer(paginated_images, many=True).data,
+            'total_count': total_count,
+            'page': page,
+            'page_size': page_size,
+            'has_next': end_idx < total_count,
+            'has_previous': page > 1,
+        })
+    
+    @action(detail=True, methods=['get'])
+    def stats(self, request, pk=None):
+        """Get batch statistics with annotator performance metrics"""
+        batch = self.get_object()
+        
+        # Get images queryset - filter for data annotators
+        images = batch.images.all()
+        if request.user.role == 'data_annotator':
+            images = images.filter(assigned_to=request.user)
+        
+        status_counts = images.values('status').annotate(count=Count('status'))
+        
+        # Annotator stats only for admins
+        annotator_stats = []
+        annotator_speeds = {}
+        if request.user.role != 'data_annotator':
+            # Get basic assignment stats
+            raw_stats = batch.images.exclude(
+                assigned_to__isnull=True
+            ).values(
+                'assigned_to__id', 'assigned_to__username', 'assigned_to__first_name'
+            ).annotate(
+                total=Count('id'),
+                completed=Count('id', filter=Q(status__in=['annotated', 'verified', 'completed'])),
+                pending=Count('id', filter=Q(status__in=['inferred', 'being_annotated']))
+            )
+            
+            # Get performance stats for each annotator in this batch
+            for stat in raw_stats:
+                annotator_id = stat['assigned_to__id']
+                
+                # Get batch-specific speed stats
+                try:
+                    perf_stats = AnnotatorStats.objects.get(
+                        annotator_id=annotator_id,
+                        batch=batch
+                    )
+                    speed_info = {
+                        'avg_seconds_per_frame': round(perf_stats.avg_seconds_per_frame, 1),
+                        'avg_seconds_per_box': round(perf_stats.avg_seconds_per_box, 2),
+                        'avg_boxes_per_second': round(perf_stats.avg_boxes_per_second, 2),
+                        'total_boxes_created': perf_stats.total_boxes_created,
+                        'total_time_spent_seconds': round(perf_stats.total_time_spent_seconds, 0),
+                        'last_annotation_at': perf_stats.last_annotation_at.isoformat() if perf_stats.last_annotation_at else None,
+                    }
+                except AnnotatorStats.DoesNotExist:
+                    speed_info = {
+                        'avg_seconds_per_frame': 0,
+                        'avg_seconds_per_box': 0,
+                        'avg_boxes_per_second': 0,
+                        'total_boxes_created': 0,
+                        'total_time_spent_seconds': 0,
+                        'last_annotation_at': None,
+                    }
+                
+                annotator_speeds[annotator_id] = speed_info
+                
+                # Add to annotator_stats list
+                annotator_stats.append({
+                    **stat,
+                    'speed': speed_info
+                })
+            
+            # Sort by completion percentage (slowest first for load balancing visibility)
+            annotator_stats = sorted(
+                annotator_stats,
+                key=lambda x: (x['completed'] / x['total'] if x['total'] > 0 else 0)
+            )
+        
+        # Calculate counts for the user
+        total_images = images.count()
+        annotated_images = images.filter(status__in=['annotated', 'verified', 'completed']).count()
+        
+        # Check if load balancing is recommended (one annotator way behind)
+        load_balance_suggestions = []
+        if len(annotator_stats) >= 2:
+            completion_rates = []
+            for stat in annotator_stats:
+                rate = stat['completed'] / stat['total'] if stat['total'] > 0 else 0
+                completion_rates.append({
+                    'annotator_id': stat['assigned_to__id'],
+                    'annotator_name': stat['assigned_to__username'],
+                    'completion_rate': rate,
+                    'pending': stat['pending'],
+                    'completed': stat['completed'],
+                    'total': stat['total'],
+                })
+            
+            # Find annotators who are done or almost done (>90%)
+            fast_annotators = [a for a in completion_rates if a['completion_rate'] >= 0.9]
+            slow_annotators = [a for a in completion_rates if a['completion_rate'] < 0.5 and a['pending'] > 5]
+            
+            for fast in fast_annotators:
+                for slow in slow_annotators:
+                    if slow['pending'] > 5:
+                        suggested_transfer = min(slow['pending'] // 2, 20)  # Max 20 at a time
+                        load_balance_suggestions.append({
+                            'from_annotator_id': slow['annotator_id'],
+                            'from_annotator_name': slow['annotator_name'],
+                            'to_annotator_id': fast['annotator_id'],
+                            'to_annotator_name': fast['annotator_name'],
+                            'suggested_count': suggested_transfer,
+                            'reason': f"{fast['annotator_name']} is {int(fast['completion_rate']*100)}% done, {slow['annotator_name']} has {slow['pending']} pending"
+                        })
+        
+        return Response({
+            'batch': BatchDetailSerializer(batch).data,
+            'status_distribution': {item['status']: item['count'] for item in status_counts},
+            'annotator_progress': annotator_stats,
+            'load_balance_suggestions': load_balance_suggestions,
+            'user_counts': {
+                'total_images': total_images,
+                'annotated_images': annotated_images,
+                'pending_images': total_images - annotated_images,
+            }
+        })
+
+
+# ============== Images ==============
+
+class ImageViewSet(viewsets.ModelViewSet):
+    """ViewSet for managing images"""
+    queryset = Image.objects.all()
+    
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return ImageListSerializer
+        return ImageDetailSerializer
+    
+    def get_queryset(self):
+        queryset = Image.objects.all()
+        
+        # Data annotators can only see their assigned images
+        if hasattr(self.request, 'user') and self.request.user.is_authenticated:
+            if getattr(self.request.user, 'role', None) == 'data_annotator':
+                queryset = queryset.filter(assigned_to=self.request.user)
+        
+        # Filter by batch
+        batch_id = self.request.query_params.get('batch')
+        if batch_id:
+            queryset = queryset.filter(batch_id=batch_id)
+        
+        # Filter for current user's assigned images (for admins filtering)
+        if self.request.query_params.get('my_assigned') == 'true':
+            queryset = queryset.filter(assigned_to=self.request.user)
+        
+        # Filter by status
+        status_filter = self.request.query_params.get('status')
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        
+        return queryset
+    
+    @action(detail=True, methods=['get'])
+    def serve(self, request, pk=None):
+        """Serve the actual image file"""
+        image = self.get_object()
+        
+        # Check if user has access - data annotators can only view assigned images
+        user = request.user
+        user_role = getattr(user, 'role', None)
+        if user_role == 'data_annotator' and image.assigned_to != user:
+            return Response(
+                {'error': 'Access denied'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        from django.http import FileResponse
+        return FileResponse(open(image.file_path, 'rb'))
+    
+    @action(detail=True, methods=['post'])
+    def save_annotations(self, request, pk=None):
+        """Save annotations for an image"""
+        image = self.get_object()
+        serializer = BulkAnnotationSaveSerializer(data=request.data)
+        
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        data = serializer.validated_data
+        
+        # Get time spent from request (frontend tracks this)
+        # This is the total time spent on the image in this session
+        time_spent_seconds = float(request.data.get('time_spent_seconds', 0))
+        
+        # Check if this is the first time this image is being annotated
+        # (for status/user tracking)
+        is_first_annotation = image.status in ['inferred', 'being_annotated']
+        
+        # Check if stats have been recorded for this image (to avoid double-counting)
+        should_record_stats = not image.stats_recorded and time_spent_seconds > 0
+        
+        # Clear existing annotations
+        image.annotations.all().delete()
+        
+        # Create new annotations
+        boxes_count = 0
+        for ann_data in data['annotations']:
+            Annotation.objects.create(
+                image=image,
+                class_label_id=ann_data['class_label_id'],
+                x_center=ann_data['x_center'],
+                y_center=ann_data['y_center'],
+                width=ann_data['width'],
+                height=ann_data['height'],
+                created_by=request.user
+            )
+            boxes_count += 1
+        
+        # Update image status
+        new_status = data.get('status', 'annotated')
+        old_status = image.status
+        image.status = new_status
+        if new_status == 'annotated' and old_status != 'annotated':
+            image.annotated_by = request.user
+            image.annotated_at = timezone.now()
+        
+        # Mark stats as recorded if we're about to record them
+        if should_record_stats:
+            image.stats_recorded = True
+        
+        image.save()
+        
+        # Update user stats - only on first annotation
+        if is_first_annotation:
+            request.user.total_annotations += 1
+            request.user.save()
+        
+        # Update batch stats
+        batch = image.batch
+        batch.annotated_images = batch.images.filter(
+            status__in=['annotated', 'verified', 'completed']
+        ).count()
+        batch.save()
+        
+        # Update annotator performance stats
+        # Only record stats once per image (when time_spent_seconds > 0 and stats not yet recorded)
+        if should_record_stats:
+            # Batch-specific stats
+            batch_stats, _ = AnnotatorStats.objects.get_or_create(
+                annotator=request.user,
+                batch=batch
+            )
+            batch_stats.total_images_annotated += 1
+            batch_stats.total_boxes_created += boxes_count
+            batch_stats.total_time_spent_seconds += time_spent_seconds
+            
+            # Recompute averages
+            if batch_stats.total_images_annotated > 0:
+                batch_stats.avg_seconds_per_frame = batch_stats.total_time_spent_seconds / batch_stats.total_images_annotated
+            if batch_stats.total_time_spent_seconds > 0:
+                batch_stats.avg_boxes_per_second = batch_stats.total_boxes_created / batch_stats.total_time_spent_seconds
+            if batch_stats.total_boxes_created > 0:
+                batch_stats.avg_seconds_per_box = batch_stats.total_time_spent_seconds / batch_stats.total_boxes_created
+            
+            batch_stats.last_annotation_at = timezone.now()
+            batch_stats.save()
+            
+            # Overall stats (no batch)
+            overall_stats, _ = AnnotatorStats.objects.get_or_create(
+                annotator=request.user,
+                batch=None
+            )
+            overall_stats.total_images_annotated += 1
+            overall_stats.total_boxes_created += boxes_count
+            overall_stats.total_time_spent_seconds += time_spent_seconds
+            
+            # Recompute averages
+            if overall_stats.total_images_annotated > 0:
+                overall_stats.avg_seconds_per_frame = overall_stats.total_time_spent_seconds / overall_stats.total_images_annotated
+            if overall_stats.total_time_spent_seconds > 0:
+                overall_stats.avg_boxes_per_second = overall_stats.total_boxes_created / overall_stats.total_time_spent_seconds
+            if overall_stats.total_boxes_created > 0:
+                overall_stats.avg_seconds_per_box = overall_stats.total_time_spent_seconds / overall_stats.total_boxes_created
+            
+            overall_stats.last_annotation_at = timezone.now()
+            overall_stats.save()
+        
+        # Save to txt file
+        self._save_to_txt(image)
+        
+        return Response(ImageDetailSerializer(image).data)
+    
+    def _save_to_txt(self, image):
+        """Save annotations to YOLO format txt file"""
+        if not image.annotation_path:
+            image.annotation_path = image.file_path.rsplit('.', 1)[0] + '.txt'
+            image.save()
+        
+        with open(image.annotation_path, 'w') as f:
+            for ann in image.annotations.all():
+                f.write(f"{ann.class_label.class_id} {ann.x_center} {ann.y_center} {ann.width} {ann.height}\n")
+    
+    @action(detail=True, methods=['post'])
+    def update_status(self, request, pk=None):
+        """Update image status"""
+        image = self.get_object()
+        new_status = request.data.get('status')
+        
+        valid_statuses = ['inferred', 'being_annotated', 'annotated', 'verified', 'completed']
+        if new_status not in valid_statuses:
+            return Response(
+                {'error': f'Invalid status. Must be one of: {valid_statuses}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        image.status = new_status
+        
+        if new_status == 'verified':
+            image.verified_by = request.user
+            image.verified_at = timezone.now()
+        
+        image.save()
+        
+        # Update batch stats
+        self._update_batch_stats(image.batch)
+        
+        return Response(ImageDetailSerializer(image).data)
+    
+    def _update_batch_stats(self, batch):
+        """Update batch statistics"""
+        batch.annotated_images = batch.images.filter(
+            status__in=['annotated', 'verified', 'completed']
+        ).count()
+        batch.verified_images = batch.images.filter(
+            status__in=['verified', 'completed']
+        ).count()
+        batch.completed_images = batch.images.filter(status='completed').count()
+        batch.save()
+    
+    @action(detail=False, methods=['get'])
+    def my_work(self, request):
+        """Get current user's assigned work"""
+        user = request.user
+        
+        assigned = Image.objects.filter(assigned_to=user)
+        pending = assigned.filter(status__in=['inferred', 'being_annotated'])
+        completed = assigned.filter(status__in=['annotated', 'verified', 'completed'])
+        
+        # Group by batch
+        batches = Batch.objects.filter(images__assigned_to=user).distinct()
+        batch_stats = []
+        
+        for batch in batches:
+            batch_images = assigned.filter(batch=batch)
+            batch_stats.append({
+                'batch': BatchListSerializer(batch).data,
+                'total': batch_images.count(),
+                'pending': batch_images.filter(status__in=['inferred', 'being_annotated']).count(),
+                'completed': batch_images.filter(status__in=['annotated', 'verified', 'completed']).count()
+            })
+        
+        return Response({
+            'total_assigned': assigned.count(),
+            'pending': pending.count(),
+            'completed': completed.count(),
+            'batches': batch_stats
+        })
+
+
+# ============== Assignments ==============
+
+class AssignmentViewSet(viewsets.ModelViewSet):
+    """ViewSet for managing image assignments"""
+    queryset = Assignment.objects.all()
+    serializer_class = AssignmentSerializer
+    
+    def create(self, request):
+        """Create new assignment (assign images to annotator)"""
+        serializer = AssignmentCreateSerializer(data=request.data)
+        
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        data = serializer.validated_data
+        
+        try:
+            batch = Batch.objects.get(id=data['batch_id'])
+            annotator = User.objects.get(id=data['annotator_id'], role='data_annotator')
+        except (Batch.DoesNotExist, User.DoesNotExist) as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Update images
+        Image.objects.filter(
+            id__in=data['image_ids'],
+            batch=batch
+        ).update(
+            assigned_to=annotator,
+            assigned_at=timezone.now()
+        )
+        
+        # Create assignment record
+        assignment = Assignment.objects.create(
+            batch=batch,
+            annotator=annotator,
+            assigned_by=request.user,
+            image_ids=data['image_ids'],
+            total_assigned=len(data['image_ids'])
+        )
+        
+        # Update batch status
+        if batch.status == 'ready':
+            batch.status = 'in_progress'
+            batch.save()
+        
+        return Response(
+            AssignmentSerializer(assignment).data,
+            status=status.HTTP_201_CREATED
+        )
+    
+    @action(detail=False, methods=['get'])
+    def by_batch(self, request):
+        """Get assignments for a specific batch"""
+        batch_id = request.query_params.get('batch_id')
+        if not batch_id:
+            return Response(
+                {'error': 'batch_id is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        assignments = Assignment.objects.filter(batch_id=batch_id)
+        return Response(AssignmentSerializer(assignments, many=True).data)
+    
+    @action(detail=False, methods=['post'])
+    def smart_assign(self, request):
+        """Smart image assignment with various distribution algorithms"""
+        serializer = SmartAssignmentSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        data = serializer.validated_data
+        
+        try:
+            batch = Batch.objects.get(id=data['batch_id'])
+        except Batch.DoesNotExist:
+            return Response({'error': 'Batch not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        # Get images to assign
+        if 'image_ids' in data and data['image_ids']:
+            images = Image.objects.filter(id__in=data['image_ids'], batch=batch)
+        else:
+            # Get all unassigned images
+            images = Image.objects.filter(batch=batch, assigned_to__isnull=True)
+        
+        image_ids = list(images.values_list('id', flat=True))
+        total_images = len(image_ids)
+        
+        if total_images == 0:
+            return Response({'error': 'No images available for assignment'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        mode = data['distribution_mode']
+        allocations = data.get('annotator_allocations', [])
+        
+        # Build assignment plan based on mode
+        assignment_plan = []  # List of (annotator_id, [image_ids])
+        
+        if mode == 'equal':
+            # Divide equally among all provided annotators
+            if not allocations:
+                return Response({'error': 'Provide annotator_allocations for equal distribution'}, status=status.HTTP_400_BAD_REQUEST)
+            
+            annotator_ids = [a['annotator_id'] for a in allocations]
+            per_annotator = total_images // len(annotator_ids)
+            remainder = total_images % len(annotator_ids)
+            
+            idx = 0
+            for i, annotator_id in enumerate(annotator_ids):
+                count = per_annotator + (1 if i < remainder else 0)
+                assignment_plan.append((annotator_id, image_ids[idx:idx+count]))
+                idx += count
+        
+        elif mode == 'fixed_count':
+            # Fixed count per annotator
+            count = data.get('count_per_annotator', 10)
+            annotator_ids = [a['annotator_id'] for a in allocations]
+            
+            idx = 0
+            for annotator_id in annotator_ids:
+                if idx >= total_images:
+                    break
+                end_idx = min(idx + count, total_images)
+                assignment_plan.append((annotator_id, image_ids[idx:end_idx]))
+                idx = end_idx
+        
+        elif mode == 'percentage':
+            # By percentage
+            idx = 0
+            for allocation in allocations:
+                annotator_id = allocation['annotator_id']
+                percentage = allocation.get('percentage', 0)
+                count = int(total_images * percentage / 100)
+                if count > 0 and idx < total_images:
+                    end_idx = min(idx + count, total_images)
+                    assignment_plan.append((annotator_id, image_ids[idx:end_idx]))
+                    idx = end_idx
+            
+            # Assign remaining to last annotator
+            if idx < total_images and allocations:
+                last_annotator = allocations[-1]['annotator_id']
+                if assignment_plan and assignment_plan[-1][0] == last_annotator:
+                    old_ids = assignment_plan[-1][1]
+                    assignment_plan[-1] = (last_annotator, old_ids + image_ids[idx:])
+                else:
+                    assignment_plan.append((last_annotator, image_ids[idx:]))
+        
+        elif mode == 'speed_based':
+            # Distribute based on annotator speeds (faster annotators get more)
+            annotator_ids = [a['annotator_id'] for a in allocations]
+            
+            # Get speeds for each annotator
+            speeds = {}
+            for annotator_id in annotator_ids:
+                try:
+                    stats = AnnotatorStats.objects.get(annotator_id=annotator_id, batch=batch)
+                    # Use boxes per second as speed metric (higher is faster)
+                    speeds[annotator_id] = max(stats.avg_boxes_per_second, 0.01)
+                except AnnotatorStats.DoesNotExist:
+                    # Default speed for new annotators
+                    speeds[annotator_id] = 0.1
+            
+            total_speed = sum(speeds.values())
+            idx = 0
+            for annotator_id in annotator_ids:
+                proportion = speeds[annotator_id] / total_speed
+                count = int(total_images * proportion)
+                if count > 0 and idx < total_images:
+                    end_idx = min(idx + count, total_images)
+                    assignment_plan.append((annotator_id, image_ids[idx:end_idx]))
+                    idx = end_idx
+            
+            # Assign remainder to fastest
+            if idx < total_images:
+                fastest = max(speeds, key=speeds.get)
+                if assignment_plan:
+                    for i, (aid, ids) in enumerate(assignment_plan):
+                        if aid == fastest:
+                            assignment_plan[i] = (aid, ids + image_ids[idx:])
+                            break
+                else:
+                    assignment_plan.append((fastest, image_ids[idx:]))
+        
+        elif mode == 'round_robin':
+            # Round robin distribution
+            annotator_ids = [a['annotator_id'] for a in allocations]
+            annotator_images = {aid: [] for aid in annotator_ids}
+            
+            for i, img_id in enumerate(image_ids):
+                annotator_id = annotator_ids[i % len(annotator_ids)]
+                annotator_images[annotator_id].append(img_id)
+            
+            for annotator_id, imgs in annotator_images.items():
+                if imgs:
+                    assignment_plan.append((annotator_id, imgs))
+        
+        # Execute assignments
+        results = []
+        for annotator_id, assigned_ids in assignment_plan:
+            if not assigned_ids:
+                continue
+                
+            try:
+                annotator = User.objects.get(id=annotator_id, role='data_annotator')
+            except User.DoesNotExist:
+                continue
+            
+            # Update images
+            Image.objects.filter(id__in=assigned_ids).update(
+                assigned_to=annotator,
+                assigned_at=timezone.now()
+            )
+            
+            # Create assignment record
+            assignment = Assignment.objects.create(
+                batch=batch,
+                annotator=annotator,
+                assigned_by=request.user,
+                image_ids=assigned_ids,
+                total_assigned=len(assigned_ids)
+            )
+            
+            results.append({
+                'annotator_id': annotator_id,
+                'annotator_name': annotator.username,
+                'assigned_count': len(assigned_ids)
+            })
+        
+        # Update batch status
+        if batch.status == 'ready':
+            batch.status = 'in_progress'
+            batch.save()
+        
+        return Response({
+            'success': True,
+            'distribution_mode': mode,
+            'total_assigned': sum(len(ids) for _, ids in assignment_plan),
+            'assignments': results
+        })
+    
+    @action(detail=False, methods=['post'])
+    def reallocate_work(self, request):
+        """Reallocate pending work from one annotator to another (load balancing)"""
+        serializer = WorkReallocationSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        data = serializer.validated_data
+        
+        try:
+            batch = Batch.objects.get(id=data['batch_id'])
+            from_annotator = User.objects.get(id=data['from_annotator_id'])
+            to_annotator = User.objects.get(id=data['to_annotator_id'], role='data_annotator')
+        except (Batch.DoesNotExist, User.DoesNotExist) as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Get pending images from source annotator
+        images_query = Image.objects.filter(
+            batch=batch,
+            assigned_to=from_annotator
+        )
+        
+        if data.get('only_pending', True):
+            images_query = images_query.filter(status__in=['inferred', 'being_annotated'])
+        
+        # Limit to requested count
+        images_to_transfer = list(images_query.values_list('id', flat=True)[:data['image_count']])
+        
+        if not images_to_transfer:
+            return Response({'error': 'No eligible images to transfer'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Transfer images
+        Image.objects.filter(id__in=images_to_transfer).update(
+            assigned_to=to_annotator,
+            assigned_at=timezone.now()
+        )
+        
+        # Create assignment record
+        Assignment.objects.create(
+            batch=batch,
+            annotator=to_annotator,
+            assigned_by=request.user,
+            image_ids=images_to_transfer,
+            total_assigned=len(images_to_transfer)
+        )
+        
+        return Response({
+            'success': True,
+            'transferred_count': len(images_to_transfer),
+            'from_annotator': from_annotator.username,
+            'to_annotator': to_annotator.username
+        })
+
+
+# ============== Annotations ==============
+
+class AnnotationViewSet(viewsets.ModelViewSet):
+    """ViewSet for managing individual annotations"""
+    queryset = Annotation.objects.all()
+    serializer_class = AnnotationSerializer
+    
+    def get_queryset(self):
+        queryset = Annotation.objects.all()
+        
+        image_id = self.request.query_params.get('image')
+        if image_id:
+            queryset = queryset.filter(image_id=image_id)
+        
+        return queryset
+
+
+# ============== YOLO Models ==============
+
+class YOLOModelViewSet(viewsets.ModelViewSet):
+    """ViewSet for managing YOLO models"""
+    queryset = YOLOModel.objects.all()
+    parser_classes = (MultiPartParser, FormParser)
+    
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return YOLOModelListSerializer
+        return YOLOModelSerializer
+    
+    def get_queryset(self):
+        queryset = YOLOModel.objects.all()
+        
+        # Filter by active status
+        is_active = self.request.query_params.get('is_active')
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active.lower() == 'true')
+        
+        return queryset
+    
+    def create(self, request):
+        """Upload a new YOLO model"""
+        name = request.data.get('name')
+        version = request.data.get('version')
+        description = request.data.get('description', '')
+        model_file = request.FILES.get('file')
+        class_names_str = request.data.get('class_names', '[]')
+        
+        if not all([name, version, model_file]):
+            return Response(
+                {'error': 'Name, version, and file are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Check if version already exists for this model
+        if YOLOModel.objects.filter(name=name, version=version).exists():
+            return Response(
+                {'error': f'Version {version} already exists for model {name}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Validate file extension
+        file_ext = os.path.splitext(model_file.name)[1].lower()
+        if file_ext not in ['.pt', '.onnx']:
+            return Response(
+                {'error': 'Invalid file type. Only .pt and .onnx files are supported'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Create directory for models
+        models_dir = os.path.join(settings.MEDIA_ROOT, 'yolo_models')
+        os.makedirs(models_dir, exist_ok=True)
+        
+        # Save file with unique name
+        safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', name)
+        file_name = f"{safe_name}_v{version}{file_ext}"
+        file_path = os.path.join(models_dir, file_name)
+        
+        # Handle duplicate filenames
+        counter = 1
+        while os.path.exists(file_path):
+            file_name = f"{safe_name}_v{version}_{counter}{file_ext}"
+            file_path = os.path.join(models_dir, file_name)
+            counter += 1
+        
+        # Save the file
+        with open(file_path, 'wb+') as destination:
+            for chunk in model_file.chunks():
+                destination.write(chunk)
+        
+        # Parse class names
+        import json
+        try:
+            class_names = json.loads(class_names_str) if class_names_str else []
+        except json.JSONDecodeError:
+            # Try parsing as newline-separated text
+            class_names = [line.strip() for line in class_names_str.split('\n') if line.strip()]
+        
+        # Create model record
+        yolo_model = YOLOModel.objects.create(
+            name=name,
+            version=version,
+            description=description,
+            file_path=file_path,
+            file_name=file_name,
+            file_size=model_file.size,
+            model_type=file_ext[1:],  # 'pt' or 'onnx'
+            uploaded_by=request.user,
+            class_names=class_names
+        )
+        
+        return Response(
+            YOLOModelSerializer(yolo_model).data,
+            status=status.HTTP_201_CREATED
+        )
+    
+    @action(detail=True, methods=['post'])
+    def toggle_active(self, request, pk=None):
+        """Toggle model active status"""
+        model = self.get_object()
+        model.is_active = not model.is_active
+        model.save()
+        return Response(YOLOModelSerializer(model).data)
+    
+    @action(detail=True, methods=['post'])
+    def update_class_names(self, request, pk=None):
+        """Update class names for a model"""
+        model = self.get_object()
+        class_names = request.data.get('class_names', [])
+        
+        if isinstance(class_names, str):
+            class_names = [line.strip() for line in class_names.split('\n') if line.strip()]
+        
+        model.class_names = class_names
+        model.save()
+        return Response(YOLOModelSerializer(model).data)
+    
+    @action(detail=False, methods=['get'])
+    def active_models(self, request):
+        """Get only active models for dropdown selection"""
+        models = YOLOModel.objects.filter(is_active=True)
+        return Response(YOLOModelListSerializer(models, many=True).data)

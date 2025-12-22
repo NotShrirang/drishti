@@ -1,0 +1,378 @@
+from rest_framework import serializers
+from django.contrib.auth import authenticate
+from .models import User, Batch, ClassLabel, Image, Annotation, Assignment, YOLOModel, AnnotatorStats
+
+
+class UserSerializer(serializers.ModelSerializer):
+    """Serializer for User model"""
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'email', 'first_name', 'last_name', 'role', 
+                  'total_annotations', 'created_at', 'is_active']
+        read_only_fields = ['id', 'created_at', 'total_annotations']
+
+
+class UserCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating new users"""
+    password = serializers.CharField(write_only=True, min_length=6)
+    
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'email', 'password', 'first_name', 'last_name', 'role']
+    
+    def create(self, validated_data):
+        password = validated_data.pop('password')
+        user = User(**validated_data)
+        user.set_password(password)
+        user.save()
+        return user
+
+
+class LoginSerializer(serializers.Serializer):
+    """Serializer for user login"""
+    username = serializers.CharField()
+    password = serializers.CharField(write_only=True)
+    
+    def validate(self, data):
+        user = authenticate(username=data['username'], password=data['password'])
+        if not user:
+            raise serializers.ValidationError("Invalid credentials")
+        if not user.is_active:
+            raise serializers.ValidationError("User account is disabled")
+        data['user'] = user
+        return data
+
+
+class ClassLabelSerializer(serializers.ModelSerializer):
+    """Serializer for ClassLabel model"""
+    class Meta:
+        model = ClassLabel
+        fields = ['id', 'class_id', 'name', 'color', 'count']
+
+
+class AnnotationSerializer(serializers.ModelSerializer):
+    """Serializer for Annotation model"""
+    class_name = serializers.CharField(source='class_label.name', read_only=True)
+    class_color = serializers.CharField(source='class_label.color', read_only=True)
+    class_id = serializers.IntegerField(source='class_label.class_id', read_only=True)
+    
+    class Meta:
+        model = Annotation
+        fields = ['id', 'class_label', 'class_id', 'class_name', 'class_color',
+                  'x_center', 'y_center', 'width', 'height', 'created_at']
+
+
+class AnnotationCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating annotations"""
+    class Meta:
+        model = Annotation
+        fields = ['id', 'image', 'class_label', 'x_center', 'y_center', 'width', 'height']
+
+
+class ImageListSerializer(serializers.ModelSerializer):
+    """Lightweight serializer for image lists"""
+    assigned_to_name = serializers.CharField(source='assigned_to.username', read_only=True)
+    annotation_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = Image
+        fields = ['id', 'filename', 'status', 'assigned_to', 'assigned_to_name', 
+                  'annotation_count', 'width', 'height']
+    
+    def get_annotation_count(self, obj):
+        return obj.annotations.count()
+
+
+class ImageDetailSerializer(serializers.ModelSerializer):
+    """Detailed serializer for single image with annotations"""
+    annotations = AnnotationSerializer(many=True, read_only=True)
+    assigned_to_name = serializers.CharField(source='assigned_to.username', read_only=True)
+    annotated_by_name = serializers.CharField(source='annotated_by.username', read_only=True)
+    batch_name = serializers.CharField(source='batch.name', read_only=True)
+    class_labels = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = Image
+        fields = ['id', 'filename', 'file_path', 'width', 'height', 'status',
+                  'assigned_to', 'assigned_to_name', 'annotated_by', 'annotated_by_name',
+                  'batch', 'batch_name', 'annotations', 'class_labels',
+                  'annotated_at', 'verified_at', 'created_at']
+    
+    def get_class_labels(self, obj):
+        labels = ClassLabel.objects.filter(batch=obj.batch)
+        return ClassLabelSerializer(labels, many=True).data
+
+
+class BatchListSerializer(serializers.ModelSerializer):
+    """Lightweight serializer for batch lists"""
+    downloaded_by_name = serializers.CharField(source='downloaded_by.username', read_only=True)
+    progress_percentage = serializers.SerializerMethodField()
+    total_images = serializers.SerializerMethodField()
+    annotated_images = serializers.SerializerMethodField()
+    verified_images = serializers.SerializerMethodField()
+    completed_images = serializers.SerializerMethodField()
+    yolo_model_name = serializers.CharField(source='yolo_model.name', read_only=True)
+    
+    class Meta:
+        model = Batch
+        fields = ['id', 'name', 'status', 'progress_message', 'error_message',
+                  'total_images', 'annotated_images', 'verified_images', 
+                  'completed_images', 'downloaded_by', 'downloaded_by_name', 
+                  'downloaded_at', 'progress_percentage', 'batch_type',
+                  'yolo_model', 'yolo_model_name', 'total_videos', 'processed_videos']
+    
+    def _get_user_images(self, obj):
+        """Get the images queryset filtered for the current user if they're a data annotator"""
+        request = self.context.get('request')
+        images = obj.images.all()
+        
+        if request and hasattr(request, 'user') and request.user.is_authenticated:
+            if getattr(request.user, 'role', None) == 'data_annotator':
+                images = images.filter(assigned_to=request.user)
+        
+        return images
+    
+    def get_total_images(self, obj):
+        return self._get_user_images(obj).count()
+    
+    def get_annotated_images(self, obj):
+        return self._get_user_images(obj).filter(
+            status__in=['annotated', 'verified', 'completed']
+        ).count()
+    
+    def get_verified_images(self, obj):
+        return self._get_user_images(obj).filter(
+            status__in=['verified', 'completed']
+        ).count()
+    
+    def get_completed_images(self, obj):
+        return self._get_user_images(obj).filter(status='completed').count()
+    
+    def get_progress_percentage(self, obj):
+        total = self.get_total_images(obj)
+        if total == 0:
+            return 0
+        annotated = self.get_annotated_images(obj)
+        return round((annotated / total) * 100, 1)
+
+
+class BatchDetailSerializer(serializers.ModelSerializer):
+    """Detailed serializer for single batch"""
+    class_labels = ClassLabelSerializer(many=True, read_only=True)
+    downloaded_by_name = serializers.CharField(source='downloaded_by.username', read_only=True)
+    yolo_model_name = serializers.CharField(source='yolo_model.name', read_only=True)
+    
+    class Meta:
+        model = Batch
+        fields = ['id', 'name', 'gdrive_link', 'gdrive_id', 'local_path', 'status',
+                  'progress_message', 'error_message', 'total_images', 'annotated_images', 
+                  'verified_images', 'completed_images', 'downloaded_by', 'downloaded_by_name', 
+                  'downloaded_at', 'class_labels', 'created_at', 'updated_at', 'batch_type',
+                  'extract_every_n_frames', 'yolo_model', 'yolo_model_name', 
+                  'total_videos', 'processed_videos', 'processing_progress']
+
+
+class BatchCreateSerializer(serializers.Serializer):
+    """Serializer for creating a new batch from GDrive link"""
+    name = serializers.CharField(max_length=255)
+    gdrive_link = serializers.URLField()
+    class_labels = serializers.ListField(
+        child=serializers.DictField(),
+        required=False,
+        help_text="List of {class_id: int, name: str, color: str}"
+    )
+
+
+class ClassLabelUpdateSerializer(serializers.Serializer):
+    """Serializer for updating class labels"""
+    labels = serializers.ListField(
+        child=serializers.DictField(),
+        help_text="List of {class_id: int, name: str, color: str}"
+    )
+
+
+class AssignmentSerializer(serializers.ModelSerializer):
+    """Serializer for Assignment model"""
+    annotator_name = serializers.CharField(source='annotator.username', read_only=True)
+    assigned_by_name = serializers.CharField(source='assigned_by.username', read_only=True)
+    batch_name = serializers.CharField(source='batch.name', read_only=True)
+    
+    class Meta:
+        model = Assignment
+        fields = ['id', 'batch', 'batch_name', 'annotator', 'annotator_name',
+                  'assigned_by', 'assigned_by_name', 'total_assigned', 'completed',
+                  'assigned_at']
+
+
+class AssignmentCreateSerializer(serializers.Serializer):
+    """Serializer for creating assignments"""
+    batch_id = serializers.IntegerField()
+    annotator_id = serializers.IntegerField()
+    image_ids = serializers.ListField(child=serializers.IntegerField())
+
+
+class AnnotatorStatsSerializer(serializers.Serializer):
+    """Serializer for annotator statistics"""
+    user = UserSerializer()
+    total_assigned = serializers.IntegerField()
+    total_completed = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    batches = serializers.ListField()
+
+
+class BulkAnnotationSaveSerializer(serializers.Serializer):
+    """Serializer for saving multiple annotations at once"""
+    image_id = serializers.IntegerField()
+    annotations = serializers.ListField(
+        child=serializers.DictField(),
+        help_text="List of {class_label_id: int, x_center: float, y_center: float, width: float, height: float}"
+    )
+    status = serializers.ChoiceField(
+        choices=['being_annotated', 'annotated'],
+        required=False,
+        default='annotated'
+    )
+
+
+# ============== YOLO Model Serializers ==============
+
+class YOLOModelSerializer(serializers.ModelSerializer):
+    """Serializer for YOLOModel"""
+    uploaded_by_name = serializers.CharField(source='uploaded_by.username', read_only=True)
+    file_size_display = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = YOLOModel
+        fields = ['id', 'name', 'version', 'description', 'file_path', 'file_name',
+                  'file_size', 'file_size_display', 'model_type', 'uploaded_by', 
+                  'uploaded_by_name', 'is_active', 'class_names', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'file_path', 'file_size', 'created_at', 'updated_at']
+    
+    def get_file_size_display(self, obj):
+        """Return human-readable file size"""
+        size = obj.file_size
+        for unit in ['B', 'KB', 'MB', 'GB']:
+            if size < 1024:
+                return f"{size:.1f} {unit}"
+            size /= 1024
+        return f"{size:.1f} TB"
+
+
+class YOLOModelListSerializer(serializers.ModelSerializer):
+    """Lightweight serializer for model lists"""
+    uploaded_by_name = serializers.CharField(source='uploaded_by.username', read_only=True)
+    
+    class Meta:
+        model = YOLOModel
+        fields = ['id', 'name', 'version', 'model_type', 'is_active', 
+                  'uploaded_by_name', 'created_at']
+
+
+class VideoBatchCreateSerializer(serializers.Serializer):
+    """Serializer for creating a batch from raw videos"""
+    name = serializers.CharField(max_length=255)
+    gdrive_link = serializers.URLField()
+    yolo_model_id = serializers.IntegerField()
+    extract_every_n_frames = serializers.IntegerField(default=20, min_value=1, max_value=1000)
+    class_labels = serializers.ListField(
+        child=serializers.DictField(),
+        required=False,
+        help_text="List of {class_id: int, name: str, color: str}"
+    )
+
+
+# ============== Annotator Stats Serializers ==============
+
+class AnnotatorStatsSerializer(serializers.ModelSerializer):
+    """Serializer for annotator performance stats"""
+    annotator_name = serializers.CharField(source='annotator.username', read_only=True)
+    annotator_id = serializers.IntegerField(source='annotator.id', read_only=True)
+    batch_name = serializers.CharField(source='batch.name', read_only=True)
+    
+    # Formatted speed displays
+    speed_per_frame = serializers.SerializerMethodField()
+    speed_per_box = serializers.SerializerMethodField()
+    boxes_per_minute = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = AnnotatorStats
+        fields = [
+            'id', 'annotator', 'annotator_id', 'annotator_name', 
+            'batch', 'batch_name',
+            'total_images_annotated', 'total_boxes_created', 'total_time_spent_seconds',
+            'avg_seconds_per_frame', 'avg_boxes_per_second', 'avg_seconds_per_box',
+            'speed_per_frame', 'speed_per_box', 'boxes_per_minute',
+            'last_annotation_at', 'updated_at'
+        ]
+    
+    def get_speed_per_frame(self, obj):
+        """Return human-readable speed per frame"""
+        secs = obj.avg_seconds_per_frame
+        if secs == 0:
+            return "N/A"
+        if secs < 60:
+            return f"{secs:.1f}s"
+        mins = secs / 60
+        return f"{mins:.1f}m"
+    
+    def get_speed_per_box(self, obj):
+        """Return human-readable speed per box"""
+        secs = obj.avg_seconds_per_box
+        if secs == 0:
+            return "N/A"
+        if secs < 60:
+            return f"{secs:.1f}s"
+        mins = secs / 60
+        return f"{mins:.1f}m"
+    
+    def get_boxes_per_minute(self, obj):
+        """Return boxes per minute"""
+        if obj.avg_boxes_per_second == 0:
+            return "N/A"
+        bpm = obj.avg_boxes_per_second * 60
+        return f"{bpm:.1f}"
+
+
+class SmartAssignmentSerializer(serializers.Serializer):
+    """Serializer for smart image assignment with distribution algorithms"""
+    batch_id = serializers.IntegerField()
+    distribution_mode = serializers.ChoiceField(choices=[
+        ('equal', 'Divide Equally'),
+        ('fixed_count', 'Fixed Count Per Annotator'),
+        ('percentage', 'By Percentage'),
+        ('speed_based', 'Speed-Based Distribution'),
+        ('round_robin', 'Round Robin'),
+    ])
+    
+    # For fixed_count mode
+    count_per_annotator = serializers.IntegerField(required=False, min_value=1)
+    
+    # For percentage/fixed_count modes - list of {annotator_id, percentage/count}
+    annotator_allocations = serializers.ListField(
+        child=serializers.DictField(),
+        required=False,
+        help_text="List of {annotator_id: int, percentage: float (0-100) or count: int}"
+    )
+    
+    # Optional: specific image IDs to assign (if not provided, assigns unassigned images)
+    image_ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        required=False
+    )
+    
+    # For reassignment/load balancing
+    source_annotator_id = serializers.IntegerField(required=False)
+    target_annotator_id = serializers.IntegerField(required=False)
+    reassign_count = serializers.IntegerField(required=False, min_value=1)
+
+
+class WorkReallocationSerializer(serializers.Serializer):
+    """Serializer for reallocating work from one annotator to another"""
+    batch_id = serializers.IntegerField()
+    from_annotator_id = serializers.IntegerField()
+    to_annotator_id = serializers.IntegerField()
+    image_count = serializers.IntegerField(min_value=1)
+    
+    # Only reallocate pending images
+    only_pending = serializers.BooleanField(default=True)
+

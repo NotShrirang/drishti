@@ -1,0 +1,326 @@
+import { create } from 'zustand';
+import { imagesAPI, batchesAPI } from '../services/api';
+
+export const useAnnotationStore = create((set, get) => ({
+  // Current batch and images
+  currentBatch: null,
+  images: [],
+  currentImageIndex: 0,
+  currentImage: null,
+
+  // Annotations for current image
+  annotations: [],
+  selectedAnnotationId: null,
+
+  // Class labels for current batch
+  classLabels: [],
+
+  // UI state
+  showLabels: true,
+  showBoxes: true,
+  autoSave: true,
+  isLoading: false,
+  isSaving: false,
+  hasUnsavedChanges: false,
+
+  // Time tracking for speed stats
+  imageLoadedAt: null,  // Timestamp when current image was loaded
+  totalTimeSpent: 0,    // Accumulated time spent on current image (in seconds)
+  lastActivityAt: null, // Last activity timestamp (for pause detection)
+
+  // Load batch with images
+  loadBatch: async (batchId) => {
+    set({ isLoading: true });
+    try {
+      // Fetch batch info
+      const batchRes = await batchesAPI.getById(batchId);
+
+      // Fetch all images (paginated)
+      let allImages = [];
+      let page = 1;
+      let hasMore = true;
+
+      while (hasMore) {
+        const imagesRes = await batchesAPI.getImages(batchId, {
+          page,
+          page_size: 100
+        });
+        allImages = [...allImages, ...imagesRes.data.results];
+        hasMore = imagesRes.data.has_next;
+        page++;
+      }
+
+      set({
+        currentBatch: batchRes.data,
+        images: allImages,
+        classLabels: batchRes.data.class_labels || [],
+        currentImageIndex: 0,
+        isLoading: false,
+      });
+
+      // Load first image
+      if (allImages.length > 0) {
+        await get().loadImage(allImages[0].id);
+      }
+    } catch (error) {
+      console.error('Failed to load batch:', error);
+      set({ isLoading: false });
+    }
+  },
+
+  // Load single image with annotations
+  loadImage: async (imageId) => {
+    set({ isLoading: true });
+    try {
+      const response = await imagesAPI.getById(imageId);
+      const image = response.data;
+
+      // Find index in images array
+      const index = get().images.findIndex(img => img.id === imageId);
+
+      // Reset time tracking for new image
+      const now = Date.now();
+
+      set({
+        currentImage: image,
+        currentImageIndex: index >= 0 ? index : 0,
+        annotations: image.annotations || [],
+        classLabels: image.class_labels || get().classLabels,
+        selectedAnnotationId: null,
+        hasUnsavedChanges: false,
+        isLoading: false,
+        // Time tracking reset
+        imageLoadedAt: now,
+        lastActivityAt: now,
+        totalTimeSpent: 0,
+      });
+
+      // Update status to being_annotated if it's inferred
+      if (image.status === 'inferred') {
+        await imagesAPI.updateStatus(imageId, 'being_annotated');
+      }
+    } catch (error) {
+      console.error('Failed to load image:', error);
+      set({ isLoading: false });
+    }
+  },
+
+  // Track activity (called on any annotation action)
+  trackActivity: () => {
+    const now = Date.now();
+    const { lastActivityAt, totalTimeSpent } = get();
+
+    if (lastActivityAt) {
+      const elapsed = (now - lastActivityAt) / 1000; // Convert to seconds
+
+      // Only count time if less than 60 seconds since last activity
+      // (to avoid counting inactive/idle time)
+      if (elapsed < 60) {
+        set({
+          totalTimeSpent: totalTimeSpent + elapsed,
+          lastActivityAt: now
+        });
+      } else {
+        // User was likely idle, just update lastActivityAt
+        set({ lastActivityAt: now });
+      }
+    } else {
+      set({ lastActivityAt: now });
+    }
+  },
+
+  // Calculate time spent on current image
+  getTimeSpent: () => {
+    const { imageLoadedAt, totalTimeSpent, lastActivityAt } = get();
+
+    if (!imageLoadedAt) return 0;
+
+    // Add any time since last tracked activity
+    const now = Date.now();
+    let additionalTime = 0;
+
+    if (lastActivityAt) {
+      const elapsed = (now - lastActivityAt) / 1000;
+      // Only add if less than 60 seconds (user is active)
+      if (elapsed < 60) {
+        additionalTime = elapsed;
+      }
+    }
+
+    return totalTimeSpent + additionalTime;
+  },
+
+  // Navigate to next/previous image
+  goToNextImage: async () => {
+    const { images, currentImageIndex, hasUnsavedChanges, autoSave } = get();
+
+    // Save with time tracking when navigating away (even if no unsaved changes,
+    // we want to record the time spent on this image)
+    if (hasUnsavedChanges || autoSave) {
+      await get().saveAnnotations(true); // true = include time tracking
+    }
+
+    if (currentImageIndex < images.length - 1) {
+      const nextImage = images[currentImageIndex + 1];
+      await get().loadImage(nextImage.id);
+    }
+  },
+
+  goToPreviousImage: async () => {
+    const { images, currentImageIndex, hasUnsavedChanges, autoSave } = get();
+
+    // Save with time tracking when navigating away
+    if (hasUnsavedChanges || autoSave) {
+      await get().saveAnnotations(true); // true = include time tracking
+    }
+
+    if (currentImageIndex > 0) {
+      const prevImage = images[currentImageIndex - 1];
+      await get().loadImage(prevImage.id);
+    }
+  },
+
+  goToImage: async (index) => {
+    const { images, hasUnsavedChanges, autoSave } = get();
+
+    // Save with time tracking when navigating away
+    if (hasUnsavedChanges || autoSave) {
+      await get().saveAnnotations(true); // true = include time tracking
+    }
+
+    if (index >= 0 && index < images.length) {
+      await get().loadImage(images[index].id);
+    }
+  },
+
+  // Annotation management
+  addAnnotation: (annotation) => {
+    // Track activity
+    get().trackActivity();
+
+    const newAnnotation = {
+      ...annotation,
+      id: `temp_${Date.now()}`,
+    };
+
+    set((state) => ({
+      annotations: [...state.annotations, newAnnotation],
+      hasUnsavedChanges: true,
+    }));
+
+    // Auto-save if enabled (without time tracking - time is tracked on navigation)
+    if (get().autoSave) {
+      get().saveAnnotations(false); // false = don't include time
+    }
+
+    return newAnnotation;
+  },
+
+  updateAnnotation: (id, updates) => {
+    // Track activity
+    get().trackActivity();
+
+    set((state) => ({
+      annotations: state.annotations.map((ann) =>
+        ann.id === id ? { ...ann, ...updates } : ann
+      ),
+      hasUnsavedChanges: true,
+    }));
+
+    if (get().autoSave) {
+      get().saveAnnotations(false); // false = don't include time
+    }
+  },
+
+  deleteAnnotation: (id) => {
+    // Track activity
+    get().trackActivity();
+
+    set((state) => ({
+      annotations: state.annotations.filter((ann) => ann.id !== id),
+      selectedAnnotationId: state.selectedAnnotationId === id ? null : state.selectedAnnotationId,
+      hasUnsavedChanges: true,
+    }));
+
+    if (get().autoSave) {
+      get().saveAnnotations(false); // false = don't include time
+    }
+  },
+
+  selectAnnotation: (id) => {
+    set({ selectedAnnotationId: id });
+  },
+
+  clearAnnotations: () => {
+    // Track activity
+    get().trackActivity();
+
+    set({
+      annotations: [],
+      hasUnsavedChanges: true,
+    });
+  },
+
+  // Save annotations to server with optional time tracking
+  // includeTime: true = send time tracking (for manual save or navigation)
+  //              false = skip time (for auto-save during editing)
+  saveAnnotations: async (includeTime = true) => {
+    const { currentImage, annotations, isSaving } = get();
+
+    if (!currentImage || isSaving) return;
+
+    // Track final activity before saving
+    get().trackActivity();
+
+    // Get time spent on this image (only if including time)
+    const timeSpentSeconds = includeTime ? get().getTimeSpent() : 0;
+
+    set({ isSaving: true });
+
+    try {
+      const annotationData = annotations.map((ann) => ({
+        class_label_id: ann.class_label,
+        x_center: ann.x_center,
+        y_center: ann.y_center,
+        width: ann.width,
+        height: ann.height,
+      }));
+
+      const requestData = {
+        image_id: currentImage.id,
+        annotations: annotationData,
+        status: 'annotated',
+      };
+
+      // Only include time_spent_seconds if we're tracking time
+      if (includeTime && timeSpentSeconds > 0) {
+        requestData.time_spent_seconds = timeSpentSeconds;
+      }
+
+      await imagesAPI.saveAnnotations(currentImage.id, requestData);
+
+      set({ hasUnsavedChanges: false, isSaving: false });
+
+      // Update image status in list
+      set((state) => ({
+        images: state.images.map((img) =>
+          img.id === currentImage.id ? { ...img, status: 'annotated' } : img
+        ),
+      }));
+
+      if (includeTime && timeSpentSeconds > 0) {
+        console.log(`Saved annotations with ${timeSpentSeconds.toFixed(1)}s time spent`);
+      }
+    } catch (error) {
+      console.error('Failed to save annotations:', error);
+      set({ isSaving: false });
+    }
+  },
+
+  // UI toggles
+  toggleLabels: () => set((state) => ({ showLabels: !state.showLabels })),
+  toggleBoxes: () => set((state) => ({ showBoxes: !state.showBoxes })),
+  hideAll: () => set({ showLabels: false, showBoxes: false }),
+  showAll: () => set({ showLabels: true, showBoxes: true }),
+  setAutoSave: (value) => set({ autoSave: value }),
+}));

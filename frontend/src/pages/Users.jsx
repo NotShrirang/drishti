@@ -1,0 +1,554 @@
+import { useState, useEffect } from 'react';
+import { useAuthStore } from '../stores/authStore';
+import { usersAPI } from '../services/api';
+import {
+  Users as UsersIcon,
+  UserPlus,
+  Shield,
+  Database,
+  PenTool,
+  X,
+  Loader2,
+  CheckCircle,
+  Clock,
+  Eye,
+  EyeOff,
+  Timer,
+  Box,
+  TrendingUp,
+  Zap,
+} from 'lucide-react';
+
+export default function Users() {
+  const { isMLEngineer, hasAdminAccess } = useAuthStore();
+  const [users, setUsers] = useState([]);
+  const [annotatorStats, setAnnotatorStats] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [activeTab, setActiveTab] = useState('all');
+  const [showPerformanceStats, setShowPerformanceStats] = useState(false);
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  const loadUsers = async () => {
+    try {
+      const [usersRes, annotatorsRes] = await Promise.all([
+        usersAPI.getAll(),
+        usersAPI.getAnnotators(),
+      ]);
+      setUsers(usersRes.data);
+      setAnnotatorStats(annotatorsRes.data);
+    } catch (error) {
+      console.error('Failed to load users:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const getRoleIcon = (role) => {
+    switch (role) {
+      case 'ml_engineer':
+        return <Shield className="w-4 h-4 text-purple-500" />;
+      case 'data_admin':
+        return <Database className="w-4 h-4 text-blue-500" />;
+      case 'data_annotator':
+        return <PenTool className="w-4 h-4 text-green-500" />;
+      default:
+        return null;
+    }
+  };
+
+  const getRoleBadge = (role) => {
+    const styles = {
+      ml_engineer: 'bg-purple-100 text-purple-700',
+      data_admin: 'bg-blue-100 text-blue-700',
+      data_annotator: 'bg-green-100 text-green-700',
+    };
+    return styles[role] || 'bg-slate-100 text-slate-600';
+  };
+
+  const formatSpeed = (seconds) => {
+    if (!seconds || seconds === 0) return "N/A";
+    if (seconds < 60) return `${seconds.toFixed(1)}s`;
+    const mins = seconds / 60;
+    return `${mins.toFixed(1)}m`;
+  };
+
+  const formatTime = (seconds) => {
+    if (!seconds) return "0s";
+    if (seconds < 60) return `${Math.round(seconds)}s`;
+    if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
+    return `${(seconds / 3600).toFixed(1)}h`;
+  };
+
+  const filteredUsers = activeTab === 'all'
+    ? users
+    : users.filter((u) => u.role === activeTab);
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <div className="w-8 h-8 border-3 border-blue-600/30 border-t-blue-600 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-6 max-w-[1400px] mx-auto">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-800">Users</h1>
+          <p className="text-slate-500 mt-1">Manage users and track annotator progress</p>
+        </div>
+        {isMLEngineer() && (
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+          >
+            <UserPlus className="w-5 h-5" />
+            <span>Add User</span>
+          </button>
+        )}
+      </div>
+
+      {/* Role Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-200 hover:border-purple-300 transition-colors">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-purple-600 rounded-xl">
+              <Shield className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-slate-800">
+                {users.filter((u) => u.role === 'ml_engineer').length}
+              </p>
+              <p className="text-sm text-slate-500">ML Engineers</p>
+            </div>
+          </div>
+        </div>
+        <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-200 hover:border-blue-300 transition-colors">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-blue-600 rounded-xl">
+              <Database className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-slate-800">
+                {users.filter((u) => u.role === 'data_admin').length}
+              </p>
+              <p className="text-sm text-slate-500">Data Admins</p>
+            </div>
+          </div>
+        </div>
+        <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-200 hover:border-emerald-300 transition-colors">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-emerald-600 rounded-xl">
+              <PenTool className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-slate-800">
+                {users.filter((u) => u.role === 'data_annotator').length}
+              </p>
+              <p className="text-sm text-slate-500">Data Annotators</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Annotator Progress with Performance Stats */}
+      {annotatorStats.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 mb-6">
+          <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+            <h2 className="font-semibold text-slate-800 flex items-center gap-2">
+              <Zap className="w-4 h-4 text-amber-500" />
+              Annotator Progress & Performance
+            </h2>
+            {hasAdminAccess() && (
+              <button
+                onClick={() => setShowPerformanceStats(!showPerformanceStats)}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+              >
+                {showPerformanceStats ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+                {showPerformanceStats ? "Hide Speeds" : "Show Speeds"}
+              </button>
+            )}
+          </div>
+          <div className="divide-y divide-slate-100">
+            {annotatorStats.map((stat) => {
+              const perf = stat.performance;
+              const progressPercent = stat.total_assigned > 0
+                ? (stat.total_completed / stat.total_assigned) * 100
+                : 0;
+              
+              return (
+                <div key={stat.user.id} className="p-4 hover:bg-slate-50 transition-colors">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 bg-emerald-600 rounded-xl flex items-center justify-center text-white font-bold text-lg">
+                        {stat.user.username.charAt(0).toUpperCase()}
+                      </div>
+                      <div>
+                        <p className="font-semibold text-slate-800">
+                          {stat.user.first_name || stat.user.username}
+                        </p>
+                        <p className="text-sm text-slate-500">@{stat.user.username}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-4">
+                      <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-700">
+                        <CheckCircle className="w-4 h-4" />
+                        {stat.total_completed} done
+                      </span>
+                      <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-amber-100 text-amber-700">
+                        <Clock className="w-4 h-4" />
+                        {stat.pending} pending
+                      </span>
+                    </div>
+                  </div>
+                  
+                  {/* Progress bar */}
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          progressPercent >= 90 ? 'bg-emerald-500' :
+                          progressPercent >= 50 ? 'bg-amber-500' :
+                          'bg-blue-500'
+                        }`}
+                        style={{ width: `${progressPercent}%` }}
+                      />
+                    </div>
+                    <span className={`text-sm font-semibold ${
+                      progressPercent >= 90 ? 'text-emerald-600' :
+                      progressPercent >= 50 ? 'text-amber-600' :
+                      'text-blue-600'
+                    }`}>
+                      {Math.round(progressPercent)}%
+                    </span>
+                  </div>
+                  
+                  {/* Performance stats (collapsible) - Admin/ML Engineer only */}
+                  {showPerformanceStats && hasAdminAccess() && perf && (
+                    <div className="mt-3 pt-3 border-t border-slate-100">
+                      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                        <div className="flex items-center gap-2 p-2.5 bg-blue-50 rounded-lg">
+                          <Timer className="w-4 h-4 text-blue-600" />
+                          <div>
+                            <p className="text-[10px] uppercase tracking-wide text-blue-600 font-medium">Per Frame</p>
+                            <p className="text-sm font-bold text-blue-700">
+                              {formatSpeed(perf.avg_seconds_per_frame)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 p-2.5 bg-violet-50 rounded-lg">
+                          <Box className="w-4 h-4 text-violet-600" />
+                          <div>
+                            <p className="text-[10px] uppercase tracking-wide text-violet-600 font-medium">Per Box</p>
+                            <p className="text-sm font-bold text-violet-700">
+                              {formatSpeed(perf.avg_seconds_per_box)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 p-2.5 bg-emerald-50 rounded-lg">
+                          <TrendingUp className="w-4 h-4 text-emerald-600" />
+                          <div>
+                            <p className="text-[10px] uppercase tracking-wide text-emerald-600 font-medium">Boxes/min</p>
+                            <p className="text-sm font-bold text-emerald-700">
+                              {perf.avg_boxes_per_second > 0 
+                                ? (perf.avg_boxes_per_second * 60).toFixed(1) 
+                                : 'N/A'}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 p-2.5 bg-amber-50 rounded-lg">
+                          <Box className="w-4 h-4 text-amber-600" />
+                          <div>
+                            <p className="text-[10px] uppercase tracking-wide text-amber-600 font-medium">Total Boxes</p>
+                            <p className="text-sm font-bold text-amber-700">
+                              {perf.total_boxes_created || 0}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 p-2.5 bg-slate-100 rounded-lg">
+                          <Clock className="w-4 h-4 text-slate-600" />
+                          <div>
+                            <p className="text-[10px] uppercase tracking-wide text-slate-500 font-medium">Total Time</p>
+                            <p className="text-sm font-bold text-slate-700">
+                              {formatTime(perf.total_time_spent_seconds)}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  
+                  {/* Assigned batches */}
+                  {stat.batches.length > 0 && (
+                    <div className="flex gap-2 mt-3">
+                      {stat.batches.map((batch) => (
+                        <span
+                          key={batch.id}
+                          className="px-2.5 py-1 bg-slate-100 rounded-lg text-xs font-medium text-slate-600"
+                        >
+                          {batch.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Users Table */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200">
+        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+          <h2 className="font-semibold text-slate-800">All Users</h2>
+          <div className="flex gap-2">
+            {['all', 'ml_engineer', 'data_admin', 'data_annotator'].map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  activeTab === tab
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {tab === 'all' ? 'All' : tab.replace('_', ' ')}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="bg-slate-50">
+              <tr>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">User</th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">Email</th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">Role</th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">Annotations</th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredUsers.map((user) => (
+                <tr key={user.id} className="hover:bg-slate-50 transition-colors">
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm font-bold">
+                        {user.username.charAt(0).toUpperCase()}
+                      </div>
+                      <div>
+                        <p className="font-medium text-slate-800">{user.username}</p>
+                        <p className="text-sm text-slate-500">
+                          {user.first_name} {user.last_name}
+                        </p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">{user.email || '-'}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${getRoleBadge(
+                        user.role
+                      )}`}
+                    >
+                      {getRoleIcon(user.role)}
+                      {user.role.replace('_', ' ')}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-slate-600 font-medium">{user.total_annotations}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium ${
+                        user.is_active
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-red-100 text-red-700'
+                      }`}
+                    >
+                      {user.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Create User Modal */}
+      {showCreateModal && (
+        <CreateUserModal
+          onClose={() => setShowCreateModal(false)}
+          onSuccess={() => {
+            setShowCreateModal(false);
+            loadUsers();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function CreateUserModal({ onClose, onSuccess }) {
+  const [formData, setFormData] = useState({
+    username: '',
+    email: '',
+    password: '',
+    first_name: '',
+    last_name: '',
+    role: 'data_annotator',
+  });
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setIsLoading(true);
+
+    try {
+      await usersAPI.create(formData);
+      onSuccess();
+    } catch (err) {
+      setError(err.response?.data?.username?.[0] || err.response?.data?.error || 'Failed to create user');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
+        <div className="p-6 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+          <h2 className="text-xl font-bold text-slate-800">Create New User</h2>
+          <button onClick={onClose} className="p-2 hover:bg-white/80 rounded-lg transition-colors">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {error && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+              {error}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                First Name
+              </label>
+              <input
+                type="text"
+                value={formData.first_name}
+                onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
+                className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Last Name
+              </label>
+              <input
+                type="text"
+                value={formData.last_name}
+                onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
+                className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              Username *
+            </label>
+            <input
+              type="text"
+              value={formData.username}
+              onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+              className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              Email
+            </label>
+            <input
+              type="email"
+              value={formData.email}
+              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              Password *
+            </label>
+            <input
+              type="password"
+              value={formData.password}
+              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+              required
+              minLength={6}
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              Role *
+            </label>
+            <select
+              value={formData.role}
+              onChange={(e) => setFormData({ ...formData, role: e.target.value })}
+              className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+              required
+            >
+              <option value="data_annotator">Data Annotator</option>
+              <option value="data_admin">Data Admin</option>
+              <option value="ml_engineer">ML Engineer</option>
+            </select>
+          </div>
+
+          <div className="flex gap-3 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 px-4 py-2.5 border border-slate-300 rounded-xl hover:bg-slate-50 font-medium transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="flex-1 flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-medium disabled:opacity-50 transition-colors"
+            >
+              {isLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <>
+                  <UserPlus className="w-5 h-5" />
+                  Create User
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,112 @@
+import axios from 'axios';
+
+const API_BASE_URL = '/api';
+
+// Create axios instance
+const api = axios.create({
+  baseURL: API_BASE_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+// Add auth token to requests
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Handle auth errors
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      window.location.href = '/login';
+    }
+    return Promise.reject(error);
+  }
+);
+
+// Auth API
+export const authAPI = {
+  login: (username, password) =>
+    api.post('/auth/login/', { username, password }),
+  register: (data) => api.post('/auth/register/', data),
+  getCurrentUser: () => api.get('/auth/me/'),
+};
+
+// Users API
+export const usersAPI = {
+  getAll: (params) => api.get('/users/', { params }),
+  getById: (id) => api.get(`/users/${id}/`),
+  create: (data) => api.post('/users/', data),
+  update: (id, data) => api.patch(`/users/${id}/`, data),
+  delete: (id) => api.delete(`/users/${id}/`),
+  getAnnotators: () => api.get('/users/annotators/'),
+};
+
+// Batches API
+export const batchesAPI = {
+  getAll: () => api.get('/batches/'),
+  getById: (id) => api.get(`/batches/${id}/`),
+  create: (data) => api.post('/batches/', data),
+  createFromVideos: (data) => api.post('/batches/create_from_videos/', data),
+  delete: (id) => api.delete(`/batches/${id}/`),
+  updateLabels: (id, labels) =>
+    api.post(`/batches/${id}/update_labels/`, { labels }),
+  markCompleted: (id) => api.post(`/batches/${id}/mark_completed/`),
+  getImages: (id, params) => api.get(`/batches/${id}/images/`, { params }),
+  getStats: (id) => api.get(`/batches/${id}/stats/`),
+  getDownloadStatus: (id) => api.get(`/batches/${id}/download_status/`),
+};
+
+// Images API
+export const imagesAPI = {
+  getAll: (params) => api.get('/images/', { params }),
+  getById: (id) => api.get(`/images/${id}/`),
+  getImageUrl: (id) => `${API_BASE_URL}/images/${id}/serve/`,
+  saveAnnotations: (id, data) =>
+    api.post(`/images/${id}/save_annotations/`, data),
+  updateStatus: (id, status) =>
+    api.post(`/images/${id}/update_status/`, { status }),
+  getMyWork: () => api.get('/images/my_work/'),
+};
+
+// Assignments API
+export const assignmentsAPI = {
+  getAll: () => api.get('/assignments/'),
+  create: (data) => api.post('/assignments/', data),
+  getByBatch: (batchId) =>
+    api.get('/assignments/by_batch/', { params: { batch_id: batchId } }),
+  smartAssign: (data) => api.post('/assignments/smart_assign/', data),
+  reallocateWork: (data) => api.post('/assignments/reallocate_work/', data),
+};
+
+// Annotations API
+export const annotationsAPI = {
+  getByImage: (imageId) =>
+    api.get('/annotations/', { params: { image: imageId } }),
+};
+
+// YOLO Models API
+export const yoloModelsAPI = {
+  getAll: (params) => api.get('/yolo-models/', { params }),
+  getById: (id) => api.get(`/yolo-models/${id}/`),
+  getActive: () => api.get('/yolo-models/active_models/'),
+  upload: (formData) =>
+    api.post('/yolo-models/', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  delete: (id) => api.delete(`/yolo-models/${id}/`),
+  toggleActive: (id) => api.post(`/yolo-models/${id}/toggle_active/`),
+  updateClassNames: (id, classNames) =>
+    api.post(`/yolo-models/${id}/update_class_names/`, { class_names: classNames }),
+};
+
+export default api;
+

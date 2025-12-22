@@ -1,0 +1,317 @@
+from django.db import models
+from django.contrib.auth.models import AbstractUser
+from django.utils import timezone
+import os
+
+
+class User(AbstractUser):
+    """Custom User model with roles"""
+    ROLE_CHOICES = [
+        ('ml_engineer', 'ML Engineer'),
+        ('data_admin', 'Data Admin'),
+        ('data_annotator', 'Data Annotator'),
+    ]
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='data_annotator')
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    # Stats
+    total_annotations = models.IntegerField(default=0)
+    
+    class Meta:
+        db_table = 'users'
+    
+    def __str__(self):
+        return f"{self.username} ({self.get_role_display()})"
+
+
+class Batch(models.Model):
+    """Batch of images downloaded from GDrive"""
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('downloading', 'Downloading'),
+        ('extracting', 'Extracting'),
+        ('splitting_frames', 'Splitting Frames'),
+        ('inferencing', 'Running Inference'),
+        ('processing', 'Processing'),
+        ('ready', 'Ready'),
+        ('in_progress', 'In Progress'),
+        ('completed', 'Completed'),
+        ('failed', 'Failed'),
+    ]
+    
+    BATCH_TYPE_CHOICES = [
+        ('annotated_frames', 'Annotated Frames'),
+        ('raw_videos', 'Raw Videos'),
+    ]
+    
+    name = models.CharField(max_length=255)
+    gdrive_link = models.URLField(max_length=500)
+    gdrive_id = models.CharField(max_length=100)
+    local_path = models.CharField(max_length=500)
+    
+    # Batch type
+    batch_type = models.CharField(max_length=20, choices=BATCH_TYPE_CHOICES, default='annotated_frames')
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    progress_message = models.CharField(max_length=255, blank=True, default='')
+    error_message = models.TextField(blank=True, default='')
+    
+    # Video processing settings (for raw_videos type)
+    extract_every_n_frames = models.IntegerField(default=20)
+    yolo_model = models.ForeignKey(
+        'YOLOModel', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='batches'
+    )
+    
+    # Metadata
+    downloaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='batches')
+    downloaded_at = models.DateTimeField(default=timezone.now)
+    
+    # Stats
+    total_images = models.IntegerField(default=0)
+    annotated_images = models.IntegerField(default=0)
+    verified_images = models.IntegerField(default=0)
+    completed_images = models.IntegerField(default=0)
+    
+    # Video stats
+    total_videos = models.IntegerField(default=0)
+    processed_videos = models.IntegerField(default=0)
+    
+    # Detailed progress tracking (for real-time updates)
+    processing_progress = models.JSONField(default=dict, blank=True)
+    # Structure: {
+    #   'stage': 'downloading|splitting|inferencing|processing',
+    #   'current_video': 'video_name.mp4',
+    #   'current_video_index': 1,
+    #   'total_frames_extracted': 100,
+    #   'current_frame': 50,
+    #   'total_frames_to_extract': 200,
+    #   'inference_done': 75,
+    #   'inference_total': 100,
+    #   'images_ready': 50,  # Images available for annotation
+    #   'started_at': '2024-01-01T00:00:00Z',
+    #   'eta_seconds': 120
+    # }
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        db_table = 'batches'
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.name} ({self.total_images} images)"
+
+
+class ClassLabel(models.Model):
+    """Class labels for YOLO annotations"""
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='class_labels')
+    class_id = models.IntegerField()
+    name = models.CharField(max_length=100)
+    color = models.CharField(max_length=7, default='#00FF00')  # Hex color
+    count = models.IntegerField(default=0)  # Number of annotations with this class
+    
+    class Meta:
+        db_table = 'class_labels'
+        unique_together = ['batch', 'class_id']
+        ordering = ['class_id']
+    
+    def __str__(self):
+        return f"{self.name} (ID: {self.class_id})"
+
+
+class Image(models.Model):
+    """Individual image in a batch"""
+    STATUS_CHOICES = [
+        ('inferred', 'Inferred'),
+        ('being_annotated', 'Being Annotated'),
+        ('annotated', 'Annotated'),
+        ('verified', 'Verified'),
+        ('completed', 'Completed'),
+    ]
+    
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='images')
+    filename = models.CharField(max_length=255)
+    file_path = models.CharField(max_length=500)
+    annotation_path = models.CharField(max_length=500, blank=True, null=True)
+    
+    # Image dimensions (populated after processing)
+    width = models.IntegerField(default=0)
+    height = models.IntegerField(default=0)
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='inferred')
+    
+    # Assignment
+    assigned_to = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='assigned_images'
+    )
+    
+    # Annotation tracking
+    annotated_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='annotated_images'
+    )
+    verified_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='verified_images'
+    )
+    
+    # Timestamps
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    annotated_at = models.DateTimeField(null=True, blank=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    
+    # Track if stats have been recorded for this image (to avoid double-counting)
+    stats_recorded = models.BooleanField(default=False)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        db_table = 'images'
+        ordering = ['filename']
+    
+    def __str__(self):
+        return f"{self.filename} ({self.get_status_display()})"
+
+
+class Annotation(models.Model):
+    """Individual bounding box annotation"""
+    image = models.ForeignKey(Image, on_delete=models.CASCADE, related_name='annotations')
+    class_label = models.ForeignKey(ClassLabel, on_delete=models.CASCADE, related_name='annotations')
+    
+    # YOLO format: x_center, y_center, width, height (normalized 0-1)
+    x_center = models.FloatField()
+    y_center = models.FloatField()
+    width = models.FloatField()
+    height = models.FloatField()
+    
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='created_annotations')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        db_table = 'annotations'
+    
+    def to_yolo_format(self):
+        """Return annotation in YOLO format string"""
+        return f"{self.class_label.class_id} {self.x_center} {self.y_center} {self.width} {self.height}"
+    
+    def __str__(self):
+        return f"{self.class_label.name} on {self.image.filename}"
+
+
+class Assignment(models.Model):
+    """Track image assignments to annotators"""
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='assignments')
+    annotator = models.ForeignKey(User, on_delete=models.CASCADE, related_name='assignments')
+    assigned_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='made_assignments')
+    
+    # Store image IDs as JSON array for bulk assignment
+    image_ids = models.JSONField(default=list)
+    
+    assigned_at = models.DateTimeField(auto_now_add=True)
+    
+    # Stats
+    total_assigned = models.IntegerField(default=0)
+    completed = models.IntegerField(default=0)
+    
+    class Meta:
+        db_table = 'assignments'
+        ordering = ['-assigned_at']
+    
+    def __str__(self):
+        return f"{self.annotator.username} - {self.batch.name} ({self.completed}/{self.total_assigned})"
+
+
+class AnnotatorStats(models.Model):
+    """Track annotator performance stats for efficient real-time updates"""
+    annotator = models.ForeignKey(User, on_delete=models.CASCADE, related_name='stats')
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='annotator_stats', null=True, blank=True)
+    
+    # Performance metrics (batch-specific if batch is set, else overall)
+    total_images_annotated = models.IntegerField(default=0)
+    total_boxes_created = models.IntegerField(default=0)
+    total_time_spent_seconds = models.FloatField(default=0)  # Total annotation time
+    
+    # Computed speeds (updated on save for efficiency)
+    avg_seconds_per_frame = models.FloatField(default=0)
+    avg_boxes_per_second = models.FloatField(default=0)
+    avg_seconds_per_box = models.FloatField(default=0)
+    
+    # Session tracking
+    last_annotation_at = models.DateTimeField(null=True, blank=True)
+    current_session_start = models.DateTimeField(null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        db_table = 'annotator_stats'
+        unique_together = ['annotator', 'batch']
+    
+    def update_stats(self, time_spent_seconds: float, boxes_count: int):
+        """Update stats after an annotation is saved"""
+        self.total_images_annotated += 1
+        self.total_boxes_created += boxes_count
+        self.total_time_spent_seconds += time_spent_seconds
+        
+        # Recompute averages
+        if self.total_images_annotated > 0:
+            self.avg_seconds_per_frame = self.total_time_spent_seconds / self.total_images_annotated
+        if self.total_time_spent_seconds > 0:
+            self.avg_boxes_per_second = self.total_boxes_created / self.total_time_spent_seconds
+        if self.total_boxes_created > 0:
+            self.avg_seconds_per_box = self.total_time_spent_seconds / self.total_boxes_created
+        
+        self.last_annotation_at = timezone.now()
+        self.save()
+    
+    def __str__(self):
+        batch_str = f" - {self.batch.name}" if self.batch else " (overall)"
+        return f"{self.annotator.username}{batch_str}: {self.avg_seconds_per_frame:.1f}s/frame"
+
+
+class YOLOModel(models.Model):
+    """YOLO model files for inference"""
+    name = models.CharField(max_length=255)
+    version = models.CharField(max_length=50)
+    description = models.TextField(blank=True, default='')
+    
+    # File info
+    file_path = models.CharField(max_length=500)
+    file_name = models.CharField(max_length=255)
+    file_size = models.BigIntegerField(default=0)  # Size in bytes
+    
+    # Model type
+    MODEL_TYPES = [
+        ('pt', 'PyTorch (.pt)'),
+        ('onnx', 'ONNX (.onnx)'),
+    ]
+    model_type = models.CharField(max_length=10, choices=MODEL_TYPES, default='pt')
+    
+    # Metadata
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='uploaded_models')
+    is_active = models.BooleanField(default=True)
+    
+    # Class labels for this model (JSON list of class names)
+    class_names = models.JSONField(default=list, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        db_table = 'yolo_models'
+        ordering = ['-created_at']
+        unique_together = ['name', 'version']
+    
+    def __str__(self):
+        return f"{self.name} v{self.version} ({self.model_type})"
+    
+    def delete(self, *args, **kwargs):
+        # Delete the file when model record is deleted
+        if self.file_path and os.path.exists(self.file_path):
+            os.remove(self.file_path)
+        super().delete(*args, **kwargs)

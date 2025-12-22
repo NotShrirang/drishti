@@ -1,0 +1,19 @@
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from . import views
+
+router = DefaultRouter()
+router.register(r'users', views.UserViewSet)
+router.register(r'batches', views.BatchViewSet)
+router.register(r'images', views.ImageViewSet)
+router.register(r'assignments', views.AssignmentViewSet)
+router.register(r'annotations', views.AnnotationViewSet)
+router.register(r'yolo-models', views.YOLOModelViewSet)
+
+urlpatterns = [
+    path('', include(router.urls)),
+    path('auth/login/', views.LoginView.as_view(), name='login'),
+    path('auth/register/', views.RegisterView.as_view(), name='register'),
+    path('auth/me/', views.CurrentUserView.as_view(), name='current-user'),
+]
+
