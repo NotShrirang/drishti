@@ -189,20 +189,28 @@ export default function Annotate() {
             className="flex items-center gap-2 text-slate-400 hover:text-white transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back
+            <span className="hidden md:inline">Back</span>
           </Link>
-          <div className="h-6 w-px bg-slate-700" />
+          <div className="hidden md:block h-6 w-px bg-slate-700" />
           <div>
-            <h1 className="text-white font-medium">{currentBatch?.name}</h1>
+            <h1 className="hidden md:block text-white font-medium">
+              {currentBatch?.name}
+            </h1>
             <p className="text-slate-400 text-sm">
-              Image {currentImageIndex + 1} of {images.length}
+              <span className="md:hidden">
+                {currentImageIndex + 1} / {images.length}
+              </span>
+              <span className="hidden md:inline">
+                Image {currentImageIndex + 1} of {images.length}
+              </span>
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
           {/* Auto-save toggle */}
-          <label className="flex items-center gap-2 text-sm text-slate-400">
+          {/* Auto-save toggle */}
+          <label className="hidden md:flex items-center gap-2 text-sm text-slate-400">
             <input
               type="checkbox"
               checked={autoSave}
@@ -227,8 +235,23 @@ export default function Annotate() {
             ) : (
               <Save className="w-4 h-4" />
             )}
-            {isSaving ? "Saving..." : "Save (Ctrl+S)"}
+            {isSaving ? (
+              "Saving..."
+            ) : (
+              <span className="hidden md:inline">Save (Ctrl+S)</span>
+            )}
           </button>
+
+          {/* Delete Selected (Mobile Only) */}
+          {selectedAnnotationId && (
+            <button
+              onClick={() => deleteAnnotation(selectedAnnotationId)}
+              className="md:hidden flex items-center justify-center p-2 rounded-lg bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
+              title="Delete Selected Box"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
 
           {/* Visibility toggles */}
           <div className="flex items-center gap-1">
@@ -332,11 +355,11 @@ export default function Annotate() {
             </button>
           </div>
 
-          {/* Visibility Toggle (Mobile Only - moved from top bar) */}
-          <div className="md:hidden p-4 border-b border-slate-700">
+          {/* Mobile Operations Row: Visibility & Clear All */}
+          <div className="md:hidden p-4 border-b border-slate-700 grid grid-cols-2 gap-2">
             <button
               onClick={toggleLabels}
-              className={`w-full flex items-center justify-center gap-2 p-2 rounded-lg transition-colors ${
+              className={`flex items-center justify-center gap-2 p-2 rounded-lg transition-colors text-sm ${
                 showLabels
                   ? "bg-blue-600 text-white"
                   : "bg-slate-700 text-slate-400"
@@ -345,18 +368,26 @@ export default function Annotate() {
               {showLabels ? (
                 <>
                   <Eye className="w-4 h-4" />
-                  <span>Labels Visible</span>
+                  <span>Visible</span>
                 </>
               ) : (
                 <>
                   <EyeOff className="w-4 h-4" />
-                  <span>Labels Hidden</span>
+                  <span>Hidden</span>
                 </>
               )}
             </button>
+            <button
+              onClick={clearAnnotations}
+              className="flex items-center justify-center gap-2 px-3 py-2 bg-red-600/20 hover:bg-red-600/30 text-red-400 rounded-lg transition-colors text-sm"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Clear All</span>
+            </button>
           </div>
-          {/* Tools */}
-          <div className="p-4 border-b border-slate-700">
+
+          {/* Tools - Desktop Only */}
+          <div className="hidden md:block p-4 border-b border-slate-700">
             <h3 className="text-white font-medium mb-3">Annotations</h3>
             <div className="flex gap-2">
               <button
@@ -370,7 +401,7 @@ export default function Annotate() {
           </div>
 
           {/* Filter */}
-          <div className="p-4 border-b border-slate-700">
+          <div className="hidden md:block p-4 border-b border-slate-700">
             <label className="text-sm text-slate-400 block mb-2">
               Filter by Class
             </label>
@@ -388,11 +419,11 @@ export default function Annotate() {
             </select>
           </div>
 
-          {/* Annotations List - Collapsible */}
-          <div className="border-b border-slate-700">
+          {/* Annotations List - Collapsible on Desktop, Fixed height on Mobile */}
+          <div className="md:border-b md:border-slate-700 flex flex-col h-[25%] md:h-auto border-b border-slate-700 md:border-none">
             <button
               onClick={() => setIsBoxesPanelExpanded(!isBoxesPanelExpanded)}
-              className="w-full flex items-center justify-between p-3 hover:bg-slate-700/50 transition-colors"
+              className="w-full flex items-center justify-between p-3 hover:bg-slate-700/50 transition-colors flex-shrink-0"
             >
               <h4 className="text-slate-400 text-xs uppercase tracking-wide">
                 Bounding Boxes ({annotations.length})
@@ -404,7 +435,7 @@ export default function Annotate() {
               )}
             </button>
             {isBoxesPanelExpanded && (
-              <div className="px-3 pb-3 max-h-48 overflow-y-auto space-y-1.5">
+              <div className="px-3 pb-3 overflow-y-auto space-y-1.5 flex-1 md:max-h-48">
                 {annotations.length === 0 ? (
                   <p className="text-slate-500 text-sm py-2 text-center">
                     No annotations
@@ -444,7 +475,7 @@ export default function Annotate() {
           </div>
 
           {/* Image List - Collapsible */}
-          <div className="flex-1 overflow-hidden flex flex-col">
+          <div className="flex-1 overflow-hidden flex flex-col h-[75%] md:h-auto">
             <button
               onClick={() => setIsImagesPanelExpanded(!isImagesPanelExpanded)}
               className="w-full flex items-center justify-between p-3 hover:bg-slate-700/50 transition-colors"
@@ -514,8 +545,8 @@ export default function Annotate() {
             )}
           </div>
 
-          {/* Keyboard Shortcuts */}
-          <div className="border-t border-slate-700 p-4">
+          {/* Keyboard Shortcuts - Desktop Only */}
+          <div className="hidden md:block border-t border-slate-700 p-4">
             <h4 className="text-slate-400 text-xs uppercase tracking-wide mb-2">
               Shortcuts
             </h4>

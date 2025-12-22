@@ -161,7 +161,7 @@ export default function Users() {
       {/* Annotator Progress with Performance Stats */}
       {annotatorStats.length > 0 && (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 mb-6">
-          <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+          <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h2 className="font-semibold text-slate-800 flex items-center gap-2">
               <Zap className="w-4 h-4 text-amber-500" />
               Annotator Progress & Performance
@@ -169,7 +169,7 @@ export default function Users() {
             {hasAdminAccess() && (
               <button
                 onClick={() => setShowPerformanceStats(!showPerformanceStats)}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors w-full sm:w-auto"
               >
                 {showPerformanceStats ? (
                   <EyeOff className="w-4 h-4" />
@@ -193,28 +193,30 @@ export default function Users() {
                   key={stat.user.id}
                   className="p-4 hover:bg-slate-50 transition-colors"
                 >
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 bg-emerald-600 rounded-xl flex items-center justify-center text-white font-bold text-lg">
+                      <div className="w-12 h-12 bg-emerald-600 rounded-xl flex-shrink-0 flex items-center justify-center text-white font-bold text-lg shadow-sm shadow-emerald-200">
                         {stat.user.username.charAt(0).toUpperCase()}
                       </div>
-                      <div>
-                        <p className="font-semibold text-slate-800">
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-800 truncate">
                           {stat.user.first_name || stat.user.username}
                         </p>
-                        <p className="text-sm text-slate-500">
+                        <p className="text-sm text-slate-500 truncate">
                           @{stat.user.username}
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-4">
-                      <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-700">
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+                      <span className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-700">
                         <CheckCircle className="w-4 h-4" />
-                        {stat.total_completed} done
+                        {stat.total_completed}{" "}
+                        <span className="hidden xs:inline">done</span>
                       </span>
-                      <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-amber-100 text-amber-700">
+                      <span className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-amber-100 text-amber-700">
                         <Clock className="w-4 h-4" />
-                        {stat.pending} pending
+                        {stat.pending}{" "}
+                        <span className="hidden xs:inline">pending</span>
                       </span>
                     </div>
                   </div>
@@ -249,57 +251,67 @@ export default function Users() {
                   {/* Performance stats (collapsible) - Admin/ML Engineer only */}
                   {showPerformanceStats && hasAdminAccess() && perf && (
                     <div className="mt-3 pt-3 border-t border-slate-100">
-                      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                        <div className="flex items-center gap-2 p-2.5 bg-blue-50 rounded-lg">
-                          <Timer className="w-4 h-4 text-blue-600" />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+                        <div className="flex items-center gap-3 p-3 bg-blue-50/50 rounded-xl border border-blue-100">
+                          <div className="p-2 bg-blue-100 rounded-lg">
+                            <Timer className="w-4 h-4 text-blue-600" />
+                          </div>
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-blue-600 font-medium">
+                            <p className="text-[10px] uppercase tracking-wide text-blue-600 font-bold mb-0.5">
                               Per Frame
                             </p>
-                            <p className="text-sm font-bold text-blue-700">
+                            <p className="text-sm font-bold text-slate-700">
                               {formatSpeed(perf.avg_seconds_per_frame)}
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 p-2.5 bg-violet-50 rounded-lg">
-                          <Box className="w-4 h-4 text-violet-600" />
+                        <div className="flex items-center gap-3 p-3 bg-violet-50/50 rounded-xl border border-violet-100">
+                          <div className="p-2 bg-violet-100 rounded-lg">
+                            <Box className="w-4 h-4 text-violet-600" />
+                          </div>
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-violet-600 font-medium">
+                            <p className="text-[10px] uppercase tracking-wide text-violet-600 font-bold mb-0.5">
                               Per Box
                             </p>
-                            <p className="text-sm font-bold text-violet-700">
+                            <p className="text-sm font-bold text-slate-700">
                               {formatSpeed(perf.avg_seconds_per_box)}
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 p-2.5 bg-emerald-50 rounded-lg">
-                          <TrendingUp className="w-4 h-4 text-emerald-600" />
+                        <div className="flex items-center gap-3 p-3 bg-emerald-50/50 rounded-xl border border-emerald-100">
+                          <div className="p-2 bg-emerald-100 rounded-lg">
+                            <TrendingUp className="w-4 h-4 text-emerald-600" />
+                          </div>
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-emerald-600 font-medium">
+                            <p className="text-[10px] uppercase tracking-wide text-emerald-600 font-bold mb-0.5">
                               Boxes/min
                             </p>
-                            <p className="text-sm font-bold text-emerald-700">
+                            <p className="text-sm font-bold text-slate-700">
                               {perf.avg_boxes_per_second > 0
                                 ? (perf.avg_boxes_per_second * 60).toFixed(1)
                                 : "N/A"}
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 p-2.5 bg-amber-50 rounded-lg">
-                          <Box className="w-4 h-4 text-amber-600" />
+                        <div className="flex items-center gap-3 p-3 bg-amber-50/50 rounded-xl border border-amber-100">
+                          <div className="p-2 bg-amber-100 rounded-lg">
+                            <Box className="w-4 h-4 text-amber-600" />
+                          </div>
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-amber-600 font-medium">
+                            <p className="text-[10px] uppercase tracking-wide text-amber-600 font-bold mb-0.5">
                               Total Boxes
                             </p>
-                            <p className="text-sm font-bold text-amber-700">
+                            <p className="text-sm font-bold text-slate-700">
                               {perf.total_boxes_created || 0}
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 p-2.5 bg-slate-100 rounded-lg">
-                          <Clock className="w-4 h-4 text-slate-600" />
+                        <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
+                          <div className="p-2 bg-slate-200 rounded-lg">
+                            <Clock className="w-4 h-4 text-slate-600" />
+                          </div>
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-slate-500 font-medium">
+                            <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold mb-0.5">
                               Total Time
                             </p>
                             <p className="text-sm font-bold text-slate-700">
@@ -354,7 +366,72 @@ export default function Users() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile List View */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {filteredUsers.map((user) => (
+            <div key={user.id} className="p-4 space-y-3">
+              <div className="flex items-start justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white font-bold shadow-sm">
+                    {user.username.charAt(0).toUpperCase()}
+                  </div>
+                  <div>
+                    <p className="font-semibold text-slate-800">
+                      {user.username}
+                    </p>
+                    <p className="text-sm text-slate-500">
+                      {user.first_name} {user.last_name}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium ${
+                    user.is_active
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-red-100 text-red-700"
+                  }`}
+                >
+                  {user.is_active ? "Active" : "Inactive"}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-3 pt-1">
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">
+                        Role
+                      </p>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${getRoleBadge(
+                          user.role
+                        )}`}
+                      >
+                        {getRoleIcon(user.role)}
+                        {user.role.replace("_", " ")}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">
+                        Annotations
+                      </p>
+                      <p className="font-bold text-slate-700 text-base">
+                        {user.total_annotations}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs text-slate-400 pl-1">
+                <span className="truncate">{user.email || "No email"}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full">
             <thead className="bg-slate-50">
               <tr>

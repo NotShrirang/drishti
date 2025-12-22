@@ -1,4 +1,4 @@
-import { Outlet, NavLink, useNavigate } from "react-router-dom";
+import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
 import { useState } from "react";
 import {
@@ -16,7 +16,11 @@ import {
 export default function Layout() {
   const { user, logout, hasAdminAccess } = useAuthStore();
   const navigate = useNavigate();
+  const location = useLocation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  // Check if we are on the annotation page
+  const isAnnotatePage = location.pathname.startsWith("/annotate/");
 
   const handleLogout = () => {
     logout();
@@ -35,24 +39,26 @@ export default function Layout() {
   }
 
   return (
-    <div className="flex h-screen bg-slate-100 overflow-hidden">
-      {/* Mobile Header */}
-      <div className="md:hidden fixed top-0 left-0 right-0 bg-slate-900 text-white z-20 flex items-center justify-between p-4 px-4 h-16">
-        <button
-          onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-          className="p-1 hover:bg-slate-800 rounded"
-        >
-          {isSidebarOpen ? (
-            <X className="w-6 h-6" />
-          ) : (
-            <Menu className="w-6 h-6" />
-          )}
-        </button>
-        <div className="flex items-center gap-2">
-          <Eye className="w-6 h-6 text-blue-400" />
-          <span className="font-bold text-lg">Drishti</span>
+    <div className="flex h-[100dvh] bg-slate-100 overflow-hidden">
+      {/* Mobile Header - Hide on Annotate Page for immersive experience */}
+      {!isAnnotatePage && (
+        <div className="md:hidden fixed top-0 left-0 right-0 bg-slate-900 text-white z-20 flex items-center justify-start gap-4 p-4 px-4 h-16">
+          <button
+            onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+            className="p-1 hover:bg-slate-800 rounded"
+          >
+            {isSidebarOpen ? (
+              <X className="w-6 h-6" />
+            ) : (
+              <Menu className="w-6 h-6" />
+            )}
+          </button>
+          <div className="flex items-center gap-2">
+            <Eye className="w-6 h-6 text-blue-400" />
+            <span className="font-bold text-lg">Drishti</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Sidebar Overlay for Mobile */}
       {isSidebarOpen && (
@@ -125,7 +131,13 @@ export default function Layout() {
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 overflow-auto md:pt-0 pt-16 w-full">
+      <main
+        className={`flex-1 w-full ${
+          isAnnotatePage
+            ? "overflow-hidden pt-0 md:pt-0"
+            : "overflow-auto pt-16 md:pt-0"
+        }`}
+      >
         <Outlet />
       </main>
     </div>
