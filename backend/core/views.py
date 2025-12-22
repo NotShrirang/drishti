@@ -1196,6 +1196,34 @@ class ImageViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(status=status_filter)
         
         return queryset
+
+    def destroy(self, request, *args, **kwargs):
+        """Delete an image and its associated files"""
+        image = self.get_object()
+        batch = image.batch
+        
+        # Delete image file
+        if image.file_path and os.path.exists(image.file_path):
+            try:
+                os.remove(image.file_path)
+            except Exception as e:
+                print(f"Warning: Failed to delete image file at {image.file_path}: {e}")
+                
+        # Delete annotation file
+        if image.annotation_path and os.path.exists(image.annotation_path):
+            try:
+                os.remove(image.annotation_path)
+            except Exception as e:
+                print(f"Warning: Failed to delete annotation file at {image.annotation_path}: {e}")
+        
+        # Delete the image record
+        image.delete()
+        
+        # Update batch stats
+        batch.total_images = batch.images.count()
+        self._update_batch_stats(batch)
+        
+        return Response(status=status.HTTP_204_NO_CONTENT)
     
     @action(detail=True, methods=['get'])
     def serve(self, request, pk=None):

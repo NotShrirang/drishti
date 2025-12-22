@@ -1,7 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
-import { batchesAPI, usersAPI, assignmentsAPI } from "../services/api";
+import {
+  batchesAPI,
+  usersAPI,
+  assignmentsAPI,
+  imagesAPI,
+} from "../services/api";
 import { AuthImage } from "../hooks/useAuthImage.jsx";
 import {
   ArrowLeft,
@@ -188,6 +193,31 @@ export default function BatchDetail() {
       console.error("Failed to delete batch:", error);
       setIsDeleting(false);
       setShowDeleteModal(false);
+    }
+  };
+
+  const handleDeleteImage = async (imageId) => {
+    if (
+      window.confirm(
+        "Are you sure you want to delete this image? This action cannot be undone."
+      )
+    ) {
+      try {
+        await imagesAPI.delete(imageId);
+        // Remove from local state
+        setImages((prev) => prev.filter((img) => img.id !== imageId));
+        // Update batch count locally
+        setBatch((prev) => ({
+          ...prev,
+          total_images: prev.total_images - 1,
+        }));
+        // Reload stats to be sure
+        const statsRes = await batchesAPI.getStats(id);
+        setStats(statsRes.data);
+      } catch (error) {
+        console.error("Failed to delete image:", error);
+        alert("Failed to delete image");
+      }
     }
   };
 
@@ -669,71 +699,93 @@ export default function BatchDetail() {
                 className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 max-h-[600px] overflow-y-auto p-1"
               >
                 {filteredImages.map((image, index) => (
-                  <Link
-                    key={image.id}
-                    to={`/annotate/${batch.id}/${image.id}`}
-                    className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-transparent hover:border-blue-400 transition-all shadow-sm hover:shadow-lg"
-                    ref={
-                      index === filteredImages.length - 5 && hasNextPage
-                        ? lastImageElementRef
-                        : null
-                    }
-                  >
-                    <AuthImage
-                      imageId={image.id}
-                      alt={image.filename}
-                      className="w-full h-full object-cover"
-                    />
+                  <div key={image.id} className="flex flex-col gap-2">
+                    <Link
+                      to={`/annotate/${batch.id}/${image.id}`}
+                      className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-transparent hover:border-blue-400 transition-all shadow-sm hover:shadow-lg"
+                      ref={
+                        index === filteredImages.length - 5 && hasNextPage
+                          ? lastImageElementRef
+                          : null
+                      }
+                    >
+                      <AuthImage
+                        imageId={image.id}
+                        alt={image.filename}
+                        className="w-full h-full object-cover"
+                      />
 
-                    {/* Hover overlay */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                      <div className="bg-white/95 backdrop-blur-sm rounded-lg px-3 py-2 flex items-center gap-2 shadow-lg">
-                        <Play className="w-4 h-4 text-blue-600" />
-                        <span className="text-sm font-medium text-slate-700">
-                          Annotate
+                      {/* Hover overlay */}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                        <div className="bg-white/95 backdrop-blur-sm rounded-lg px-3 py-2 flex items-center gap-2 shadow-lg">
+                          <Play className="w-4 h-4 text-blue-600" />
+                          <span className="text-sm font-medium text-slate-700">
+                            Annotate
+                          </span>
+                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleDeleteImage(image.id);
+                          }}
+                          className="p-2 bg-red-600/95 backdrop-blur-sm text-white rounded-lg hover:bg-red-700 transition-colors shadow-lg"
+                          title="Delete Image"
+                        >
+                          <Trash2 className="w-5 h-5" />
+                        </button>
+                      </div>
+
+                      {/* Status Badge - Top Right */}
+                      <div className="absolute top-2 right-2">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border backdrop-blur-sm bg-white/90 ${getStatusColor(
+                            image.status
+                          )}`}
+                        >
+                          {getStatusIcon(image.status)}
+                          {image.status.replace("_", " ")}
                         </span>
                       </div>
-                    </div>
 
-                    {/* Status Badge - Top Right */}
-                    <div className="absolute top-2 right-2">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border backdrop-blur-sm bg-white/90 ${getStatusColor(
-                          image.status
-                        )}`}
+                      {/* Assignment Badge - Top Left */}
+                      {image.assigned_to && (
+                        <div className="absolute top-2 left-2">
+                          <div className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-blue-600 text-white">
+                            <User className="w-3 h-3" />
+                            {image.assigned_to_name}
+                          </div>
+                        </div>
+                      )}
+                    </Link>
+
+                    {/* Metadata - Below Image */}
+                    <div className="px-1">
+                      <p
+                        className="text-slate-800 text-xs truncate font-medium mb-1"
+                        title={image.filename}
                       >
-                        {getStatusIcon(image.status)}
-                        {image.status.replace("_", " ")}
-                      </span>
-                    </div>
-
-                    {/* Assignment Badge - Top Left */}
-                    {image.assigned_to && (
-                      <div className="absolute top-2 left-2">
-                        <div className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-blue-600 text-white">
-                          <User className="w-3 h-3" />
-                          {image.assigned_to_name}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Annotation count badge */}
-                    {image.annotation_count > 0 && (
-                      <div className="absolute bottom-2 right-2">
-                        <div className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-violet-600 text-white">
-                          <Box className="w-3 h-3" />
-                          {image.annotation_count}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Filename - Bottom */}
-                    <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent p-2">
-                      <p className="text-white text-xs truncate font-medium">
                         {image.filename}
                       </p>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-slate-400">
+                          {image.width && image.height
+                            ? `${image.width}×${image.height}`
+                            : "---"}
+                        </span>
+                        {image.annotation_count > 0 ? (
+                          <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[10px] font-bold">
+                            <Box className="w-2.5 h-2.5" />
+                            {image.annotation_count}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-slate-300 italic">
+                            Empty
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </Link>
+                  </div>
                 ))}
 
                 {/* Loader for loading more images */}

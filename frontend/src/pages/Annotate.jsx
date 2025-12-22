@@ -52,6 +52,7 @@ export default function Annotate() {
     selectAnnotation,
     clearAnnotations,
     saveAnnotations,
+    deleteImage,
     toggleLabels,
     hideAll,
     showAll,
@@ -113,22 +114,34 @@ export default function Annotate() {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // Don't trigger shortcuts when typing in inputs
-      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+      // Don't trigger shortcuts when typing in inputs/textareas
+      if (
+        e.target.tagName === "INPUT" ||
+        e.target.tagName === "SELECT" ||
+        e.target.tagName === "TEXTAREA"
+      )
+        return;
 
-      if (e.key === "d" || e.key === "D") {
+      const key = e.key.toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+
+      if (!ctrl && (key === "d" || e.key === "ArrowRight")) {
         e.preventDefault();
         goToNextImage();
-      } else if (e.key === "a" || e.key === "A") {
+      } else if (!ctrl && (key === "a" || e.key === "ArrowLeft")) {
         e.preventDefault();
         goToPreviousImage();
-      } else if (e.ctrlKey && e.key === "h") {
+      } else if (ctrl && key === "h") {
         e.preventDefault();
-        hideAll();
-      } else if (e.ctrlKey && e.key === "a") {
+        if (showBoxes || showLabels) {
+          hideAll();
+        } else {
+          showAll();
+        }
+      } else if (ctrl && key === "a") {
         e.preventDefault();
         showAll();
-      } else if (e.ctrlKey && e.key === "s") {
+      } else if (ctrl && key === "s") {
         e.preventDefault();
         saveAnnotations();
       } else if (e.key === "Delete" || e.key === "Backspace") {
@@ -145,7 +158,18 @@ export default function Annotate() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedAnnotationId]);
+  }, [
+    selectedAnnotationId,
+    showBoxes,
+    showLabels,
+    goToNextImage,
+    goToPreviousImage,
+    hideAll,
+    showAll,
+    saveAnnotations,
+    deleteAnnotation,
+    selectAnnotation,
+  ]);
 
   const handleBoxCreated = (box) => {
     setPendingBox(box);
@@ -166,6 +190,20 @@ export default function Annotate() {
     setPendingBox(null);
   };
 
+  const handleDeleteImage = async (imgId) => {
+    if (
+      window.confirm(
+        "Are you sure you want to delete this image? This action cannot be undone."
+      )
+    ) {
+      try {
+        await deleteImage(imgId || currentImage.id);
+      } catch (error) {
+        alert("Failed to delete image");
+      }
+    }
+  };
+
   const filteredAnnotations =
     filterClass === "all"
       ? annotations
@@ -175,6 +213,21 @@ export default function Annotate() {
     return (
       <div className="flex items-center justify-center h-full">
         <div className="w-8 h-8 border-3 border-blue-600/30 border-t-blue-600 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!isLoading && images.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full bg-slate-900 text-white p-6">
+        <h2 className="text-2xl font-bold mb-4">No images in this batch</h2>
+        <Link
+          to={`/batches/${batchId}`}
+          className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg transition-colors flex items-center gap-2"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          Back to Batch Details
+        </Link>
       </div>
     );
   }
@@ -193,17 +246,26 @@ export default function Annotate() {
           </Link>
           <div className="hidden md:block h-6 w-px bg-slate-700" />
           <div>
-            <h1 className="hidden md:block text-white font-medium">
+            <h1 className="hidden lg:block text-white font-medium">
               {currentBatch?.name}
             </h1>
-            <p className="text-slate-400 text-sm">
-              <span className="md:hidden">
+            <div className="flex items-center gap-3 text-sm">
+              <span className="text-slate-400 bg-slate-700/50 px-2 py-0.5 rounded">
                 {currentImageIndex + 1} / {images.length}
               </span>
-              <span className="hidden md:inline">
-                Image {currentImageIndex + 1} of {images.length}
+              <span
+                className="text-slate-300 truncate max-w-[150px] md:max-w-[300px]"
+                title={currentImage?.filename}
+              >
+                {currentImage?.filename}
               </span>
-            </p>
+              <span className="hidden md:inline text-slate-500 text-xs">
+                ({currentImage?.width} × {currentImage?.height})
+              </span>
+              <span className="bg-blue-600/20 text-blue-400 px-2 py-0.5 rounded-full text-xs font-semibold border border-blue-500/30">
+                {annotations.length} Objects
+              </span>
+            </div>
           </div>
         </div>
 
@@ -242,6 +304,16 @@ export default function Annotate() {
             )}
           </button>
 
+          {/* Delete Image button */}
+          <button
+            onClick={() => handleDeleteImage()}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
+            title="Delete Current Image"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span className="hidden md:inline">Delete Image</span>
+          </button>
+
           {/* Delete Selected (Mobile Only) */}
           {selectedAnnotationId && (
             <button
@@ -263,17 +335,19 @@ export default function Annotate() {
               <Settings2 className="w-4 h-4" />
             </button>
             <button
-              onClick={toggleLabels}
+              onClick={() => (showBoxes || showLabels ? hideAll() : showAll())}
               className={`hidden md:block p-2 rounded-lg transition-colors ${
-                showLabels
+                showBoxes || showLabels
                   ? "bg-blue-600 text-white"
                   : "bg-slate-700 text-slate-400"
               }`}
               title={
-                showLabels ? "Hide Labels (Ctrl+H)" : "Show Labels (Ctrl+A)"
+                showBoxes || showLabels
+                  ? "Hide Annotations (Ctrl+H)"
+                  : "Show Annotations (Ctrl+H)"
               }
             >
-              {showLabels ? (
+              {showBoxes || showLabels ? (
                 <Eye className="w-4 h-4" />
               ) : (
                 <EyeOff className="w-4 h-4" />
@@ -314,16 +388,6 @@ export default function Annotate() {
           >
             <ChevronRight className="w-6 h-6" />
           </button>
-
-          {/* Status indicator */}
-          <div className="absolute bottom-4 left-4 px-3 py-1.5 bg-black/70 rounded-lg">
-            <p className="text-white text-sm">
-              {currentImage?.filename}
-              <span className="ml-2 text-slate-400">
-                ({currentImage?.width} × {currentImage?.height})
-              </span>
-            </p>
-          </div>
         </div>
 
         {/* Right Sidebar */}
@@ -358,14 +422,14 @@ export default function Annotate() {
           {/* Mobile Operations Row: Visibility & Clear All */}
           <div className="md:hidden p-4 border-b border-slate-700 grid grid-cols-2 gap-2">
             <button
-              onClick={toggleLabels}
+              onClick={() => (showBoxes || showLabels ? hideAll() : showAll())}
               className={`flex items-center justify-center gap-2 p-2 rounded-lg transition-colors text-sm ${
-                showLabels
+                showBoxes || showLabels
                   ? "bg-blue-600 text-white"
                   : "bg-slate-700 text-slate-400"
               }`}
             >
-              {showLabels ? (
+              {showBoxes || showLabels ? (
                 <>
                   <Eye className="w-4 h-4" />
                   <span>Visible</span>
@@ -517,27 +581,45 @@ export default function Annotate() {
                       img.status === "completed";
                     const isBeingAnnotated = img.status === "being_annotated";
                     return (
-                      <button
+                      <div
                         key={img.id}
-                        onClick={() => goToImage(index)}
-                        className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs transition-colors ${
+                        className={`group w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs transition-colors ${
                           index === currentImageIndex
                             ? "bg-blue-600 text-white"
                             : "text-slate-300 hover:bg-slate-700"
                         }`}
                       >
-                        {/* Status indicator */}
-                        {isAnnotated ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-                        ) : isBeingAnnotated ? (
-                          <Circle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                        ) : (
-                          <Circle className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
-                        )}
-                        <span className="truncate flex-1 text-left">
-                          {img.filename}
-                        </span>
-                      </button>
+                        <button
+                          onClick={() => goToImage(index)}
+                          className="flex-1 flex items-center gap-2 overflow-hidden"
+                        >
+                          {/* Status indicator */}
+                          {isAnnotated ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                          ) : isBeingAnnotated ? (
+                            <Circle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                          ) : (
+                            <Circle className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
+                          )}
+                          <span className="truncate flex-1 text-left">
+                            {img.filename}
+                          </span>
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteImage(img.id);
+                          }}
+                          className={`p-1 rounded hover:bg-red-600/30 text-slate-400 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity ${
+                            index === currentImageIndex
+                              ? "text-white/70 hover:text-white"
+                              : ""
+                          }`}
+                          title="Delete Image"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -551,12 +633,12 @@ export default function Annotate() {
               Shortcuts
             </h4>
             <div className="grid grid-cols-2 gap-1 text-xs">
-              <span className="text-slate-500">A</span>
+              <span className="text-slate-500">A / ←</span>
               <span className="text-slate-300">Previous</span>
-              <span className="text-slate-500">D</span>
+              <span className="text-slate-500">D / →</span>
               <span className="text-slate-300">Next</span>
-              <span className="text-slate-500">Del</span>
-              <span className="text-slate-300">Delete Box</span>
+              <span className="text-slate-500">Ctrl+H</span>
+              <span className="text-slate-300">Toggle Hide</span>
               <span className="text-slate-500">Ctrl+S</span>
               <span className="text-slate-300">Save</span>
             </div>

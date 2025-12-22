@@ -74,6 +74,7 @@ export const imagesAPI = {
     api.post(`/images/${id}/save_annotations/`, data),
   updateStatus: (id, status) =>
     api.post(`/images/${id}/update_status/`, { status }),
+  delete: (id) => api.delete(`/images/${id}/`),
   getMyWork: () => api.get('/images/my_work/'),
 };
 

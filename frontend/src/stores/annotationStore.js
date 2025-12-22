@@ -22,6 +22,7 @@ export const useAnnotationStore = create((set, get) => ({
   isLoading: false,
   isSaving: false,
   hasUnsavedChanges: false,
+  imageModified: false, // Tracks if any edits were made during this session
 
   // Time tracking for speed stats
   imageLoadedAt: null,  // Timestamp when current image was loaded
@@ -88,6 +89,7 @@ export const useAnnotationStore = create((set, get) => ({
         classLabels: image.class_labels || get().classLabels,
         selectedAnnotationId: null,
         hasUnsavedChanges: false,
+        imageModified: false,
         isLoading: false,
         // Time tracking reset
         imageLoadedAt: now,
@@ -206,6 +208,7 @@ export const useAnnotationStore = create((set, get) => ({
     set((state) => ({
       annotations: [...state.annotations, newAnnotation],
       hasUnsavedChanges: true,
+      imageModified: true,
     }));
 
     // Auto-save if enabled (without time tracking - time is tracked on navigation)
@@ -225,6 +228,7 @@ export const useAnnotationStore = create((set, get) => ({
         ann.id === id ? { ...ann, ...updates } : ann
       ),
       hasUnsavedChanges: true,
+      imageModified: true,
     }));
 
     if (get().autoSave) {
@@ -240,6 +244,7 @@ export const useAnnotationStore = create((set, get) => ({
       annotations: state.annotations.filter((ann) => ann.id !== id),
       selectedAnnotationId: state.selectedAnnotationId === id ? null : state.selectedAnnotationId,
       hasUnsavedChanges: true,
+      imageModified: true,
     }));
 
     if (get().autoSave) {
@@ -258,6 +263,7 @@ export const useAnnotationStore = create((set, get) => ({
     set({
       annotations: [],
       hasUnsavedChanges: true,
+      imageModified: true,
     });
   },
 
@@ -265,9 +271,13 @@ export const useAnnotationStore = create((set, get) => ({
   // includeTime: true = send time tracking (for manual save or navigation)
   //              false = skip time (for auto-save during editing)
   saveAnnotations: async (includeTime = true) => {
-    const { currentImage, annotations, isSaving } = get();
+    const { currentImage, annotations, isSaving, hasUnsavedChanges, imageModified } = get();
 
     if (!currentImage || isSaving) return;
+
+    // Only save if there are unsaved changes OR if the image was modified at all (for time tracking)
+    // If neither, we skip the API call.
+    if (!hasUnsavedChanges && !imageModified) return;
 
     // Track final activity before saving
     get().trackActivity();
@@ -299,7 +309,11 @@ export const useAnnotationStore = create((set, get) => ({
 
       await imagesAPI.saveAnnotations(currentImage.id, requestData);
 
-      set({ hasUnsavedChanges: false, isSaving: false });
+      set({
+        hasUnsavedChanges: false,
+        isSaving: false,
+        imageModified: includeTime ? false : get().imageModified
+      });
 
       // Update image status in list
       set((state) => ({
@@ -314,6 +328,44 @@ export const useAnnotationStore = create((set, get) => ({
     } catch (error) {
       console.error('Failed to save annotations:', error);
       set({ isSaving: false });
+    }
+  },
+
+  deleteImage: async (imageId) => {
+    try {
+      await imagesAPI.delete(imageId);
+
+      const { images, currentImageIndex } = get();
+      const newImages = images.filter(img => img.id !== imageId);
+
+      if (newImages.length === 0) {
+        set({
+          images: [],
+          currentImage: null,
+          currentImageIndex: 0,
+          annotations: [],
+        });
+        return;
+      }
+
+      // If we deleted the current image, we need to load a new one
+      if (get().currentImage?.id === imageId) {
+        const nextIndex = Math.min(currentImageIndex, newImages.length - 1);
+        const nextImage = newImages[nextIndex];
+
+        set({ images: newImages });
+        await get().loadImage(nextImage.id);
+      } else {
+        // Just update images and currentImageIndex
+        const newIndex = newImages.findIndex(img => img.id === get().currentImage?.id);
+        set({
+          images: newImages,
+          currentImageIndex: newIndex >= 0 ? newIndex : 0
+        });
+      }
+    } catch (error) {
+      console.error('Failed to delete image:', error);
+      throw error;
     }
   },
 
