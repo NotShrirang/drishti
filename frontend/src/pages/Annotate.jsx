@@ -13,12 +13,14 @@ import {
   EyeOff,
   Tag,
   Trash2,
+  X,
   RotateCcw,
   Loader2,
   Check,
   Circle,
   CheckCircle2,
   PlayCircle,
+  Settings2,
 } from "lucide-react";
 
 export default function Annotate() {
@@ -61,6 +63,7 @@ export default function Annotate() {
   const [filterClass, setFilterClass] = useState("all");
   const [isBoxesPanelExpanded, setIsBoxesPanelExpanded] = useState(true);
   const [isImagesPanelExpanded, setIsImagesPanelExpanded] = useState(true);
+  const [showMobileSettings, setShowMobileSettings] = useState(false);
 
   // Find the first unannotated image index
   const getFirstUnannotatedIndex = () => {
@@ -230,8 +233,15 @@ export default function Annotate() {
           {/* Visibility toggles */}
           <div className="flex items-center gap-1">
             <button
+              onClick={() => setShowMobileSettings(!showMobileSettings)}
+              className="md:hidden p-2 rounded-lg bg-slate-700 text-slate-400 hover:text-white transition-colors"
+              title="Settings & Tools"
+            >
+              <Settings2 className="w-4 h-4" />
+            </button>
+            <button
               onClick={toggleLabels}
-              className={`p-2 rounded-lg transition-colors ${
+              className={`hidden md:block p-2 rounded-lg transition-colors ${
                 showLabels
                   ? "bg-blue-600 text-white"
                   : "bg-slate-700 text-slate-400"
@@ -294,7 +304,57 @@ export default function Annotate() {
         </div>
 
         {/* Right Sidebar */}
-        <div className="w-72 bg-slate-800 border-l border-slate-700 flex flex-col">
+        {/* Mobile Overlay */}
+        {showMobileSettings && (
+          <div
+            className="md:hidden fixed inset-0 bg-black/50 z-30"
+            onClick={() => setShowMobileSettings(false)}
+          />
+        )}
+        <div
+          className={`
+          fixed md:relative inset-y-0 right-0 w-72 bg-slate-800 border-l border-slate-700 flex flex-col z-40 transition-transform duration-300 ease-in-out
+          ${
+            showMobileSettings
+              ? "translate-x-0"
+              : "translate-x-full md:translate-x-0"
+          }
+        `}
+        >
+          {/* Mobile Header for Sidebar */}
+          <div className="md:hidden p-4 border-b border-slate-700 flex items-center justify-between">
+            <h3 className="text-white font-medium">Tools & Settings</h3>
+            <button
+              onClick={() => setShowMobileSettings(false)}
+              className="text-slate-400 hover:text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          {/* Visibility Toggle (Mobile Only - moved from top bar) */}
+          <div className="md:hidden p-4 border-b border-slate-700">
+            <button
+              onClick={toggleLabels}
+              className={`w-full flex items-center justify-center gap-2 p-2 rounded-lg transition-colors ${
+                showLabels
+                  ? "bg-blue-600 text-white"
+                  : "bg-slate-700 text-slate-400"
+              }`}
+            >
+              {showLabels ? (
+                <>
+                  <Eye className="w-4 h-4" />
+                  <span>Labels Visible</span>
+                </>
+              ) : (
+                <>
+                  <EyeOff className="w-4 h-4" />
+                  <span>Labels Hidden</span>
+                </>
+              )}
+            </button>
+          </div>
           {/* Tools */}
           <div className="p-4 border-b border-slate-700">
             <h3 className="text-white font-medium mb-3">Annotations</h3>
@@ -598,6 +658,40 @@ function AnnotationCanvas({
       height: e.target.naturalHeight,
     });
     setImgLoaded(true);
+  };
+
+  // Touch handlers to emulate mouse events
+  const handleTouchStart = (e) => {
+    e.preventDefault(); // Prevent scrolling
+    const touch = e.touches[0];
+    const mouseEvent = new MouseEvent("mousedown", {
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      button: 0,
+      buttons: 1,
+    });
+    handleMouseDown(mouseEvent);
+  };
+
+  const handleTouchMove = (e) => {
+    e.preventDefault();
+    const touch = e.touches[0];
+    const mouseEvent = new MouseEvent("mousemove", {
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      button: 0,
+      buttons: 1,
+    });
+    handleMouseMove(mouseEvent);
+  };
+
+  const handleTouchEnd = (e) => {
+    e.preventDefault();
+    const mouseEvent = new MouseEvent("mouseup", {
+      button: 0,
+      buttons: 0,
+    });
+    handleMouseUp(mouseEvent);
   };
 
   // Handle zoom with scroll wheel - zoom toward cursor position
@@ -980,6 +1074,9 @@ function AnnotationCanvas({
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
     >
       {/* Image */}
       {imageUrl && (

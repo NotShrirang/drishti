@@ -1,7 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuthStore } from '../stores/authStore';
-import { batchesAPI, yoloModelsAPI } from '../services/api';
+import { useState, useEffect, useRef } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useAuthStore } from "../stores/authStore";
+import { batchesAPI, yoloModelsAPI } from "../services/api";
 import {
   Plus,
   FolderOpen,
@@ -21,7 +21,7 @@ import {
   Brain,
   Scissors,
   Play,
-} from 'lucide-react';
+} from "lucide-react";
 
 export default function Batches() {
   const { hasAdminAccess } = useAuthStore();
@@ -39,7 +39,7 @@ export default function Batches() {
       const response = await batchesAPI.getAll();
       setBatches(response.data);
     } catch (error) {
-      console.error('Failed to load batches:', error);
+      console.error("Failed to load batches:", error);
     } finally {
       setIsLoading(false);
     }
@@ -47,16 +47,16 @@ export default function Batches() {
 
   const getStatusColor = (status) => {
     const colors = {
-      pending: 'bg-slate-100 text-slate-600',
-      downloading: 'bg-blue-100 text-blue-700',
-      extracting: 'bg-indigo-100 text-indigo-700',
-      processing: 'bg-yellow-100 text-yellow-700',
-      ready: 'bg-green-100 text-green-700',
-      in_progress: 'bg-purple-100 text-purple-700',
-      completed: 'bg-emerald-100 text-emerald-700',
-      failed: 'bg-red-100 text-red-700',
+      pending: "bg-slate-100 text-slate-600",
+      downloading: "bg-blue-100 text-blue-700",
+      extracting: "bg-indigo-100 text-indigo-700",
+      processing: "bg-yellow-100 text-yellow-700",
+      ready: "bg-green-100 text-green-700",
+      in_progress: "bg-purple-100 text-purple-700",
+      completed: "bg-emerald-100 text-emerald-700",
+      failed: "bg-red-100 text-red-700",
     };
-    return colors[status] || 'bg-slate-100 text-slate-600';
+    return colors[status] || "bg-slate-100 text-slate-600";
   };
 
   const handleBatchCreated = (batch) => {
@@ -80,7 +80,7 @@ export default function Batches() {
   return (
     <div className="p-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Batches</h1>
           <p className="text-slate-500 mt-1">Manage your annotation batches</p>
@@ -88,7 +88,7 @@ export default function Batches() {
         {hasAdminAccess() && (
           <button
             onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+            className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors w-full md:w-auto"
           >
             <Plus className="w-5 h-5" />
             <span>New Batch</span>
@@ -100,7 +100,9 @@ export default function Batches() {
       {batches.length === 0 ? (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-12 text-center">
           <FolderOpen className="w-12 h-12 text-slate-300 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-slate-800 mb-2">No batches yet</h3>
+          <h3 className="text-lg font-medium text-slate-800 mb-2">
+            No batches yet
+          </h3>
           <p className="text-slate-500 mb-4">
             Create your first batch by uploading data from Google Drive
           </p>
@@ -128,33 +130,45 @@ export default function Batches() {
                     <FolderOpen className="w-5 h-5 text-blue-600" />
                   </div>
                   <div>
-                    <h3 className="font-semibold text-slate-800">{batch.name}</h3>
+                    <h3 className="font-semibold text-slate-800">
+                      {batch.name}
+                    </h3>
                     <p className="text-xs text-slate-500">
-                      by {batch.downloaded_by_name || 'Unknown'}
+                      by {batch.downloaded_by_name || "Unknown"}
                     </p>
                   </div>
                 </div>
-                <span className={`px-2.5 py-1 rounded-full text-xs font-medium ${getStatusColor(batch.status)}`}>
-                  {batch.status.replace('_', ' ')}
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium ${getStatusColor(
+                    batch.status
+                  )}`}
+                >
+                  {batch.status.replace("_", " ")}
                 </span>
               </div>
 
               {/* Progress message for downloading batches */}
-              {['pending', 'downloading', 'extracting', 'processing'].includes(batch.status) && (
+              {["pending", "downloading", "extracting", "processing"].includes(
+                batch.status
+              ) && (
                 <div className="mb-4 p-3 bg-blue-50 rounded-lg">
                   <div className="flex items-center gap-2 text-blue-700">
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span className="text-sm">{batch.progress_message || 'Processing...'}</span>
+                    <span className="text-sm">
+                      {batch.progress_message || "Processing..."}
+                    </span>
                   </div>
                 </div>
               )}
 
               {/* Error message */}
-              {batch.status === 'failed' && batch.error_message && (
+              {batch.status === "failed" && batch.error_message && (
                 <div className="mb-4 p-3 bg-red-50 rounded-lg">
                   <div className="flex items-center gap-2 text-red-700">
                     <AlertCircle className="w-4 h-4" />
-                    <span className="text-sm truncate">{batch.error_message}</span>
+                    <span className="text-sm truncate">
+                      {batch.error_message}
+                    </span>
                   </div>
                 </div>
               )}
@@ -168,7 +182,9 @@ export default function Batches() {
                 </div>
                 <div className="text-center p-2 bg-green-50 rounded-lg">
                   <CheckCircle className="w-4 h-4 text-green-500 mx-auto mb-1" />
-                  <p className="text-sm font-medium">{batch.annotated_images}</p>
+                  <p className="text-sm font-medium">
+                    {batch.annotated_images}
+                  </p>
                   <p className="text-xs text-slate-500">Done</p>
                 </div>
                 <div className="text-center p-2 bg-amber-50 rounded-lg">
@@ -226,10 +242,14 @@ export default function Batches() {
 function DownloadProgressModal({ batch, onComplete, onClose }) {
   const navigate = useNavigate();
   const [status, setStatus] = useState(batch.status);
-  const [progressMessage, setProgressMessage] = useState(batch.progress_message || 'Starting...');
-  const [errorMessage, setErrorMessage] = useState('');
+  const [progressMessage, setProgressMessage] = useState(
+    batch.progress_message || "Starting..."
+  );
+  const [errorMessage, setErrorMessage] = useState("");
   const [totalImages, setTotalImages] = useState(0);
-  const [batchType, setBatchType] = useState(batch.batch_type || 'annotated_frames');
+  const [batchType, setBatchType] = useState(
+    batch.batch_type || "annotated_frames"
+  );
   const [progress, setProgress] = useState({});
   const pollRef = useRef(null);
 
@@ -239,30 +259,30 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
       try {
         const response = await batchesAPI.getDownloadStatus(batch.id);
         const data = response.data;
-        
+
         setStatus(data.status);
         setProgressMessage(data.progress_message);
         setErrorMessage(data.error_message);
         setTotalImages(data.total_images);
-        setBatchType(data.batch_type || 'annotated_frames');
+        setBatchType(data.batch_type || "annotated_frames");
         setProgress(data.progress || {});
-        
-        if (data.status === 'ready' || data.status === 'in_progress') {
+
+        if (data.status === "ready" || data.status === "in_progress") {
           // Processing complete
           clearInterval(pollRef.current);
           setTimeout(onComplete, 1500);
-        } else if (data.status === 'failed') {
+        } else if (data.status === "failed") {
           // Processing failed
           clearInterval(pollRef.current);
         }
       } catch (error) {
-        console.error('Failed to poll status:', error);
+        console.error("Failed to poll status:", error);
       }
     };
-    
+
     pollStatus(); // Initial poll
     pollRef.current = setInterval(pollStatus, 500); // Poll every 500ms for real-time updates
-    
+
     return () => {
       if (pollRef.current) {
         clearInterval(pollRef.current);
@@ -272,53 +292,86 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
 
   const getStageInfo = () => {
     switch (status) {
-      case 'pending':
-        return { icon: Clock, text: 'Preparing...', color: 'text-slate-600' };
-      case 'downloading':
-        return { icon: Download, text: 'Downloading from Google Drive...', color: 'text-blue-600' };
-      case 'extracting':
-        return { icon: FileArchive, text: 'Extracting zip file', color: 'text-indigo-600' };
-      case 'splitting_frames':
-        return { icon: Scissors, text: 'Splitting video frames', color: 'text-purple-600' };
-      case 'inferencing':
-        return { icon: Brain, text: 'Running YOLO inference', color: 'text-orange-600' };
-      case 'processing':
-        return { icon: Image, text: 'Finalizing batch...', color: 'text-amber-600' };
-      case 'ready':
-        return { icon: CheckCircle, text: 'Complete!', color: 'text-green-600' };
-      case 'failed':
-        return { icon: AlertCircle, text: 'Failed', color: 'text-red-600' };
+      case "pending":
+        return { icon: Clock, text: "Preparing...", color: "text-slate-600" };
+      case "downloading":
+        return {
+          icon: Download,
+          text: "Downloading from Google Drive...",
+          color: "text-blue-600",
+        };
+      case "extracting":
+        return {
+          icon: FileArchive,
+          text: "Extracting zip file",
+          color: "text-indigo-600",
+        };
+      case "splitting_frames":
+        return {
+          icon: Scissors,
+          text: "Splitting video frames",
+          color: "text-purple-600",
+        };
+      case "inferencing":
+        return {
+          icon: Brain,
+          text: "Running YOLO inference",
+          color: "text-orange-600",
+        };
+      case "processing":
+        return {
+          icon: Image,
+          text: "Finalizing batch...",
+          color: "text-amber-600",
+        };
+      case "ready":
+        return {
+          icon: CheckCircle,
+          text: "Complete!",
+          color: "text-green-600",
+        };
+      case "failed":
+        return { icon: AlertCircle, text: "Failed", color: "text-red-600" };
       default:
-        return { icon: Loader2, text: 'Processing...', color: 'text-slate-600' };
+        return {
+          icon: Loader2,
+          text: "Processing...",
+          color: "text-slate-600",
+        };
     }
   };
 
   const stageInfo = getStageInfo();
   const StageIcon = stageInfo.icon;
-  const isComplete = status === 'ready' || status === 'in_progress';
-  const isFailed = status === 'failed';
-  
+  const isComplete = status === "ready" || status === "in_progress";
+  const isFailed = status === "failed";
+
   // Define steps based on batch type
-  const isVideoProcessing = batchType === 'raw_videos';
-  const steps = isVideoProcessing 
-    ? ['downloading', 'splitting_frames', 'inferencing', 'processing', 'ready']
-    : ['downloading', 'extracting', 'processing', 'ready'];
-  
+  const isVideoProcessing = batchType === "raw_videos";
+  const steps = isVideoProcessing
+    ? ["downloading", "splitting_frames", "inferencing", "processing", "ready"]
+    : ["downloading", "extracting", "processing", "ready"];
+
   const stepLabels = isVideoProcessing
-    ? ['Download', 'Split', 'Inference', 'Finalize', 'Done']
-    : ['Download', 'Extract', 'Process', 'Ready'];
+    ? ["Download", "Split", "Inference", "Finalize", "Done"]
+    : ["Download", "Extract", "Process", "Ready"];
 
   // Calculate progress percentages
   const getFrameExtractionProgress = () => {
     if (progress.total_frames_to_extract > 0) {
-      return Math.round((progress.total_frames_extracted / progress.total_frames_to_extract) * 100);
+      return Math.round(
+        (progress.total_frames_extracted / progress.total_frames_to_extract) *
+          100
+      );
     }
     return 0;
   };
 
   const getInferenceProgress = () => {
     if (progress.inference_total > 0) {
-      return Math.round((progress.inference_done / progress.inference_total) * 100);
+      return Math.round(
+        (progress.inference_done / progress.inference_total) * 100
+      );
     }
     return 0;
   };
@@ -331,9 +384,19 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className={`bg-white rounded-2xl shadow-2xl w-full ${isVideoProcessing ? 'max-w-xl' : 'max-w-md'} overflow-hidden`}>
+      <div
+        className={`bg-white rounded-2xl shadow-2xl w-full ${
+          isVideoProcessing ? "max-w-xl" : "max-w-md"
+        } overflow-hidden`}
+      >
         {/* Header */}
-        <div className={`p-5 border-b ${isVideoProcessing ? 'bg-violet-600 text-white' : 'bg-blue-600 text-white'}`}>
+        <div
+          className={`p-5 border-b ${
+            isVideoProcessing
+              ? "bg-violet-600 text-white"
+              : "bg-blue-600 text-white"
+          }`}
+        >
           <h2 className="text-xl font-semibold text-center">{batch.name}</h2>
           {isVideoProcessing && (
             <p className="text-sm text-center text-white/80 mt-1">
@@ -347,18 +410,38 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
         <div className="p-6">
           {/* Animated Icon */}
           <div className="flex justify-center mb-5">
-            <div className={`relative ${!isComplete && !isFailed ? 'animate-pulse' : ''}`}>
-              <div className={`w-20 h-20 rounded-full flex items-center justify-center ${
-                isComplete ? 'bg-green-100' : 
-                isFailed ? 'bg-red-100' : 
-                isVideoProcessing ? 'bg-violet-100' : 'bg-blue-100'
-              }`}>
-                <StageIcon className={`w-10 h-10 ${stageInfo.color}`} style={{ 
-                  animation: !isComplete && !isFailed ? 'spin 2s linear infinite' : 'none' 
-                }} />
+            <div
+              className={`relative ${
+                !isComplete && !isFailed ? "animate-pulse" : ""
+              }`}
+            >
+              <div
+                className={`w-20 h-20 rounded-full flex items-center justify-center ${
+                  isComplete
+                    ? "bg-green-100"
+                    : isFailed
+                    ? "bg-red-100"
+                    : isVideoProcessing
+                    ? "bg-violet-100"
+                    : "bg-blue-100"
+                }`}
+              >
+                <StageIcon
+                  className={`w-10 h-10 ${stageInfo.color}`}
+                  style={{
+                    animation:
+                      !isComplete && !isFailed
+                        ? "spin 2s linear infinite"
+                        : "none",
+                  }}
+                />
               </div>
               {!isComplete && !isFailed && (
-                <div className={`absolute inset-0 rounded-full border-4 ${isVideoProcessing ? 'border-violet-400' : 'border-blue-400'} animate-ping opacity-20`} />
+                <div
+                  className={`absolute inset-0 rounded-full border-4 ${
+                    isVideoProcessing ? "border-violet-400" : "border-blue-400"
+                  } animate-ping opacity-20`}
+                />
               )}
             </div>
           </div>
@@ -377,48 +460,54 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
           {isVideoProcessing && !isComplete && !isFailed && (
             <div className="space-y-4 mb-5">
               {/* Current Video */}
-              {progress.current_video && status === 'splitting_frames' && (
+              {progress.current_video && status === "splitting_frames" && (
                 <div className="bg-purple-50 rounded-lg p-3">
                   <div className="flex justify-between text-sm mb-2">
                     <span className="font-medium text-purple-700">
-                      📹 Video {progress.current_video_index || 0} of {batch.total_videos || '?'}
+                      📹 Video {progress.current_video_index || 0} of{" "}
+                      {batch.total_videos || "?"}
                     </span>
                     <span className="text-purple-600 font-mono">
                       {progress.current_video}
                     </span>
                   </div>
                   <div className="h-2 bg-purple-200 rounded-full overflow-hidden">
-                    <div 
+                    <div
                       className="h-full bg-purple-600 rounded-full transition-all duration-300"
                       style={{ width: `${getFrameExtractionProgress()}%` }}
                     />
                   </div>
                   <div className="flex justify-between text-xs text-purple-600 mt-1">
-                    <span>{progress.total_frames_extracted || 0} frames extracted</span>
+                    <span>
+                      {progress.total_frames_extracted || 0} frames extracted
+                    </span>
                     <span>{getFrameExtractionProgress()}%</span>
                   </div>
                 </div>
               )}
 
               {/* Inference Progress */}
-              {status === 'inferencing' && (
+              {status === "inferencing" && (
                 <div className="bg-orange-50 rounded-lg p-3">
                   <div className="flex justify-between text-sm mb-2">
                     <span className="font-medium text-orange-700">
                       🧠 YOLO Inference
                     </span>
                     <span className="text-orange-600 font-mono">
-                      {progress.inference_done || 0} / {progress.inference_total || '?'}
+                      {progress.inference_done || 0} /{" "}
+                      {progress.inference_total || "?"}
                     </span>
                   </div>
                   <div className="h-2 bg-orange-200 rounded-full overflow-hidden">
-                    <div 
+                    <div
                       className="h-full bg-orange-500 rounded-full transition-all duration-300"
                       style={{ width: `${getInferenceProgress()}%` }}
                     />
                   </div>
                   <div className="flex justify-between text-xs text-orange-600 mt-1">
-                    <span>{progress.total_detections || 0} detections found</span>
+                    <span>
+                      {progress.total_detections || 0} detections found
+                    </span>
                     <span>{getInferenceProgress()}%</span>
                   </div>
                   {progress.current_file && (
@@ -482,20 +571,34 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
               const currentIndex = steps.indexOf(status);
               const isActive = index <= currentIndex;
               const isCurrent = step === status;
-              
+
               return (
                 <div key={step} className="flex items-center">
-                  <div className={`w-3 h-3 rounded-full transition-colors ${
-                    isActive 
-                      ? isVideoProcessing ? 'bg-violet-600' : 'bg-blue-600' 
-                      : 'bg-slate-200'
-                  } ${isCurrent && !isComplete ? 'animate-pulse ring-4 ring-violet-200' : ''}`} />
+                  <div
+                    className={`w-3 h-3 rounded-full transition-colors ${
+                      isActive
+                        ? isVideoProcessing
+                          ? "bg-violet-600"
+                          : "bg-blue-600"
+                        : "bg-slate-200"
+                    } ${
+                      isCurrent && !isComplete
+                        ? "animate-pulse ring-4 ring-violet-200"
+                        : ""
+                    }`}
+                  />
                   {index < steps.length - 1 && (
-                    <div className={`${isVideoProcessing ? 'w-10' : 'w-14'} h-0.5 transition-colors ${
-                      index < currentIndex 
-                        ? isVideoProcessing ? 'bg-violet-600' : 'bg-blue-600' 
-                        : 'bg-slate-200'
-                    }`} />
+                    <div
+                      className={`${
+                        isVideoProcessing ? "w-10" : "w-14"
+                      } h-0.5 transition-colors ${
+                        index < currentIndex
+                          ? isVideoProcessing
+                            ? "bg-violet-600"
+                            : "bg-blue-600"
+                          : "bg-slate-200"
+                      }`}
+                    />
                   )}
                 </div>
               );
@@ -503,7 +606,11 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
           </div>
           <div className="flex justify-between px-0 mt-2">
             {stepLabels.map((label, idx) => (
-              <span key={idx} className="text-xs text-slate-500 text-center" style={{ width: isVideoProcessing ? '52px' : '55px' }}>
+              <span
+                key={idx}
+                className="text-xs text-slate-500 text-center"
+                style={{ width: isVideoProcessing ? "52px" : "55px" }}
+              >
                 {label}
               </span>
             ))}
@@ -531,7 +638,9 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
           ) : (
             <div className="flex items-center justify-between">
               <p className="text-sm text-slate-500">
-                {isVideoProcessing ? 'Processing video data...' : 'Processing...'}
+                {isVideoProcessing
+                  ? "Processing video data..."
+                  : "Processing..."}
               </p>
               {progress.images_ready > 0 && (
                 <button
@@ -550,30 +659,42 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
 }
 
 function CreateBatchModal({ onClose, onSuccess }) {
-  const [activeTab, setActiveTab] = useState('annotated'); // 'annotated' or 'videos'
-  const [name, setName] = useState('');
-  const [gdriveLink, setGdriveLink] = useState('');
+  const [activeTab, setActiveTab] = useState("annotated"); // 'annotated' or 'videos'
+  const [name, setName] = useState("");
+  const [gdriveLink, setGdriveLink] = useState("");
   const [classLabels, setClassLabels] = useState([]);
-  const [newLabel, setNewLabel] = useState({ class_id: '', name: '', color: '#FF6B6B' });
+  const [newLabel, setNewLabel] = useState({
+    class_id: "",
+    name: "",
+    color: "#FF6B6B",
+  });
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [classesText, setClassesText] = useState('');
-  const [labelInputMode, setLabelInputMode] = useState('manual'); // 'manual', 'file', 'paste'
-  
+  const [error, setError] = useState("");
+  const [classesText, setClassesText] = useState("");
+  const [labelInputMode, setLabelInputMode] = useState("manual"); // 'manual', 'file', 'paste'
+
   // Video-specific state
   const [extractEveryNFrames, setExtractEveryNFrames] = useState(20);
-  const [selectedModel, setSelectedModel] = useState('');
+  const [selectedModel, setSelectedModel] = useState("");
   const [availableModels, setAvailableModels] = useState([]);
   const [modelsLoading, setModelsLoading] = useState(false);
 
   const defaultColors = [
-    '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7',
-    '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9'
+    "#FF6B6B",
+    "#4ECDC4",
+    "#45B7D1",
+    "#96CEB4",
+    "#FFEAA7",
+    "#DDA0DD",
+    "#98D8C8",
+    "#F7DC6F",
+    "#BB8FCE",
+    "#85C1E9",
   ];
 
   // Load available models when switching to videos tab
   useEffect(() => {
-    if (activeTab === 'videos' && availableModels.length === 0) {
+    if (activeTab === "videos" && availableModels.length === 0) {
       loadModels();
     }
   }, [activeTab]);
@@ -587,7 +708,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
         setSelectedModel(response.data[0].id.toString());
       }
     } catch (error) {
-      console.error('Failed to load models:', error);
+      console.error("Failed to load models:", error);
     } finally {
       setModelsLoading(false);
     }
@@ -595,7 +716,10 @@ function CreateBatchModal({ onClose, onSuccess }) {
 
   // Parse classes.txt content (one class name per line, line number = class ID)
   const parseClassesText = (text) => {
-    const lines = text.trim().split('\n').filter(line => line.trim());
+    const lines = text
+      .trim()
+      .split("\n")
+      .filter((line) => line.trim());
     const labels = lines.map((line, index) => ({
       class_id: index,
       name: line.trim(),
@@ -611,7 +735,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
       const reader = new FileReader();
       reader.onload = (event) => {
         const text = event.target?.result;
-        if (typeof text === 'string') {
+        if (typeof text === "string") {
           setClassesText(text);
           parseClassesText(text);
         }
@@ -632,18 +756,21 @@ function CreateBatchModal({ onClose, onSuccess }) {
   };
 
   const addLabel = () => {
-    if (newLabel.class_id === '' || !newLabel.name) return;
-    
-    setClassLabels([...classLabels, {
-      class_id: parseInt(newLabel.class_id),
-      name: newLabel.name,
-      color: newLabel.color
-    }]);
-    
+    if (newLabel.class_id === "" || !newLabel.name) return;
+
+    setClassLabels([
+      ...classLabels,
+      {
+        class_id: parseInt(newLabel.class_id),
+        name: newLabel.name,
+        color: newLabel.color,
+      },
+    ]);
+
     setNewLabel({
       class_id: classLabels.length + 1,
-      name: '',
-      color: defaultColors[(classLabels.length + 1) % defaultColors.length]
+      name: "",
+      color: defaultColors[(classLabels.length + 1) % defaultColors.length],
     });
   };
 
@@ -653,25 +780,25 @@ function CreateBatchModal({ onClose, onSuccess }) {
 
   const clearLabels = () => {
     setClassLabels([]);
-    setClassesText('');
+    setClassesText("");
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
+    setError("");
     setIsLoading(true);
 
     try {
       let response;
-      
-      if (activeTab === 'videos') {
+
+      if (activeTab === "videos") {
         // Video batch creation
         if (!selectedModel) {
-          setError('Please select a YOLO model');
+          setError("Please select a YOLO model");
           setIsLoading(false);
           return;
         }
-        
+
         response = await batchesAPI.createFromVideos({
           name,
           gdrive_link: gdriveLink,
@@ -687,10 +814,10 @@ function CreateBatchModal({ onClose, onSuccess }) {
           class_labels: classLabels,
         });
       }
-      
+
       onSuccess(response.data);
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to create batch');
+      setError(err.response?.data?.error || "Failed to create batch");
       setIsLoading(false);
     }
   };
@@ -713,11 +840,11 @@ function CreateBatchModal({ onClose, onSuccess }) {
           <div className="flex">
             <button
               type="button"
-              onClick={() => setActiveTab('annotated')}
+              onClick={() => setActiveTab("annotated")}
               className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors ${
-                activeTab === 'annotated'
-                  ? 'text-blue-600 border-b-2 border-blue-600 bg-blue-50/50'
-                  : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                activeTab === "annotated"
+                  ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/50"
+                  : "text-slate-500 hover:text-slate-700 hover:bg-slate-50"
               }`}
             >
               <Layers className="w-4 h-4" />
@@ -725,11 +852,11 @@ function CreateBatchModal({ onClose, onSuccess }) {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('videos')}
+              onClick={() => setActiveTab("videos")}
               className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors ${
-                activeTab === 'videos'
-                  ? 'text-violet-600 border-b-2 border-violet-600 bg-violet-50/50'
-                  : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                activeTab === "videos"
+                  ? "text-violet-600 border-b-2 border-violet-600 bg-violet-50/50"
+                  : "text-slate-500 hover:text-slate-700 hover:bg-slate-50"
               }`}
             >
               <Video className="w-4 h-4" />
@@ -738,7 +865,10 @@ function CreateBatchModal({ onClose, onSuccess }) {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          className="flex-1 overflow-y-auto p-6 space-y-4"
+        >
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
               {error}
@@ -746,12 +876,19 @@ function CreateBatchModal({ onClose, onSuccess }) {
           )}
 
           {/* Tab Description */}
-          <div className={`p-3 rounded-lg ${activeTab === 'videos' ? 'bg-violet-50 text-violet-700' : 'bg-blue-50 text-blue-700'}`}>
+          <div
+            className={`p-3 rounded-lg ${
+              activeTab === "videos"
+                ? "bg-violet-50 text-violet-700"
+                : "bg-blue-50 text-blue-700"
+            }`}
+          >
             <p className="text-sm">
-              {activeTab === 'videos' ? (
+              {activeTab === "videos" ? (
                 <>
                   <Video className="w-4 h-4 inline mr-1" />
-                  Upload raw video files. We'll extract frames, run YOLO inference, and create annotations automatically.
+                  Upload raw video files. We'll extract frames, run YOLO
+                  inference, and create annotations automatically.
                 </>
               ) : (
                 <>
@@ -775,9 +912,9 @@ function CreateBatchModal({ onClose, onSuccess }) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               className={`w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 ${
-                activeTab === 'videos' 
-                  ? 'focus:ring-violet-500 focus:border-violet-500' 
-                  : 'focus:ring-blue-500 focus:border-blue-500'
+                activeTab === "videos"
+                  ? "focus:ring-violet-500 focus:border-violet-500"
+                  : "focus:ring-blue-500 focus:border-blue-500"
               }`}
               placeholder="e.g., Fire Detection Dataset v1"
               required
@@ -794,9 +931,9 @@ function CreateBatchModal({ onClose, onSuccess }) {
                 value={gdriveLink}
                 onChange={(e) => setGdriveLink(e.target.value)}
                 className={`w-full px-4 py-2.5 border border-slate-300 rounded-lg pr-10 focus:ring-2 ${
-                  activeTab === 'videos' 
-                    ? 'focus:ring-violet-500 focus:border-violet-500' 
-                    : 'focus:ring-blue-500 focus:border-blue-500'
+                  activeTab === "videos"
+                    ? "focus:ring-violet-500 focus:border-violet-500"
+                    : "focus:ring-blue-500 focus:border-blue-500"
                 }`}
                 placeholder="https://drive.google.com/drive/folders/... or /file/d/..."
                 required
@@ -804,15 +941,14 @@ function CreateBatchModal({ onClose, onSuccess }) {
               <ExternalLink className="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              {activeTab === 'videos' 
-                ? 'Link to a folder, zip file, or single video (.mp4, .mov, .avi, etc.)'
-                : 'Link to a folder or zip file containing images and .txt annotation files'
-              }
+              {activeTab === "videos"
+                ? "Link to a folder, zip file, or single video (.mp4, .mov, .avi, etc.)"
+                : "Link to a folder or zip file containing images and .txt annotation files"}
             </p>
           </div>
 
           {/* Video-specific options */}
-          {activeTab === 'videos' && (
+          {activeTab === "videos" && (
             <>
               {/* Model Selection */}
               <div>
@@ -826,8 +962,14 @@ function CreateBatchModal({ onClose, onSuccess }) {
                   </div>
                 ) : availableModels.length === 0 ? (
                   <div className="p-3 bg-amber-50 border border-amber-200 text-amber-700 rounded-lg text-sm">
-                    <p>No active models available. Please upload a YOLO model first.</p>
-                    <a href="/models" className="text-amber-800 underline font-medium mt-1 inline-block">
+                    <p>
+                      No active models available. Please upload a YOLO model
+                      first.
+                    </p>
+                    <a
+                      href="/models"
+                      className="text-amber-800 underline font-medium mt-1 inline-block"
+                    >
                       Go to Models →
                     </a>
                   </div>
@@ -858,7 +1000,9 @@ function CreateBatchModal({ onClose, onSuccess }) {
                     min="1"
                     max="60"
                     value={extractEveryNFrames}
-                    onChange={(e) => setExtractEveryNFrames(parseInt(e.target.value))}
+                    onChange={(e) =>
+                      setExtractEveryNFrames(parseInt(e.target.value))
+                    }
                     className="flex-1 accent-violet-600"
                   />
                   <input
@@ -866,36 +1010,40 @@ function CreateBatchModal({ onClose, onSuccess }) {
                     min="1"
                     max="1000"
                     value={extractEveryNFrames}
-                    onChange={(e) => setExtractEveryNFrames(parseInt(e.target.value) || 1)}
+                    onChange={(e) =>
+                      setExtractEveryNFrames(parseInt(e.target.value) || 1)
+                    }
                     className="w-20 px-3 py-2 border border-slate-300 rounded-lg text-center focus:ring-2 focus:ring-violet-500"
                   />
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Higher values = fewer frames extracted. For 30fps video: 30 = 1 frame/sec
+                  Higher values = fewer frames extracted. For 30fps video: 30 =
+                  1 frame/sec
                 </p>
               </div>
             </>
           )}
 
           {/* Class Labels - Only for annotated frames tab OR optionally for videos */}
-          {activeTab === 'annotated' && (
+          {activeTab === "annotated" && (
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-2">
                 Class Labels (Optional)
               </label>
               <p className="text-xs text-slate-500 mb-3">
-                Define labels for your annotation classes. You can also add these later.
+                Define labels for your annotation classes. You can also add
+                these later.
               </p>
 
               {/* Input Mode Selector */}
               <div className="flex gap-2 mb-4">
                 <button
                   type="button"
-                  onClick={() => setLabelInputMode('manual')}
+                  onClick={() => setLabelInputMode("manual")}
                   className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    labelInputMode === 'manual'
-                      ? 'bg-blue-100 text-blue-700 border-2 border-blue-500'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                    labelInputMode === "manual"
+                      ? "bg-blue-100 text-blue-700 border-2 border-blue-500"
+                      : "bg-slate-100 hover:bg-slate-200 text-slate-600"
                   }`}
                 >
                   <Plus className="w-4 h-4" />
@@ -903,11 +1051,11 @@ function CreateBatchModal({ onClose, onSuccess }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setLabelInputMode('file')}
+                  onClick={() => setLabelInputMode("file")}
                   className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    labelInputMode === 'file'
-                      ? 'bg-blue-100 text-blue-700 border-2 border-blue-500'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                    labelInputMode === "file"
+                      ? "bg-blue-100 text-blue-700 border-2 border-blue-500"
+                      : "bg-slate-100 hover:bg-slate-200 text-slate-600"
                   }`}
                 >
                   <Upload className="w-4 h-4" />
@@ -915,11 +1063,11 @@ function CreateBatchModal({ onClose, onSuccess }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setLabelInputMode('paste')}
+                  onClick={() => setLabelInputMode("paste")}
                   className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    labelInputMode === 'paste'
-                      ? 'bg-blue-100 text-blue-700 border-2 border-blue-500'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                    labelInputMode === "paste"
+                      ? "bg-blue-100 text-blue-700 border-2 border-blue-500"
+                      : "bg-slate-100 hover:bg-slate-200 text-slate-600"
                   }`}
                 >
                   <FileText className="w-4 h-4" />
@@ -928,13 +1076,14 @@ function CreateBatchModal({ onClose, onSuccess }) {
               </div>
 
               {/* File Upload Mode */}
-              {labelInputMode === 'file' && (
+              {labelInputMode === "file" && (
                 <div className="mb-4">
                   <label className="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-slate-300 rounded-lg cursor-pointer bg-slate-50 hover:bg-slate-100 transition-colors">
                     <div className="flex flex-col items-center justify-center pt-4 pb-4">
                       <Upload className="w-8 h-8 text-slate-400 mb-2" />
                       <p className="text-sm text-slate-500">
-                        Click to upload <span className="font-medium">classes.txt</span>
+                        Click to upload{" "}
+                        <span className="font-medium">classes.txt</span>
                       </p>
                     </div>
                     <input
@@ -951,7 +1100,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
               )}
 
               {/* Paste Text Mode */}
-              {labelInputMode === 'paste' && (
+              {labelInputMode === "paste" && (
                 <div className="mb-4">
                   <textarea
                     value={classesText}
@@ -966,12 +1115,14 @@ function CreateBatchModal({ onClose, onSuccess }) {
               )}
 
               {/* Manual Input Mode */}
-              {labelInputMode === 'manual' && (
+              {labelInputMode === "manual" && (
                 <div className="flex items-center gap-2 mb-4">
                   <input
                     type="number"
                     value={newLabel.class_id}
-                    onChange={(e) => setNewLabel({ ...newLabel, class_id: e.target.value })}
+                    onChange={(e) =>
+                      setNewLabel({ ...newLabel, class_id: e.target.value })
+                    }
                     className="w-16 px-2 py-2 border border-slate-300 rounded-lg text-sm"
                     placeholder="ID"
                     min="0"
@@ -979,14 +1130,18 @@ function CreateBatchModal({ onClose, onSuccess }) {
                   <input
                     type="text"
                     value={newLabel.name}
-                    onChange={(e) => setNewLabel({ ...newLabel, name: e.target.value })}
+                    onChange={(e) =>
+                      setNewLabel({ ...newLabel, name: e.target.value })
+                    }
                     className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
                     placeholder="Label name"
                   />
                   <input
                     type="color"
                     value={newLabel.color}
-                    onChange={(e) => setNewLabel({ ...newLabel, color: e.target.value })}
+                    onChange={(e) =>
+                      setNewLabel({ ...newLabel, color: e.target.value })
+                    }
                     className="w-10 h-10 rounded cursor-pointer border-0"
                   />
                   <button
@@ -1004,7 +1159,8 @@ function CreateBatchModal({ onClose, onSuccess }) {
                 <div className="border border-slate-200 rounded-lg overflow-hidden">
                   <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-slate-200">
                     <span className="text-sm font-medium text-slate-700">
-                      {classLabels.length} class{classLabels.length !== 1 ? 'es' : ''} defined
+                      {classLabels.length} class
+                      {classLabels.length !== 1 ? "es" : ""} defined
                     </span>
                     <button
                       type="button"
@@ -1061,11 +1217,11 @@ function CreateBatchModal({ onClose, onSuccess }) {
             </button>
             <button
               type="submit"
-              disabled={isLoading || (activeTab === 'videos' && !selectedModel)}
+              disabled={isLoading || (activeTab === "videos" && !selectedModel)}
               className={`flex-1 flex items-center justify-center gap-2 text-white px-4 py-2.5 rounded-lg transition-colors disabled:opacity-50 ${
-                activeTab === 'videos' 
-                  ? 'bg-violet-600 hover:bg-violet-700' 
-                  : 'bg-blue-600 hover:bg-blue-700'
+                activeTab === "videos"
+                  ? "bg-violet-600 hover:bg-violet-700"
+                  : "bg-blue-600 hover:bg-blue-700"
               }`}
             >
               {isLoading ? (
@@ -1073,7 +1229,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
                   <Loader2 className="w-5 h-5 animate-spin" />
                   <span>Creating...</span>
                 </>
-              ) : activeTab === 'videos' ? (
+              ) : activeTab === "videos" ? (
                 <>
                   <Play className="w-5 h-5" />
                   <span>Process Videos</span>

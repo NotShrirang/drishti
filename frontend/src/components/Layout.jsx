@@ -1,5 +1,6 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
-import { useAuthStore } from '../stores/authStore';
+import { Outlet, NavLink, useNavigate } from "react-router-dom";
+import { useAuthStore } from "../stores/authStore";
+import { useState } from "react";
 import {
   LayoutDashboard,
   FolderOpen,
@@ -8,34 +9,70 @@ import {
   LogOut,
   Eye,
   Brain,
-} from 'lucide-react';
+  Menu,
+  X,
+} from "lucide-react";
 
 export default function Layout() {
   const { user, logout, hasAdminAccess } = useAuthStore();
   const navigate = useNavigate();
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
   const handleLogout = () => {
     logout();
-    navigate('/login');
+    navigate("/login");
   };
 
   const navItems = [
-    { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-    { to: '/batches', icon: FolderOpen, label: 'Batches' },
-    { to: '/my-work', icon: ClipboardList, label: 'My Work' },
+    { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
+    { to: "/batches", icon: FolderOpen, label: "Batches" },
+    { to: "/my-work", icon: ClipboardList, label: "My Work" },
   ];
 
   if (hasAdminAccess()) {
-    navItems.push({ to: '/models', icon: Brain, label: 'Models' });
-    navItems.push({ to: '/users', icon: Users, label: 'Users' });
+    navItems.push({ to: "/models", icon: Brain, label: "Models" });
+    navItems.push({ to: "/users", icon: Users, label: "Users" });
   }
 
   return (
-    <div className="flex h-screen bg-slate-100">
+    <div className="flex h-screen bg-slate-100 overflow-hidden">
+      {/* Mobile Header */}
+      <div className="md:hidden fixed top-0 left-0 right-0 bg-slate-900 text-white z-20 flex items-center justify-between p-4 px-4 h-16">
+        <button
+          onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+          className="p-1 hover:bg-slate-800 rounded"
+        >
+          {isSidebarOpen ? (
+            <X className="w-6 h-6" />
+          ) : (
+            <Menu className="w-6 h-6" />
+          )}
+        </button>
+        <div className="flex items-center gap-2">
+          <Eye className="w-6 h-6 text-blue-400" />
+          <span className="font-bold text-lg">Drishti</span>
+        </div>
+      </div>
+
+      {/* Sidebar Overlay for Mobile */}
+      {isSidebarOpen && (
+        <div
+          className="md:hidden fixed inset-0 bg-black bg-opacity-50 z-20 top-16"
+          onClick={() => setIsSidebarOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
-      <aside className="w-56 bg-slate-900 text-white flex flex-col">
-        {/* Logo */}
-        <div className="p-4 border-b border-slate-700">
+      <aside
+        className={`
+        fixed md:relative top-16 md:top-0 bottom-0 left-0 w-64 md:w-56 bg-slate-900 text-white flex flex-col z-30 transition-transform duration-300 ease-in-out
+        ${
+          isSidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
+        }
+      `}
+      >
+        {/* Logo (Desktop only) */}
+        <div className="hidden md:block p-4 border-b border-slate-700">
           <div className="flex items-center gap-2">
             <Eye className="w-8 h-8 text-blue-400" />
             <div>
@@ -52,11 +89,12 @@ export default function Layout() {
               <li key={item.to}>
                 <NavLink
                   to={item.to}
+                  onClick={() => setIsSidebarOpen(false)}
                   className={({ isActive }) =>
                     `flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors ${
                       isActive
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-300 hover:bg-slate-800'
+                        ? "bg-blue-600 text-white"
+                        : "text-slate-300 hover:bg-slate-800"
                     }`
                   }
                 >
@@ -73,7 +111,7 @@ export default function Layout() {
           <div className="px-3 py-2 mb-2">
             <p className="font-medium text-sm">{user?.username}</p>
             <p className="text-xs text-slate-400 capitalize">
-              {user?.role?.replace('_', ' ')}
+              {user?.role?.replace("_", " ")}
             </p>
           </div>
           <button
@@ -87,10 +125,9 @@ export default function Layout() {
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 overflow-auto">
+      <main className="flex-1 overflow-auto md:pt-0 pt-16 w-full">
         <Outlet />
       </main>
     </div>
   );
 }
-

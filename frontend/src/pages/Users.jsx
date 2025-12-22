@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
-import { useAuthStore } from '../stores/authStore';
-import { usersAPI } from '../services/api';
+import { useState, useEffect } from "react";
+import { useAuthStore } from "../stores/authStore";
+import { usersAPI } from "../services/api";
 import {
   Users as UsersIcon,
   UserPlus,
@@ -17,7 +17,7 @@ import {
   Box,
   TrendingUp,
   Zap,
-} from 'lucide-react';
+} from "lucide-react";
 
 export default function Users() {
   const { isMLEngineer, hasAdminAccess } = useAuthStore();
@@ -25,7 +25,7 @@ export default function Users() {
   const [annotatorStats, setAnnotatorStats] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [activeTab, setActiveTab] = useState('all');
+  const [activeTab, setActiveTab] = useState("all");
   const [showPerformanceStats, setShowPerformanceStats] = useState(false);
 
   useEffect(() => {
@@ -41,7 +41,7 @@ export default function Users() {
       setUsers(usersRes.data);
       setAnnotatorStats(annotatorsRes.data);
     } catch (error) {
-      console.error('Failed to load users:', error);
+      console.error("Failed to load users:", error);
     } finally {
       setIsLoading(false);
     }
@@ -49,11 +49,11 @@ export default function Users() {
 
   const getRoleIcon = (role) => {
     switch (role) {
-      case 'ml_engineer':
+      case "ml_engineer":
         return <Shield className="w-4 h-4 text-purple-500" />;
-      case 'data_admin':
+      case "data_admin":
         return <Database className="w-4 h-4 text-blue-500" />;
-      case 'data_annotator':
+      case "data_annotator":
         return <PenTool className="w-4 h-4 text-green-500" />;
       default:
         return null;
@@ -62,11 +62,11 @@ export default function Users() {
 
   const getRoleBadge = (role) => {
     const styles = {
-      ml_engineer: 'bg-purple-100 text-purple-700',
-      data_admin: 'bg-blue-100 text-blue-700',
-      data_annotator: 'bg-green-100 text-green-700',
+      ml_engineer: "bg-purple-100 text-purple-700",
+      data_admin: "bg-blue-100 text-blue-700",
+      data_annotator: "bg-green-100 text-green-700",
     };
-    return styles[role] || 'bg-slate-100 text-slate-600';
+    return styles[role] || "bg-slate-100 text-slate-600";
   };
 
   const formatSpeed = (seconds) => {
@@ -83,9 +83,8 @@ export default function Users() {
     return `${(seconds / 3600).toFixed(1)}h`;
   };
 
-  const filteredUsers = activeTab === 'all'
-    ? users
-    : users.filter((u) => u.role === activeTab);
+  const filteredUsers =
+    activeTab === "all" ? users : users.filter((u) => u.role === activeTab);
 
   if (isLoading) {
     return (
@@ -98,15 +97,17 @@ export default function Users() {
   return (
     <div className="p-6 max-w-[1400px] mx-auto">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Users</h1>
-          <p className="text-slate-500 mt-1">Manage users and track annotator progress</p>
+          <p className="text-slate-500 mt-1">
+            Manage users and track annotator progress
+          </p>
         </div>
         {isMLEngineer() && (
           <button
             onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+            className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors w-full md:w-auto"
           >
             <UserPlus className="w-5 h-5" />
             <span>Add User</span>
@@ -123,7 +124,7 @@ export default function Users() {
             </div>
             <div>
               <p className="text-2xl font-bold text-slate-800">
-                {users.filter((u) => u.role === 'ml_engineer').length}
+                {users.filter((u) => u.role === "ml_engineer").length}
               </p>
               <p className="text-sm text-slate-500">ML Engineers</p>
             </div>
@@ -136,7 +137,7 @@ export default function Users() {
             </div>
             <div>
               <p className="text-2xl font-bold text-slate-800">
-                {users.filter((u) => u.role === 'data_admin').length}
+                {users.filter((u) => u.role === "data_admin").length}
               </p>
               <p className="text-sm text-slate-500">Data Admins</p>
             </div>
@@ -149,7 +150,7 @@ export default function Users() {
             </div>
             <div>
               <p className="text-2xl font-bold text-slate-800">
-                {users.filter((u) => u.role === 'data_annotator').length}
+                {users.filter((u) => u.role === "data_annotator").length}
               </p>
               <p className="text-sm text-slate-500">Data Annotators</p>
             </div>
@@ -182,12 +183,16 @@ export default function Users() {
           <div className="divide-y divide-slate-100">
             {annotatorStats.map((stat) => {
               const perf = stat.performance;
-              const progressPercent = stat.total_assigned > 0
-                ? (stat.total_completed / stat.total_assigned) * 100
-                : 0;
-              
+              const progressPercent =
+                stat.total_assigned > 0
+                  ? (stat.total_completed / stat.total_assigned) * 100
+                  : 0;
+
               return (
-                <div key={stat.user.id} className="p-4 hover:bg-slate-50 transition-colors">
+                <div
+                  key={stat.user.id}
+                  className="p-4 hover:bg-slate-50 transition-colors"
+                >
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-3">
                       <div className="w-12 h-12 bg-emerald-600 rounded-xl flex items-center justify-center text-white font-bold text-lg">
@@ -197,7 +202,9 @@ export default function Users() {
                         <p className="font-semibold text-slate-800">
                           {stat.user.first_name || stat.user.username}
                         </p>
-                        <p className="text-sm text-slate-500">@{stat.user.username}</p>
+                        <p className="text-sm text-slate-500">
+                          @{stat.user.username}
+                        </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-4">
@@ -211,28 +218,34 @@ export default function Users() {
                       </span>
                     </div>
                   </div>
-                  
+
                   {/* Progress bar */}
                   <div className="flex items-center gap-3 mb-3">
                     <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all duration-500 ${
-                          progressPercent >= 90 ? 'bg-emerald-500' :
-                          progressPercent >= 50 ? 'bg-amber-500' :
-                          'bg-blue-500'
+                          progressPercent >= 90
+                            ? "bg-emerald-500"
+                            : progressPercent >= 50
+                            ? "bg-amber-500"
+                            : "bg-blue-500"
                         }`}
                         style={{ width: `${progressPercent}%` }}
                       />
                     </div>
-                    <span className={`text-sm font-semibold ${
-                      progressPercent >= 90 ? 'text-emerald-600' :
-                      progressPercent >= 50 ? 'text-amber-600' :
-                      'text-blue-600'
-                    }`}>
+                    <span
+                      className={`text-sm font-semibold ${
+                        progressPercent >= 90
+                          ? "text-emerald-600"
+                          : progressPercent >= 50
+                          ? "text-amber-600"
+                          : "text-blue-600"
+                      }`}
+                    >
                       {Math.round(progressPercent)}%
                     </span>
                   </div>
-                  
+
                   {/* Performance stats (collapsible) - Admin/ML Engineer only */}
                   {showPerformanceStats && hasAdminAccess() && perf && (
                     <div className="mt-3 pt-3 border-t border-slate-100">
@@ -240,7 +253,9 @@ export default function Users() {
                         <div className="flex items-center gap-2 p-2.5 bg-blue-50 rounded-lg">
                           <Timer className="w-4 h-4 text-blue-600" />
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-blue-600 font-medium">Per Frame</p>
+                            <p className="text-[10px] uppercase tracking-wide text-blue-600 font-medium">
+                              Per Frame
+                            </p>
                             <p className="text-sm font-bold text-blue-700">
                               {formatSpeed(perf.avg_seconds_per_frame)}
                             </p>
@@ -249,7 +264,9 @@ export default function Users() {
                         <div className="flex items-center gap-2 p-2.5 bg-violet-50 rounded-lg">
                           <Box className="w-4 h-4 text-violet-600" />
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-violet-600 font-medium">Per Box</p>
+                            <p className="text-[10px] uppercase tracking-wide text-violet-600 font-medium">
+                              Per Box
+                            </p>
                             <p className="text-sm font-bold text-violet-700">
                               {formatSpeed(perf.avg_seconds_per_box)}
                             </p>
@@ -258,18 +275,22 @@ export default function Users() {
                         <div className="flex items-center gap-2 p-2.5 bg-emerald-50 rounded-lg">
                           <TrendingUp className="w-4 h-4 text-emerald-600" />
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-emerald-600 font-medium">Boxes/min</p>
+                            <p className="text-[10px] uppercase tracking-wide text-emerald-600 font-medium">
+                              Boxes/min
+                            </p>
                             <p className="text-sm font-bold text-emerald-700">
-                              {perf.avg_boxes_per_second > 0 
-                                ? (perf.avg_boxes_per_second * 60).toFixed(1) 
-                                : 'N/A'}
+                              {perf.avg_boxes_per_second > 0
+                                ? (perf.avg_boxes_per_second * 60).toFixed(1)
+                                : "N/A"}
                             </p>
                           </div>
                         </div>
                         <div className="flex items-center gap-2 p-2.5 bg-amber-50 rounded-lg">
                           <Box className="w-4 h-4 text-amber-600" />
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-amber-600 font-medium">Total Boxes</p>
+                            <p className="text-[10px] uppercase tracking-wide text-amber-600 font-medium">
+                              Total Boxes
+                            </p>
                             <p className="text-sm font-bold text-amber-700">
                               {perf.total_boxes_created || 0}
                             </p>
@@ -278,7 +299,9 @@ export default function Users() {
                         <div className="flex items-center gap-2 p-2.5 bg-slate-100 rounded-lg">
                           <Clock className="w-4 h-4 text-slate-600" />
                           <div>
-                            <p className="text-[10px] uppercase tracking-wide text-slate-500 font-medium">Total Time</p>
+                            <p className="text-[10px] uppercase tracking-wide text-slate-500 font-medium">
+                              Total Time
+                            </p>
                             <p className="text-sm font-bold text-slate-700">
                               {formatTime(perf.total_time_spent_seconds)}
                             </p>
@@ -287,7 +310,7 @@ export default function Users() {
                       </div>
                     </div>
                   )}
-                  
+
                   {/* Assigned batches */}
                   {stat.batches.length > 0 && (
                     <div className="flex gap-2 mt-3">
@@ -310,22 +333,24 @@ export default function Users() {
 
       {/* Users Table */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-200">
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <h2 className="font-semibold text-slate-800">All Users</h2>
-          <div className="flex gap-2">
-            {['all', 'ml_engineer', 'data_admin', 'data_annotator'].map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  activeTab === tab
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {tab === 'all' ? 'All' : tab.replace('_', ' ')}
-              </button>
-            ))}
+          <div className="flex flex-wrap gap-2">
+            {["all", "ml_engineer", "data_admin", "data_annotator"].map(
+              (tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setActiveTab(tab)}
+                  className={`flex-1 md:flex-none px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                    activeTab === tab
+                      ? "bg-blue-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {tab === "all" ? "All" : tab.replace("_", " ")}
+                </button>
+              )
+            )}
           </div>
         </div>
 
@@ -333,30 +358,47 @@ export default function Users() {
           <table className="w-full">
             <thead className="bg-slate-50">
               <tr>
-                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">User</th>
-                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">Email</th>
-                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">Role</th>
-                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">Annotations</th>
-                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">Status</th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
+                  User
+                </th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
+                  Email
+                </th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
+                  Role
+                </th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
+                  Annotations
+                </th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
+                  Status
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredUsers.map((user) => (
-                <tr key={user.id} className="hover:bg-slate-50 transition-colors">
+                <tr
+                  key={user.id}
+                  className="hover:bg-slate-50 transition-colors"
+                >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
                       <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm font-bold">
                         {user.username.charAt(0).toUpperCase()}
                       </div>
                       <div>
-                        <p className="font-medium text-slate-800">{user.username}</p>
+                        <p className="font-medium text-slate-800">
+                          {user.username}
+                        </p>
                         <p className="text-sm text-slate-500">
                           {user.first_name} {user.last_name}
                         </p>
                       </div>
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{user.email || '-'}</td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {user.email || "-"}
+                  </td>
                   <td className="px-4 py-3">
                     <span
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${getRoleBadge(
@@ -364,19 +406,21 @@ export default function Users() {
                       )}`}
                     >
                       {getRoleIcon(user.role)}
-                      {user.role.replace('_', ' ')}
+                      {user.role.replace("_", " ")}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-slate-600 font-medium">{user.total_annotations}</td>
+                  <td className="px-4 py-3 text-slate-600 font-medium">
+                    {user.total_annotations}
+                  </td>
                   <td className="px-4 py-3">
                     <span
                       className={`px-2.5 py-1 rounded-full text-xs font-medium ${
                         user.is_active
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : 'bg-red-100 text-red-700'
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-red-100 text-red-700"
                       }`}
                     >
-                      {user.is_active ? 'Active' : 'Inactive'}
+                      {user.is_active ? "Active" : "Inactive"}
                     </span>
                   </td>
                 </tr>
@@ -402,26 +446,30 @@ export default function Users() {
 
 function CreateUserModal({ onClose, onSuccess }) {
   const [formData, setFormData] = useState({
-    username: '',
-    email: '',
-    password: '',
-    first_name: '',
-    last_name: '',
-    role: 'data_annotator',
+    username: "",
+    email: "",
+    password: "",
+    first_name: "",
+    last_name: "",
+    role: "data_annotator",
   });
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
+    setError("");
     setIsLoading(true);
 
     try {
       await usersAPI.create(formData);
       onSuccess();
     } catch (err) {
-      setError(err.response?.data?.username?.[0] || err.response?.data?.error || 'Failed to create user');
+      setError(
+        err.response?.data?.username?.[0] ||
+          err.response?.data?.error ||
+          "Failed to create user"
+      );
     } finally {
       setIsLoading(false);
     }
@@ -429,10 +477,13 @@ function CreateUserModal({ onClose, onSuccess }) {
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
-        <div className="p-6 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto">
+        <div className="p-6 border-b border-slate-200 flex items-center justify-between bg-slate-50 sticky top-0 z-10">
           <h2 className="text-xl font-bold text-slate-800">Create New User</h2>
-          <button onClick={onClose} className="p-2 hover:bg-white/80 rounded-lg transition-colors">
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-white/80 rounded-lg transition-colors"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -452,7 +503,9 @@ function CreateUserModal({ onClose, onSuccess }) {
               <input
                 type="text"
                 value={formData.first_name}
-                onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
+                onChange={(e) =>
+                  setFormData({ ...formData, first_name: e.target.value })
+                }
                 className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
               />
             </div>
@@ -463,7 +516,9 @@ function CreateUserModal({ onClose, onSuccess }) {
               <input
                 type="text"
                 value={formData.last_name}
-                onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
+                onChange={(e) =>
+                  setFormData({ ...formData, last_name: e.target.value })
+                }
                 className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
               />
             </div>
@@ -476,7 +531,9 @@ function CreateUserModal({ onClose, onSuccess }) {
             <input
               type="text"
               value={formData.username}
-              onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+              onChange={(e) =>
+                setFormData({ ...formData, username: e.target.value })
+              }
               className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
               required
             />
@@ -489,7 +546,9 @@ function CreateUserModal({ onClose, onSuccess }) {
             <input
               type="email"
               value={formData.email}
-              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              onChange={(e) =>
+                setFormData({ ...formData, email: e.target.value })
+              }
               className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
             />
           </div>
@@ -501,7 +560,9 @@ function CreateUserModal({ onClose, onSuccess }) {
             <input
               type="password"
               value={formData.password}
-              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              onChange={(e) =>
+                setFormData({ ...formData, password: e.target.value })
+              }
               className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
               required
               minLength={6}
@@ -514,7 +575,9 @@ function CreateUserModal({ onClose, onSuccess }) {
             </label>
             <select
               value={formData.role}
-              onChange={(e) => setFormData({ ...formData, role: e.target.value })}
+              onChange={(e) =>
+                setFormData({ ...formData, role: e.target.value })
+              }
               className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
               required
             >

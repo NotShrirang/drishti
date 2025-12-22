@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
-import { useAuthStore } from '../stores/authStore';
-import { yoloModelsAPI } from '../services/api';
+import { useState, useEffect } from "react";
+import { useAuthStore } from "../stores/authStore";
+import { yoloModelsAPI } from "../services/api";
 import {
   Plus,
   Brain,
@@ -16,7 +16,7 @@ import {
   Tag,
   Calendar,
   HardDrive,
-} from 'lucide-react';
+} from "lucide-react";
 
 export default function Models() {
   const { hasAdminAccess } = useAuthStore();
@@ -34,7 +34,7 @@ export default function Models() {
       const response = await yoloModelsAPI.getAll();
       setModels(response.data);
     } catch (error) {
-      console.error('Failed to load models:', error);
+      console.error("Failed to load models:", error);
     } finally {
       setIsLoading(false);
     }
@@ -45,19 +45,23 @@ export default function Models() {
       await yoloModelsAPI.toggleActive(model.id);
       loadModels();
     } catch (error) {
-      console.error('Failed to toggle model:', error);
+      console.error("Failed to toggle model:", error);
     }
   };
 
   const handleDelete = async (model) => {
-    if (!confirm(`Are you sure you want to delete "${model.name} v${model.version}"?`)) {
+    if (
+      !confirm(
+        `Are you sure you want to delete "${model.name} v${model.version}"?`
+      )
+    ) {
       return;
     }
     try {
       await yoloModelsAPI.delete(model.id);
       loadModels();
     } catch (error) {
-      console.error('Failed to delete model:', error);
+      console.error("Failed to delete model:", error);
     }
   };
 
@@ -72,15 +76,17 @@ export default function Models() {
   return (
     <div className="p-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">YOLO Models</h1>
-          <p className="text-slate-500 mt-1">Manage your inference models with version control</p>
+          <p className="text-slate-500 mt-1">
+            Manage your inference models with version control
+          </p>
         </div>
         {hasAdminAccess() && (
           <button
             onClick={() => setShowUploadModal(true)}
-            className="flex items-center gap-2 bg-violet-600 hover:bg-violet-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+            className="flex items-center justify-center gap-2 bg-violet-600 hover:bg-violet-700 text-white px-4 py-2.5 rounded-lg transition-colors w-full md:w-auto"
           >
             <Plus className="w-5 h-5" />
             <span>Upload Model</span>
@@ -92,7 +98,9 @@ export default function Models() {
       {models.length === 0 ? (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-12 text-center">
           <Brain className="w-12 h-12 text-slate-300 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-slate-800 mb-2">No models yet</h3>
+          <h3 className="text-lg font-medium text-slate-800 mb-2">
+            No models yet
+          </h3>
           <p className="text-slate-500 mb-4">
             Upload your first YOLO model to start processing raw videos
           </p>
@@ -112,27 +120,39 @@ export default function Models() {
             <div
               key={model.id}
               className={`bg-white rounded-xl shadow-sm border p-5 transition-all ${
-                model.is_active 
-                  ? 'border-violet-200 ring-2 ring-violet-100' 
-                  : 'border-slate-200 opacity-75'
+                model.is_active
+                  ? "border-violet-200 ring-2 ring-violet-100"
+                  : "border-slate-200 opacity-75"
               }`}
             >
               <div className="flex items-start justify-between mb-4">
                 <div className="flex items-center gap-3">
-                  <div className={`p-2 rounded-lg ${model.is_active ? 'bg-violet-100' : 'bg-slate-100'}`}>
-                    <Brain className={`w-5 h-5 ${model.is_active ? 'text-violet-600' : 'text-slate-400'}`} />
+                  <div
+                    className={`p-2 rounded-lg ${
+                      model.is_active ? "bg-violet-100" : "bg-slate-100"
+                    }`}
+                  >
+                    <Brain
+                      className={`w-5 h-5 ${
+                        model.is_active ? "text-violet-600" : "text-slate-400"
+                      }`}
+                    />
                   </div>
                   <div>
-                    <h3 className="font-semibold text-slate-800">{model.name}</h3>
+                    <h3 className="font-semibold text-slate-800">
+                      {model.name}
+                    </h3>
                     <div className="flex items-center gap-2 mt-0.5">
                       <span className="text-xs font-mono bg-slate-100 px-1.5 py-0.5 rounded">
                         v{model.version}
                       </span>
-                      <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-                        model.model_type === 'pt' 
-                          ? 'bg-orange-100 text-orange-700' 
-                          : 'bg-blue-100 text-blue-700'
-                      }`}>
+                      <span
+                        className={`px-2 py-0.5 rounded text-xs font-medium ${
+                          model.model_type === "pt"
+                            ? "bg-orange-100 text-orange-700"
+                            : "bg-blue-100 text-blue-700"
+                        }`}
+                      >
                         .{model.model_type}
                       </span>
                     </div>
@@ -155,7 +175,7 @@ export default function Models() {
                 </div>
                 <div className="flex items-center gap-2 text-sm text-slate-500">
                   <HardDrive className="w-4 h-4" />
-                  <span>{model.file_size_display || 'Unknown size'}</span>
+                  <span>{model.file_size_display || "Unknown size"}</span>
                 </div>
                 {model.class_names && model.class_names.length > 0 && (
                   <div className="flex items-center gap-2 text-sm text-slate-500">
@@ -170,7 +190,7 @@ export default function Models() {
                 <div className="mb-4 p-2 bg-slate-50 rounded-lg">
                   <div className="flex flex-wrap gap-1">
                     {model.class_names.slice(0, 5).map((name, idx) => (
-                      <span 
+                      <span
                         key={idx}
                         className="px-2 py-0.5 bg-white border border-slate-200 rounded text-xs"
                       >
@@ -193,8 +213,8 @@ export default function Models() {
                     onClick={() => handleToggleActive(model)}
                     className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                       model.is_active
-                        ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                        : 'bg-green-100 text-green-700 hover:bg-green-200'
+                        ? "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        : "bg-green-100 text-green-700 hover:bg-green-200"
                     }`}
                   >
                     {model.is_active ? (
@@ -252,21 +272,21 @@ export default function Models() {
 }
 
 function UploadModelModal({ onClose, onSuccess }) {
-  const [name, setName] = useState('');
-  const [version, setVersion] = useState('1.0');
-  const [description, setDescription] = useState('');
+  const [name, setName] = useState("");
+  const [version, setVersion] = useState("1.0");
+  const [description, setDescription] = useState("");
   const [file, setFile] = useState(null);
-  const [classNames, setClassNames] = useState('');
+  const [classNames, setClassNames] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
   const [dragActive, setDragActive] = useState(false);
 
   const handleDrag = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
+    if (e.type === "dragenter" || e.type === "dragover") {
       setDragActive(true);
-    } else if (e.type === 'dragleave') {
+    } else if (e.type === "dragleave") {
       setDragActive(false);
     }
   };
@@ -275,18 +295,21 @@ function UploadModelModal({ onClose, onSuccess }) {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    
+
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const droppedFile = e.dataTransfer.files[0];
-      if (droppedFile.name.endsWith('.pt') || droppedFile.name.endsWith('.onnx')) {
+      if (
+        droppedFile.name.endsWith(".pt") ||
+        droppedFile.name.endsWith(".onnx")
+      ) {
         setFile(droppedFile);
         if (!name) {
           // Auto-fill name from filename
-          const baseName = droppedFile.name.replace(/\.(pt|onnx)$/, '');
+          const baseName = droppedFile.name.replace(/\.(pt|onnx)$/, "");
           setName(baseName);
         }
       } else {
-        setError('Only .pt and .onnx files are supported');
+        setError("Only .pt and .onnx files are supported");
       }
     }
   };
@@ -296,7 +319,7 @@ function UploadModelModal({ onClose, onSuccess }) {
     if (selectedFile) {
       setFile(selectedFile);
       if (!name) {
-        const baseName = selectedFile.name.replace(/\.(pt|onnx)$/, '');
+        const baseName = selectedFile.name.replace(/\.(pt|onnx)$/, "");
         setName(baseName);
       }
     }
@@ -304,21 +327,21 @@ function UploadModelModal({ onClose, onSuccess }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
+    setError("");
     setIsLoading(true);
 
     try {
       const formData = new FormData();
-      formData.append('name', name);
-      formData.append('version', version);
-      formData.append('description', description);
-      formData.append('file', file);
-      formData.append('class_names', classNames);
+      formData.append("name", name);
+      formData.append("version", version);
+      formData.append("description", description);
+      formData.append("file", file);
+      formData.append("class_names", classNames);
 
       await yoloModelsAPI.upload(formData);
       onSuccess();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to upload model');
+      setError(err.response?.data?.error || "Failed to upload model");
       setIsLoading(false);
     }
   };
@@ -354,11 +377,11 @@ function UploadModelModal({ onClose, onSuccess }) {
               onDragOver={handleDrag}
               onDrop={handleDrop}
               className={`relative border-2 border-dashed rounded-lg transition-colors ${
-                dragActive 
-                  ? 'border-violet-500 bg-violet-50' 
-                  : file 
-                    ? 'border-green-300 bg-green-50' 
-                    : 'border-slate-300 hover:border-slate-400'
+                dragActive
+                  ? "border-violet-500 bg-violet-50"
+                  : file
+                  ? "border-green-300 bg-green-50"
+                  : "border-slate-300 hover:border-slate-400"
               }`}
             >
               <input
@@ -380,8 +403,10 @@ function UploadModelModal({ onClose, onSuccess }) {
                   <>
                     <Upload className="w-10 h-10 text-slate-400 mx-auto mb-2" />
                     <p className="text-sm text-slate-600">
-                      Drop your model file here or{' '}
-                      <span className="text-violet-600 font-medium">browse</span>
+                      Drop your model file here or{" "}
+                      <span className="text-violet-600 font-medium">
+                        browse
+                      </span>
                     </p>
                     <p className="text-xs text-slate-500 mt-1">
                       Supports .pt and .onnx files
@@ -452,7 +477,8 @@ function UploadModelModal({ onClose, onSuccess }) {
               rows={4}
             />
             <p className="text-xs text-slate-500 mt-1">
-              Enter class names (one per line) matching your model's output classes
+              Enter class names (one per line) matching your model's output
+              classes
             </p>
           </div>
 
@@ -491,7 +517,7 @@ function UploadModelModal({ onClose, onSuccess }) {
 
 function ModelDetailsModal({ model, onClose, onUpdate }) {
   const [classNames, setClassNames] = useState(
-    model.class_names ? model.class_names.join('\n') : ''
+    model.class_names ? model.class_names.join("\n") : ""
   );
   const [isLoading, setIsLoading] = useState(false);
 
@@ -502,7 +528,7 @@ function ModelDetailsModal({ model, onClose, onUpdate }) {
       onUpdate();
       onClose();
     } catch (error) {
-      console.error('Failed to update class names:', error);
+      console.error("Failed to update class names:", error);
     } finally {
       setIsLoading(false);
     }
@@ -510,8 +536,8 @@ function ModelDetailsModal({ model, onClose, onUpdate }) {
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg">
-        <div className="p-6 border-b border-slate-200 flex items-center justify-between">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        <div className="p-6 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
           <div>
             <h2 className="text-xl font-semibold">{model.name}</h2>
             <p className="text-sm text-slate-500">v{model.version}</p>
@@ -533,22 +559,30 @@ function ModelDetailsModal({ model, onClose, onUpdate }) {
             </div>
             <div className="p-3 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 mb-1">File Size</p>
-              <p className="font-medium">{model.file_size_display || 'Unknown'}</p>
+              <p className="font-medium">
+                {model.file_size_display || "Unknown"}
+              </p>
             </div>
             <div className="p-3 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 mb-1">Uploaded By</p>
-              <p className="font-medium">{model.uploaded_by_name || 'Unknown'}</p>
+              <p className="font-medium">
+                {model.uploaded_by_name || "Unknown"}
+              </p>
             </div>
             <div className="p-3 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 mb-1">Created</p>
-              <p className="font-medium">{new Date(model.created_at).toLocaleDateString()}</p>
+              <p className="font-medium">
+                {new Date(model.created_at).toLocaleDateString()}
+              </p>
             </div>
           </div>
 
           {/* Description */}
           {model.description && (
             <div>
-              <p className="text-sm font-medium text-slate-700 mb-1">Description</p>
+              <p className="text-sm font-medium text-slate-700 mb-1">
+                Description
+              </p>
               <p className="text-sm text-slate-600">{model.description}</p>
             </div>
           )}
@@ -583,7 +617,7 @@ function ModelDetailsModal({ model, onClose, onUpdate }) {
               {isLoading ? (
                 <Loader2 className="w-5 h-5 animate-spin" />
               ) : (
-                'Save Changes'
+                "Save Changes"
               )}
             </button>
           </div>
@@ -592,4 +626,3 @@ function ModelDetailsModal({ model, onClose, onUpdate }) {
     </div>
   );
 }
-

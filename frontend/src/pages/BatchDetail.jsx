@@ -213,28 +213,41 @@ export default function BatchDetail() {
   });
 
   // Set up intersection observer for infinite scroll
+  const lastImageElementRef = useCallback(
+    (node) => {
+      if (isLoading || isLoadingMore) return;
+      if (observerRef.current) observerRef.current.disconnect();
+
+      observerRef.current = new IntersectionObserver(
+        (entries) => {
+          if (entries[0].isIntersecting && hasNextPage) {
+            // Calculate next page based on current page state
+            // Note: using function update in setState inside loadImagesInternal would be safer,
+            // but calling it directly here with currentPage + 1 works because
+            // this callback is recreated when currentPage changes
+            loadImagesInternal(currentPage + 1, false);
+          }
+        },
+        {
+          root: null, // Use browser viewport for robustness on mobile
+          rootMargin: "100px",
+          threshold: 0.1,
+        }
+      );
+
+      if (node) observerRef.current.observe(node);
+    },
+    [isLoading, isLoadingMore, hasNextPage, currentPage, activeTab]
+  );
+
+  // Clean up observer on unmount
   useEffect(() => {
-    if (activeTab !== "images") return;
-
-    const options = {
-      root: scrollContainerRef.current,
-      rootMargin: "100px",
-      threshold: 0.1,
-    };
-
-    observerRef.current = new IntersectionObserver((entries) => {
-      const target = entries[0];
-      if (target.isIntersecting) {
-        loadMoreImages();
-      }
-    }, options);
-
     return () => {
       if (observerRef.current) {
         observerRef.current.disconnect();
       }
     };
-  }, [loadMoreImages, activeTab]);
+  }, []);
 
   if (isLoading) {
     return (
@@ -264,7 +277,7 @@ export default function BatchDetail() {
           Back to Batches
         </button>
 
-        <div className="flex items-start justify-between">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-slate-800">{batch.name}</h1>
             <p className="text-slate-500 mt-1">
@@ -272,10 +285,10 @@ export default function BatchDetail() {
               by {batch.downloaded_by_name}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Link
               to={`/annotate/${batch.id}`}
-              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+              className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors"
             >
               <Play className="w-5 h-5" />
               Start Annotating
@@ -283,7 +296,7 @@ export default function BatchDetail() {
             {hasAdminAccess() && batch.status !== "completed" && (
               <button
                 onClick={handleMarkCompleted}
-                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+                className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-lg transition-colors"
               >
                 <CheckCircle className="w-5 h-5" />
                 Mark Completed
@@ -292,7 +305,7 @@ export default function BatchDetail() {
             {isMLEngineer() && (
               <button
                 onClick={() => setShowDeleteModal(true)}
-                className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+                className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 rounded-lg transition-colors"
               >
                 <Trash2 className="w-5 h-5" />
                 Delete Batch
@@ -303,7 +316,7 @@ export default function BatchDetail() {
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <div className="bg-white p-4 rounded-xl border border-slate-200 hover:border-blue-300 transition-colors">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-blue-600 rounded-xl">
@@ -363,8 +376,8 @@ export default function BatchDetail() {
 
       {/* Tabs */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
-        <div className="border-b border-slate-200">
-          <nav className="flex">
+        <div className="border-b border-slate-200 overflow-x-auto">
+          <nav className="flex min-w-max">
             {["overview", "images", "labels"].map((tab) => (
               <button
                 key={tab}
@@ -381,7 +394,7 @@ export default function BatchDetail() {
           </nav>
         </div>
 
-        <div className="p-6">
+        <div className="p-4 md:p-6">
           {activeTab === "overview" && (
             <div className="space-y-6">
               {/* Status Distribution */}
@@ -391,7 +404,7 @@ export default function BatchDetail() {
                     <Target className="w-4 h-4 text-slate-400" />
                     Status Distribution
                   </h3>
-                  <div className="grid grid-cols-5 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                     {[
                       { key: "inferred", label: "Inferred", color: "slate" },
                       {
@@ -425,8 +438,8 @@ export default function BatchDetail() {
 
               {/* Annotator Progress - Admin Only */}
               {hasAdminAccess() && stats?.annotator_progress?.length > 0 && (
-                <div className="bg-slate-50 rounded-xl p-5 border border-slate-200">
-                  <div className="flex items-center justify-between mb-4">
+                <div className="bg-slate-50 rounded-xl p-4 md:p-5 border border-slate-200">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 gap-4">
                     <div className="flex items-center gap-3">
                       <h3 className="font-semibold text-slate-800 flex items-center gap-2">
                         <Users className="w-4 h-4 text-slate-400" />
@@ -445,11 +458,11 @@ export default function BatchDetail() {
                         {showStats ? "Hide Speeds" : "Show Speeds"}
                       </button>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {stats?.load_balance_suggestions?.length > 0 && (
                         <button
                           onClick={() => setShowReallocationModal(true)}
-                          className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-amber-700 bg-amber-100 hover:bg-amber-200 rounded-lg transition-colors"
+                          className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-amber-700 bg-amber-100 hover:bg-amber-200 rounded-lg transition-colors flex-1 md:flex-none justify-center"
                         >
                           <AlertCircle className="w-4 h-4" />
                           Load Imbalance Detected
@@ -457,7 +470,7 @@ export default function BatchDetail() {
                       )}
                       <button
                         onClick={() => setShowAssignModal(true)}
-                        className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-blue-600 bg-blue-100 hover:bg-blue-200 rounded-lg transition-colors"
+                        className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-blue-600 bg-blue-100 hover:bg-blue-200 rounded-lg transition-colors flex-1 md:flex-none justify-center"
                       >
                         <UserPlus className="w-4 h-4" />
                         Assign Images
@@ -662,12 +675,7 @@ export default function BatchDetail() {
                     className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-transparent hover:border-blue-400 transition-all shadow-sm hover:shadow-lg"
                     ref={
                       index === filteredImages.length - 5 && hasNextPage
-                        ? (el) => {
-                            if (el && observerRef.current) {
-                              observerRef.current.disconnect();
-                              observerRef.current.observe(el);
-                            }
-                          }
+                        ? lastImageElementRef
                         : null
                     }
                   >

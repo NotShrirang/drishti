@@ -4,17 +4,38 @@ A web-based YOLO data annotation tool with user management and batch processing 
 
 ## Features
 
-- **Data Upload**: Import data from Google Drive links
-- **Batch Management**: Organize images into batches with metadata
-- **Annotation Interface**: Drag-and-drop bounding box creation with keyboard shortcuts
-- **User Management**: Three roles - ML Engineers, Data Admins, Data Annotators
-- **Progress Tracking**: Track annotation progress per user and per batch
-- **Auto-save**: Automatic saving of annotations
+### 🛠️ Annotation & Data Management
+
+- **Data Upload**: Import data from Google Drive links (Folders, Zip files, or Raw Videos).
+- **Batch Management**: Organize images into batches with metadata and progress tracking.
+- **Advanced Annotation Interface**: Drag-and-drop bounding box creation with intelligent resizing and keyboard shortcuts.
+- **Auto-save**: Real-time automatic saving of annotations to prevent data loss.
+- **Class Management**: Support for custom class labels with color coding, including `classes.txt` import.
+
+### 🤖 AI-Powered Workflow
+
+- **YOLO Model Management**: Upload and version your own YOLO models (`.pt`, `.onnx`).
+- **Video Processing Pipeline**: Automatically split raw videos into frames and run background YOLO inference to pre-populate annotations.
+- **Model-Assisted Labeling**: Use active models to generate initial bounding boxes for faster annotation.
+
+### 👥 Team & Work Management
+
+- **User Management**: Multi-role system (ML Engineers, Data Admins, Data Annotators).
+- **My Work Dashboard**: Dedicated view for annotators to track their assigned tasks and personal progress.
+- **Progress Analytics**: Track annotation progress per user, per batch, and overall project status.
+
+### 📱 Modern Web Capabilities
+
+- **Progressive Web App (PWA)**: Install Drishti as a desktop or mobile app with offline support and fast loading.
+- **Mobile Responsive Design**: Fully optimized UI for tablets and mobile devices, ensuring productivity on the go.
+- **Touch Support**: Enhanced touch interactions for creating and editing annotations on mobile devices.
 
 ## Tech Stack
 
-- **Frontend**: React, TailwindCSS, Zustand (state management)
-- **Backend**: Django REST Framework, SQLite3
+- **Frontend**: React 18, TailwindCSS, Zustand (state management), Lucide React (icons), Vite.
+- **PWA Support**: `vite-plugin-pwa` for service worker and manifest management.
+- **Backend**: Django REST Framework, SQLite3 (Default), Django Lifecycle Hooks.
+- **ML Integration**: YOLOv8/v11 (Ultralytics) for inference and video processing.
 
 ## Quick Start
 
@@ -42,15 +63,15 @@ npm run dev
 
 ## Keyboard Shortcuts (Annotation Page)
 
-| Key | Action |
-|-----|--------|
-| A | Previous image |
-| D | Next image |
-| Delete | Delete selected box |
-| Ctrl+S | Save annotations |
+| Key    | Action                |
+| ------ | --------------------- |
+| A      | Previous image        |
+| D      | Next image            |
+| Delete | Delete selected box   |
+| Ctrl+S | Save annotations      |
 | Ctrl+H | Hide labels and boxes |
 | Ctrl+A | Show labels and boxes |
-| Escape | Deselect / Cancel |
+| Escape | Deselect / Cancel     |
 
 ## User Roles
 
@@ -91,4 +112,3 @@ DrishtiV2/
 │   └── index.html
 └── README.md
 ```
-
