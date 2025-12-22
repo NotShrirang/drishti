@@ -20,7 +20,7 @@ from PIL import Image as PILImage
 
 from .models import User, Batch, ClassLabel, Image, Annotation, Assignment, YOLOModel, AnnotatorStats
 from .serializers import (
-    UserSerializer, UserCreateSerializer, LoginSerializer,
+    UserSerializer, UserCreateSerializer, LoginSerializer, UpdatePasswordSerializer,
     BatchListSerializer, BatchDetailSerializer, BatchCreateSerializer,
     ClassLabelSerializer, ClassLabelUpdateSerializer,
     ImageListSerializer, ImageDetailSerializer,
@@ -89,6 +89,19 @@ class RegisterView(APIView):
             return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+
+class UpdatePasswordView(APIView):
+    """Handle user password update"""
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def post(self, request):
+        serializer = UpdatePasswordSerializer(data=request.data, context={'request': request})
+        if serializer.is_valid():
+            user = serializer.validated_data['user']
+            user.set_password(serializer.validated_data['new_password'])
+            user.save()
+            return Response({'message': 'Password updated successfully'}, status=status.HTTP_200_OK)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class CurrentUserView(APIView):
     """Get current user details"""

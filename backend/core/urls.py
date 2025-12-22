@@ -15,5 +15,6 @@ urlpatterns = [
     path('auth/login/', views.LoginView.as_view(), name='login'),
     path('auth/register/', views.RegisterView.as_view(), name='register'),
     path('auth/me/', views.CurrentUserView.as_view(), name='current-user'),
+    path('auth/update-password/', views.UpdatePasswordView.as_view(), name='update-password'),
 ]
 

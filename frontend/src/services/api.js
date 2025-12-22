@@ -38,6 +38,7 @@ export const authAPI = {
     api.post('/auth/login/', { username, password }),
   register: (data) => api.post('/auth/register/', data),
   getCurrentUser: () => api.get('/auth/me/'),
+  changePassword: (data) => api.post('/auth/update-password/', data),
 };
 
 // Users API

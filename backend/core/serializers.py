@@ -43,6 +43,21 @@ class LoginSerializer(serializers.Serializer):
         return data
 
 
+class UpdatePasswordSerializer(serializers.Serializer):
+    """Serializer for updating user password"""
+    old_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True, min_length=6)
+    user = UserSerializer(read_only=True)
+
+
+    def validate(self, data):
+        user = self.context['request'].user
+        if not user.check_password(data['old_password']):
+            raise serializers.ValidationError("Old password is incorrect")
+        data['user'] = user
+        return data
+
+
 class ClassLabelSerializer(serializers.ModelSerializer):
     """Serializer for ClassLabel model"""
     class Meta:

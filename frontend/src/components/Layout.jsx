@@ -11,6 +11,7 @@ import {
   Brain,
   Menu,
   X,
+  User,
 } from "lucide-react";
 
 export default function Layout() {
@@ -114,12 +115,26 @@ export default function Layout() {
 
         {/* User info */}
         <div className="p-3 border-t border-slate-700">
-          <div className="px-3 py-2 mb-2">
-            <p className="font-medium text-sm">{user?.username}</p>
-            <p className="text-xs text-slate-400 capitalize">
-              {user?.role?.replace("_", " ")}
+          <div className="px-3 py-2 mb-2"></div>
+          <NavLink
+            to="/profile"
+            onClick={() => setIsSidebarOpen(false)}
+            className={({ isActive }) =>
+              `flex items-center gap-3 w-full px-3 py-2.5 rounded-lg transition-colors mb-1 ${
+                isActive
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-300 hover:bg-slate-800"
+              }`
+            }
+          >
+            <User className="w-5 h-5" />
+            <p className="font-medium text-sm text-ellipsis overflow-hidden whitespace-nowrap">
+              {user?.first_name || user?.username} {user?.last_name || ""}
             </p>
-          </div>
+            <p className="text-xs font-medium text-slate-200 bg-slate-800 p-1 rounded-full w-fit">
+              {user?.role?.replace("_", " ").split(" ")[0].toUpperCase()}
+            </p>
+          </NavLink>
           <button
             onClick={handleLogout}
             className="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800 transition-colors"
