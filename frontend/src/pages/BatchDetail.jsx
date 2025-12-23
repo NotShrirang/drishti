@@ -242,6 +242,19 @@ export default function BatchDetail() {
     return true;
   });
 
+  // Check if batch is processing
+  const isProcessing =
+    batch &&
+    [
+      "pending",
+      "downloading",
+      "extracting",
+      "splitting_frames",
+      "inferencing",
+      "processing",
+      "in_progress",
+    ].includes(batch.status);
+
   // Set up intersection observer for infinite scroll
   const lastImageElementRef = useCallback(
     (node) => {
@@ -344,6 +357,16 @@ export default function BatchDetail() {
           </div>
         </div>
       </div>
+
+      {/* Processing Status Banner */}
+      {isProcessing && (
+        <ProcessingStatusBanner
+          batchId={batch.id}
+          initialStatus={batch.status}
+          initialMessage={batch.progress_message}
+          onComplete={loadBatchData}
+        />
+      )}
 
       {/* Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
@@ -1645,6 +1668,110 @@ function LabelsModal({ batch, onClose, onSuccess }) {
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+function ProcessingStatusBanner({
+  batchId,
+  initialStatus,
+  initialMessage,
+  onComplete,
+}) {
+  const [status, setStatus] = useState(initialStatus);
+  const [progressMessage, setProgressMessage] = useState(initialMessage);
+  const [progress, setProgress] = useState({});
+  const pollRef = useRef(null);
+
+  useEffect(() => {
+    const pollStatus = async () => {
+      try {
+        const response = await batchesAPI.getDownloadStatus(batchId);
+        const data = response.data;
+
+        setStatus(data.status);
+        setProgressMessage(data.progress_message);
+        setProgress(data.progress || {});
+
+        if (data.status === "ready" || data.status === "completed") {
+          clearInterval(pollRef.current);
+          onComplete();
+        } else if (data.status === "failed") {
+          clearInterval(pollRef.current);
+        }
+      } catch (error) {
+        console.error("Failed to poll status:", error);
+      }
+    };
+
+    pollStatus();
+    pollRef.current = setInterval(pollStatus, 2000); // Poll every 2s
+
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, [batchId]);
+
+  const getStageLabel = () => {
+    switch (status) {
+      case "downloading":
+        return "Downloading";
+      case "extracting":
+        return "Extracting";
+      case "splitting_frames":
+        return "Splitting Frames";
+      case "inferencing":
+        return "Running Inference";
+      case "processing":
+        return "Finalizing";
+      default:
+        return "Processing";
+    }
+  };
+
+  const getPercentage = () => {
+    if (status === "splitting_frames" && progress.total_frames_to_extract > 0) {
+      return Math.round(
+        (progress.total_frames_extracted / progress.total_frames_to_extract) *
+          100
+      );
+    }
+    if (status === "inferencing" && progress.inference_total > 0) {
+      return Math.round(
+        (progress.inference_done / progress.inference_total) * 100
+      );
+    }
+    return 0;
+  };
+
+  const pct = getPercentage();
+
+  return (
+    <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6 animate-pulse">
+      <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center gap-3">
+          <Loader2 className="w-5 h-5 text-blue-600 animate-spin" />
+          <div>
+            <h3 className="font-semibold text-blue-800 flex items-center gap-2">
+              {getStageLabel()}
+              {pct > 0 && (
+                <span className="text-sm font-normal text-blue-600">
+                  ({pct}%)
+                </span>
+              )}
+            </h3>
+            <p className="text-sm text-blue-600">{progressMessage}</p>
+          </div>
+        </div>
+      </div>
+      {(status === "splitting_frames" || status === "inferencing") && (
+        <div className="w-full bg-blue-200 rounded-full h-2 mt-2 overflow-hidden">
+          <div
+            className="bg-blue-600 h-2 rounded-full transition-all duration-500"
+            style={{ width: `${pct}%` }}
+          ></div>
+        </div>
+      )}
     </div>
   );
 }

@@ -29,13 +29,15 @@ from .serializers import (
     BulkAnnotationSaveSerializer,
     YOLOModelSerializer, YOLOModelListSerializer, VideoBatchCreateSerializer,
     AnnotatorStatsSerializer as AnnotatorStatsSerializerNew,
-    SmartAssignmentSerializer, WorkReallocationSerializer
+    SmartAssignmentSerializer, WorkReallocationSerializer,
+    BatchUploadSerializer, VideoBatchUploadSerializer
 )
 from .utils import (
     get_video_files, extract_frames_from_video, 
     run_yolo_inference_batch, get_video_info, count_frames_to_extract
 )
 import time
+import json
 
 
 # ============== Authentication ==============
@@ -589,6 +591,9 @@ class BatchViewSet(viewsets.ModelViewSet):
             batch.processing_progress = progress
             batch.save()
             
+            batch.processing_progress = progress
+            batch.save()
+            
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -606,6 +611,461 @@ class BatchViewSet(viewsets.ModelViewSet):
             except:
                 pass
     
+    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser])
+    def create_from_file(self, request):
+        """Create a new batch from uploaded zip file"""
+        # Shallow copy to avoid deepcopying file objects (which Pickle fails on)
+        data = {k: v for k, v in request.data.items()}
+        if 'class_labels' in data and isinstance(data['class_labels'], str):
+            try:
+                data['class_labels'] = json.loads(data['class_labels'])
+            except:
+                pass
+                
+        serializer = BatchUploadSerializer(data=data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        data = serializer.validated_data
+        uploaded_file = data['file']
+        
+        # Create batch record
+        batch = Batch.objects.create(
+            name=data['name'],
+            gdrive_link='', # Not applicable
+            gdrive_id='',   # Not applicable
+            local_path='',
+            downloaded_by=request.user,
+            status='pending',
+            progress_message='Initializing upload...'
+        )
+        
+        # Save file to media/batches/{id}/downloaded_file.zip
+        batch_dir = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch.id))
+        os.makedirs(batch_dir, exist_ok=True)
+        file_path = os.path.join(batch_dir, 'downloaded_file.zip')
+        
+        try:
+            with open(file_path, 'wb+') as destination:
+                for chunk in uploaded_file.chunks():
+                    destination.write(chunk)
+            
+            batch.local_path = file_path # Point to the zip file for now
+            batch.status = 'downloading' # Use downloading state to indicate file is ready to be processed
+            batch.progress_message = 'File uploaded successfully'
+            batch.save()
+            
+            # Start background processing
+            class_labels = data.get('class_labels', [])
+            thread = threading.Thread(
+                target=self._process_batch_from_file_async,
+                args=(batch.id, file_path, class_labels)
+            )
+            thread.daemon = True
+            thread.start()
+            
+            return Response(
+                BatchDetailSerializer(batch).data,
+                status=status.HTTP_201_CREATED
+            )
+            
+        except Exception as e:
+            batch.delete()
+            return Response(
+                {'error': f'File upload failed: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser])
+    def create_from_video_file(self, request):
+        """Create a new batch from uploaded video/zip file"""
+        # Shallow copy to avoid deepcopying file objects
+        data = {k: v for k, v in request.data.items()}
+        if 'class_labels' in data and isinstance(data['class_labels'], str):
+            try:
+                data['class_labels'] = json.loads(data['class_labels'])
+            except:
+                pass
+                
+        serializer = VideoBatchUploadSerializer(data=data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        data = serializer.validated_data
+        uploaded_file = data['file']
+        
+        # Validate YOLO model exists
+        try:
+            yolo_model = YOLOModel.objects.get(id=data['yolo_model_id'], is_active=True)
+        except YOLOModel.DoesNotExist:
+            return Response(
+                {'error': 'Selected YOLO model not found or not active'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Create batch record
+        batch = Batch.objects.create(
+            name=data['name'],
+            gdrive_link='', # Not applicable
+            gdrive_id='',   # Not applicable
+            local_path='',
+            batch_type='raw_videos',
+            extract_every_n_frames=data.get('extract_every_n_frames', 20),
+            yolo_model=yolo_model,
+            downloaded_by=request.user,
+            status='pending',
+            progress_message='Initializing upload...'
+        )
+        
+        # Save file to media/batches/{id}/
+        batch_dir = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch.id))
+        os.makedirs(batch_dir, exist_ok=True)
+        
+        # Determine extension
+        ext = os.path.splitext(uploaded_file.name)[1]
+        file_path = os.path.join(batch_dir, f'uploaded_file{ext}')
+        
+        try:
+            with open(file_path, 'wb+') as destination:
+                for chunk in uploaded_file.chunks():
+                    destination.write(chunk)
+            
+            batch.local_path = file_path 
+            batch.status = 'downloading'
+            batch.progress_message = 'File uploaded successfully'
+            batch.save()
+            
+            # Start background processing
+            class_labels = data.get('class_labels', [])
+            thread = threading.Thread(
+                target=self._process_video_batch_from_file_async,
+                args=(batch.id, file_path, yolo_model.id, class_labels)
+            )
+            thread.daemon = True
+            thread.start()
+            
+            return Response(
+                BatchDetailSerializer(batch).data,
+                status=status.HTTP_201_CREATED
+            )
+            
+        except Exception as e:
+            batch.delete()
+            return Response(
+                {'error': f'File upload failed: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    def _process_video_batch_from_file_async(self, batch_id, file_path, yolo_model_id, class_labels):
+        """Process local video file/zip with real-time progress tracking"""
+        # This wrapper sets up the environment to reuse the logic from _process_video_batch_async
+        # But instead of downloading, it prepares the staging area from the local file
+        
+        try:
+            batch = Batch.objects.get(id=batch_id)
+            yolo_model = YOLOModel.objects.get(id=yolo_model_id)
+            start_time = time.time()
+            
+            # Initialize progress tracking
+            progress = {
+                'stage': 'downloading', # reusing stage names for frontend compatibility
+                'started_at': timezone.now().isoformat(),
+                'current_video': None,
+                'current_video_index': 0,
+                'total_frames_extracted': 0,
+                'current_frame': 0,
+                'total_frames_to_extract': 0,
+                'inference_done': 0,
+                'inference_total': 0,
+                'images_ready': 0,
+                'total_detections': 0,
+            }
+            
+            def update_progress(**kwargs):
+                nonlocal batch, progress
+                progress.update(kwargs)
+                batch.processing_progress = progress
+                batch.save(update_fields=['processing_progress', 'progress_message', 'status', 
+                                          'total_videos', 'processed_videos', 'total_images'])
+            
+            # Skip download step, go straight to extraction/setup
+            # Need to setup directories similar to _download_gdrive_videos
+            download_dir = os.path.dirname(file_path)
+            staging_dir = os.path.join(download_dir, 'staging')
+            frames_dir = os.path.join(download_dir, 'frames')
+            output_dir = os.path.join(download_dir, 'output')
+            
+            os.makedirs(staging_dir, exist_ok=True)
+            os.makedirs(frames_dir, exist_ok=True)
+            os.makedirs(output_dir, exist_ok=True)
+            
+            # Check if zip or video file
+            if file_path.lower().endswith('.zip'):
+                batch.status = 'extracting'
+                batch.progress_message = 'Extracting zip file...'
+                update_progress(stage='extracting') # Map to extracting or keep downloading?
+                batch.save()
+                
+                try:
+                    with zipfile.ZipFile(file_path, 'r') as zip_ref:
+                        zip_ref.extractall(staging_dir)
+                    # Delete the zip to save space? Maybe keep it for now.
+                except zipfile.BadZipFile:
+                    raise Exception("Invalid zip file")
+            else:
+                # It's a video file, move/copy it to staging
+                filename = os.path.basename(file_path)
+                shutil.copy(file_path, os.path.join(staging_dir, filename))
+                
+            batch.local_path = download_dir # Ensure this points to the right place
+            batch.save()
+            
+            # Now continue with the standard logic...
+            # We can refactor the common logic into a separate method, but for now copying the relevant parts
+            # from _process_video_batch_async ensures we don't break existing gdrive flow
+            
+             # Step 2: Analyze and split frames
+            batch.status = 'splitting_frames'
+            batch.progress_message = 'Analyzing videos...'
+            update_progress(stage='splitting_frames')
+            
+            # Get all video files
+            video_files = get_video_files(staging_dir)
+            batch.total_videos = len(video_files)
+            
+            if not video_files:
+                raise Exception("No video files found in the upload")
+            
+            # Calculate total frames
+            total_frames_to_extract = count_frames_to_extract(video_files, batch.extract_every_n_frames)
+            update_progress(
+                total_frames_to_extract=total_frames_to_extract,
+                current_video_index=0
+            )
+            
+            # Extract frames
+            all_frame_paths = []
+            total_frames_extracted = 0
+            
+            for idx, video_path in enumerate(video_files):
+                video_name = os.path.splitext(os.path.basename(video_path))[0]
+                video_info = get_video_info(video_path)
+                
+                batch.progress_message = f'Splitting: {video_name} ({idx + 1}/{len(video_files)})'
+                batch.processed_videos = idx
+                update_progress(
+                    current_video=video_name,
+                    current_video_index=idx + 1,
+                    current_frame=0,
+                    video_total_frames=video_info['total_frames']
+                )
+                
+                def frame_progress_callback(current_frame, total_frames, saved_count):
+                    nonlocal total_frames_extracted
+                    batch.progress_message = f'Splitting: {video_name} - Frame {current_frame}/{total_frames}'
+                    update_progress(
+                        current_frame=current_frame,
+                        total_frames_extracted=total_frames_extracted + saved_count
+                    )
+                
+                frame_paths = extract_frames_from_video(
+                    video_path=video_path,
+                    output_dir=frames_dir,
+                    video_name=video_name,
+                    extract_every_n_frames=batch.extract_every_n_frames,
+                    progress_callback=frame_progress_callback
+                )
+                
+                all_frame_paths.extend(frame_paths)
+                total_frames_extracted += len(frame_paths)
+            
+            batch.processed_videos = len(video_files)
+            batch.progress_message = f'Extracted {total_frames_extracted} frames from {len(video_files)} videos'
+            update_progress(
+                total_frames_extracted=total_frames_extracted,
+                inference_total=total_frames_extracted
+            )
+            
+            # Step 3: Create class labels match logic from existing
+            default_colors = [
+                '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7',
+                '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9'
+            ]
+            
+            class_label_map = {}
+            if yolo_model.class_names:
+                for class_id, class_name in enumerate(yolo_model.class_names):
+                    label, created = ClassLabel.objects.get_or_create(
+                        batch=batch,
+                        class_id=class_id,
+                        defaults={
+                            'name': class_name,
+                            'color': default_colors[class_id % len(default_colors)],
+                            'count': 0
+                        }
+                    )
+                    class_label_map[class_id] = label
+            
+            # Step 4: Run YOLO inference
+            batch.status = 'inferencing'
+            batch.progress_message = 'Running YOLO inference...'
+            batch.local_path = output_dir
+            update_progress(stage='inferencing', inference_done=0)
+            
+            images_ready = 0
+            total_detections = 0
+            
+            def inference_progress_callback(current_idx, total, filename):
+                batch.progress_message = f'Inference: {filename} ({current_idx}/{total})'
+                update_progress(
+                    inference_done=current_idx,
+                    current_file=filename
+                )
+            
+            def image_processed_callback(result):
+                nonlocal images_ready, total_detections, class_label_map
+                
+                image = Image.objects.create(
+                    batch=batch,
+                    filename=result['filename'],
+                    file_path=result['image_path'],
+                    annotation_path=result['annotation_path'],
+                    width=result['width'],
+                    height=result['height'],
+                    status='inferred'
+                )
+                
+                for det in result['detections']:
+                    class_id = det['class_id']
+                    if class_id not in class_label_map:
+                        class_name = result['class_names'].get(class_id, f'Class_{class_id}')
+                        label, created = ClassLabel.objects.get_or_create(
+                            batch=batch,
+                            class_id=class_id,
+                            defaults={
+                                'name': class_name,
+                                'color': default_colors[class_id % len(default_colors)],
+                                'count': 0
+                            }
+                        )
+                        class_label_map[class_id] = label
+                    
+                    Annotation.objects.create(
+                        image=image,
+                        class_label=class_label_map[class_id],
+                        x_center=det['x_center'],
+                        y_center=det['y_center'],
+                        width=det['width'],
+                        height=det['height']
+                    )
+                    
+                    class_label_map[class_id].count += 1
+                    class_label_map[class_id].save(update_fields=['count'])
+                    
+                    total_detections += 1
+                
+                images_ready += 1
+                batch.total_images = images_ready
+                update_progress(
+                    images_ready=images_ready,
+                    total_detections=total_detections
+                )
+            
+            inference_results = run_yolo_inference_batch(
+                model_path=yolo_model.file_path,
+                images_dir=frames_dir,
+                output_dir=output_dir,
+                conf_threshold=0.25,
+                progress_callback=inference_progress_callback,
+                image_callback=image_processed_callback
+            )
+            
+            # Step 5: Finalize
+            batch.status = 'processing'
+            batch.progress_message = 'Finalizing batch...'
+            update_progress(stage='processing')
+            
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            shutil.rmtree(frames_dir, ignore_errors=True)
+            # Optionally remove the original uploaded file to save space
+            # if os.path.exists(file_path):
+            #     os.remove(file_path)
+            
+            elapsed = time.time() - start_time
+            
+            batch.status = 'ready'
+            batch.progress_message = f'Batch ready! {images_ready} images, {total_detections} detections'
+            progress['stage'] = 'complete'
+            progress['elapsed_seconds'] = round(elapsed, 1)
+            batch.processing_progress = progress
+            batch.save()
+            
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            try:
+                batch = Batch.objects.get(id=batch_id)
+                batch.status = 'failed'
+                batch.error_message = str(e)
+                batch.progress_message = 'Processing failed'
+                batch.processing_progress = {
+                    **batch.processing_progress,
+                    'stage': 'failed',
+                    'error': str(e)
+                }
+                batch.save()
+            except:
+                pass
+    
+    def _process_batch_from_file_async(self, batch_id, file_path, class_labels):
+        """Process batch execution from local zip file"""
+        try:
+            batch = Batch.objects.get(id=batch_id)
+            
+            batch.status = 'extracting'
+            batch.progress_message = 'Extracting zip file...'
+            batch.save()
+            
+            download_dir = os.path.dirname(file_path)
+            
+            # Extract zip
+            try:
+                with zipfile.ZipFile(file_path, 'r') as zip_ref:
+                    zip_ref.extractall(download_dir)
+            except zipfile.BadZipFile:
+                raise Exception("Invalid zip file")
+            
+            # Update status to processing
+            batch.status = 'processing'
+            batch.progress_message = 'Processing images and annotations...'
+            batch.save()
+            
+            # Process images and annotations using existing logic
+            # This relies on _process_batch being available and working on batch.local_path (download_dir)
+            
+            # Important: _process_batch expects batch.local_path to be the directory containing images
+            # Currently batch.local_path in create_from_file points to the zip file.
+            # We need to update it to download_dir
+            batch.local_path = download_dir
+            batch.save()
+            
+            self._process_batch(batch, class_labels)
+            
+            # Done
+            batch.status = 'ready'
+            batch.progress_message = 'Batch ready for annotation'
+            batch.save()
+            
+        except Exception as e:
+            try:
+                batch = Batch.objects.get(id=batch_id)
+                batch.status = 'failed'
+                batch.error_message = str(e)
+                batch.progress_message = 'Processing failed'
+                batch.save()
+            except:
+                pass
+
     def _download_gdrive_videos(self, gdrive_id, batch_id):
         """Download video files or zip containing videos from GDrive - supports folders"""
         download_dir = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch_id))
@@ -628,7 +1088,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                     url=folder_url,
                     output=staging_dir,
                     quiet=False,
-                    use_cookies=False
+                    use_cookies=True
                 )
                 
                 if not downloaded_files:
@@ -638,7 +1098,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                 batch.save()
                 
             except Exception as e:
-                raise Exception(f"Failed to download folder from Google Drive: {str(e)}")
+                raise Exception(f"Failed to download folder from Google Drive. If on a server, ensure permissions are 'Anyone with link' or try adding a cookies.txt. Error: {str(e)}")
             
             return download_dir
         else:
@@ -768,7 +1228,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                     url=folder_url,
                     output=download_dir,
                     quiet=False,
-                    use_cookies=False
+                    use_cookies=True
                 )
                 
                 if not downloaded_files:
@@ -778,7 +1238,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                 batch.save()
                 
             except Exception as e:
-                raise Exception(f"Failed to download folder from Google Drive: {str(e)}")
+                raise Exception(f"Failed to download folder from Google Drive. If on a server, ensure permissions are 'Anyone with link' or try adding a cookies.txt. Error: {str(e)}")
             
             batch.progress_message = 'Download complete'
             batch.save()

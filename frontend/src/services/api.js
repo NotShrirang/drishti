@@ -57,6 +57,14 @@ export const batchesAPI = {
   getById: (id) => api.get(`/batches/${id}/`),
   create: (data) => api.post('/batches/', data),
   createFromVideos: (data) => api.post('/batches/create_from_videos/', data),
+  createFromFile: (formData) =>
+    api.post('/batches/create_from_file/', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  createFromVideoFile: (formData) =>
+    api.post('/batches/create_from_video_file/', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
   delete: (id) => api.delete(`/batches/${id}/`),
   updateLabels: (id, labels) =>
     api.post(`/batches/${id}/update_labels/`, { labels }),
