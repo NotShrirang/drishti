@@ -334,67 +334,134 @@ export default function BatchDetail() {
   return (
     <div className="p-6 max-w-[1600px] mx-auto">
       {/* Header */}
-      <div className="mb-6">
-        <button
-          onClick={() => navigate("/batches")}
-          className="flex items-center gap-2 text-slate-500 hover:text-slate-700 mb-4 transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to Batches
-        </button>
+      <div className="mb-6 space-y-4">
+        {/* Navigation & Title */}
+        <div className="flex flex-col gap-2">
+          <button
+            onClick={() => navigate("/batches")}
+            className="self-start flex items-center gap-2 text-slate-500 hover:text-slate-900 transition-colors py-1 pl-0 pr-4"
+          >
+            <ArrowLeft className="w-5 h-5" />
+            <span className="font-medium text-sm">Back</span>
+          </button>
 
-        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-800">{batch.name}</h1>
-            <p className="text-slate-500 mt-1">
-              Downloaded on {new Date(batch.downloaded_at).toLocaleDateString()}{" "}
-              by {batch.downloaded_by_name}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              to={`/annotate/${batch.id}`}
-              className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors"
-            >
-              <Play className="w-5 h-5" />
-              Start Annotating
-            </Link>
-            {hasAdminAccess() && (
-              <>
-                <button
-                  onClick={() => setShowAssignModal(true)}
-                  className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-violet-600 hover:bg-violet-700 text-white px-4 py-2.5 rounded-lg transition-colors"
-                >
-                  <UserPlus className="w-5 h-5" />
-                  Assign Images to Annotators
-                </button>
-                <button
-                  onClick={() => setShowLabelsModal(true)}
-                  className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-slate-600 hover:bg-slate-700 text-white px-4 py-2.5 rounded-lg transition-colors"
-                >
-                  <Tag className="w-5 h-5" />
-                  Edit Labels [{batch.class_labels?.length || 0}]
-                </button>
-              </>
-            )}
-            {hasAdminAccess() && batch.status !== "completed" && (
-              <button
-                onClick={handleMarkCompleted}
-                className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+          <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+            <div>
+              <h1 className="text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
+                {batch.name}
+              </h1>
+              <div className="flex items-center gap-2 mt-2 text-sm text-slate-500">
+                <span className="flex items-center gap-1.5 bg-slate-100 px-2 py-0.5 rounded text-slate-600">
+                  <User className="w-3.5 h-3.5" />
+                  {batch.downloaded_by_name}
+                </span>
+                <span>•</span>
+                <span className="flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  {new Date(batch.downloaded_at).toLocaleDateString()}
+                </span>
+              </div>
+            </div>
+
+            {/* Desktop Actions */}
+            <div className="hidden md:flex items-center gap-3">
+              <Link
+                to={`/annotate/${batch.id}`}
+                className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg font-medium shadow-sm transition-all hover:shadow-md"
               >
-                <CheckCircle className="w-5 h-5" />
-                Mark Completed
-              </button>
-            )}
-            {(isMLEngineer() || isSuperAdmin()) && (
-              <button
-                onClick={() => setShowDeleteModal(true)}
-                className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+                <Play className="w-4 h-4" />
+                Start Annotating
+              </Link>
+
+              {hasAdminAccess() && (
+                <>
+                  <button
+                    onClick={() => setShowAssignModal(true)}
+                    className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg font-medium transition-colors"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    Assign
+                  </button>
+                  <button
+                    onClick={() => setShowLabelsModal(true)}
+                    className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg font-medium transition-colors"
+                  >
+                    <Tag className="w-4 h-4" />
+                    Labels
+                  </button>
+                </>
+              )}
+
+              {hasAdminAccess() && batch.status !== "completed" && (
+                <button
+                  onClick={handleMarkCompleted}
+                  className="p-2.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors border border-emerald-200 bg-white"
+                  title="Mark Completed"
+                >
+                  <CheckCircle className="w-5 h-5" />
+                </button>
+              )}
+
+              {(isMLEngineer() || isSuperAdmin()) && (
+                <button
+                  onClick={() => setShowDeleteModal(true)}
+                  className="p-2.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-red-200 bg-white"
+                  title="Delete Batch"
+                >
+                  <Trash2 className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+
+            {/* Mobile Actions Grid */}
+            <div className="grid grid-cols-2 gap-2 md:hidden mt-2">
+              <Link
+                to={`/annotate/${batch.id}`}
+                className="col-span-2 flex items-center justify-center gap-2 bg-blue-600 text-white px-4 py-3 rounded-xl font-medium shadow-sm"
               >
-                <Trash2 className="w-5 h-5" />
-                Delete Batch
-              </button>
-            )}
+                <Play className="w-5 h-5" />
+                Start Annotating
+              </Link>
+
+              {hasAdminAccess() && (
+                <>
+                  <button
+                    onClick={() => setShowAssignModal(true)}
+                    className="flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-700 px-2 py-3 rounded-xl text-xs font-medium"
+                  >
+                    <UserPlus className="w-5 h-5 mb-0.5" />
+                    Assign Work
+                  </button>
+                  <button
+                    onClick={() => setShowLabelsModal(true)}
+                    className="flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-700 px-2 py-3 rounded-xl text-xs font-medium"
+                  >
+                    <Tag className="w-5 h-5 mb-0.5" />
+                    Labels
+                  </button>
+                </>
+              )}
+
+              {hasAdminAccess() && batch.status !== "completed" && (
+                <button
+                  onClick={handleMarkCompleted}
+                  className="flex flex-col items-center justify-center gap-1 bg-emerald-50 text-emerald-700 px-2 py-3 rounded-xl text-xs font-medium border border-emerald-100"
+                >
+                  <CheckCircle className="w-5 h-5 mb-0.5" />
+                  Complete
+                </button>
+              )}
+
+              {(isMLEngineer() || isSuperAdmin()) && (
+                <button
+                  onClick={() => setShowDeleteModal(true)}
+                  className="flex flex-col items-center justify-center gap-1 bg-red-50 text-red-700 px-2 py-3 rounded-xl text-xs font-medium border border-red-100"
+                >
+                  <Trash2 className="w-5 h-5 mb-0.5" />
+                  Delete
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -409,50 +476,85 @@ export default function BatchDetail() {
         />
       )}
 
-      {/* Status Distribution - Single row with total images on left */}
+      {/* Stats Section */}
       {stats && (
-        <div className="bg-white p-4 rounded-xl border border-slate-200 mb-6">
-          <div className="flex items-center gap-4">
-            {/* Total Images - Leftmost */}
-            <div className="flex items-center gap-3 pr-4 border-r border-slate-200">
-              <div className="p-2.5 bg-blue-600 rounded-xl">
-                <Image className="w-5 h-5 text-white" />
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden mb-6 shadow-sm">
+          <div className="flex flex-col md:flex-row">
+            {/* Total Images Highlight */}
+            <div className="p-5 md:w-64 border-b md:border-b-0 md:border-r border-slate-100 flex items-center justify-between md:block bg-slate-50/50">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-blue-600 rounded-lg shadow-sm">
+                  <Image className="w-5 h-5 text-white" />
+                </div>
+                <span className="text-sm font-medium text-slate-600 md:hidden">
+                  Total Images
+                </span>
               </div>
-              <div>
-                <p className="text-2xl font-bold text-slate-800">
+              <div className="md:mt-4">
+                <p className="text-2xl md:text-4xl font-bold text-slate-900">
                   {stats?.user_counts?.total_images ?? batch.total_images}
                 </p>
-                <p className="text-xs text-slate-500">
-                  {hasAdminAccess() ? "Total Images" : "Assigned Images"}
+                <p className="text-xs md:text-sm text-slate-500 hidden md:block mt-1">
+                  {hasAdminAccess()
+                    ? "Total Images in Batch"
+                    : "Assigned to You"}
                 </p>
               </div>
             </div>
 
-            {/* Status Distribution Cards - Single row */}
-            <div className="flex-1 flex items-center gap-3 overflow-x-auto">
+            {/* Scrollable Status Cards */}
+            <div className="flex-1 overflow-x-auto p-4 flex gap-3 no-scrollbar">
               {[
-                { key: "inferred", label: "Inferred", color: "slate" },
+                {
+                  key: "inferred",
+                  label: "Inferred",
+                  color: "slate",
+                  icon: Clock,
+                },
                 {
                   key: "being_annotated",
-                  label: "Being Annotated",
+                  label: "In Progress",
                   color: "amber",
+                  icon: RefreshCw,
                 },
                 {
                   key: "annotated",
                   label: "Annotated",
                   color: "emerald",
+                  icon: CheckCircle,
                 },
-                { key: "verified", label: "Verified", color: "violet" },
-                { key: "completed", label: "Completed", color: "sky" },
-              ].map(({ key, label, color }) => (
+                {
+                  key: "verified",
+                  label: "Verified",
+                  color: "violet",
+                  icon: Target,
+                },
+                {
+                  key: "completed",
+                  label: "Completed",
+                  color: "sky",
+                  icon: CheckCircle,
+                },
+              ].map(({ key, label, color, icon: Icon }) => (
                 <div
                   key={key}
-                  className={`flex-shrink-0 text-center p-4 bg-${color}-50 rounded-xl border border-${color}-100 hover:border-${color}-200 transition-colors min-w-[100px]`}
+                  className={`flex-none w-32 md:w-auto md:flex-1 p-3 rounded-xl border border-${color}-200 bg-${color}-50/50 flex flex-col justify-between gap-2`}
                 >
-                  <p className={`text-2xl font-bold text-${color}-700`}>
-                    {stats.status_distribution?.[key] || 0}
-                  </p>
-                  <p className={`text-xs text-${color}-600 mt-1`}>{label}</p>
+                  <div
+                    className={`text-${color}-600 p-1.5 bg-white rounded-lg self-start shadow-sm`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className={`text-xl font-bold text-${color}-900`}>
+                      {stats.status_distribution?.[key] || 0}
+                    </p>
+                    <p
+                      className={`text-xs font-medium text-${color}-700 mt-0.5`}
+                    >
+                      {label}
+                    </p>
+                  </div>
                 </div>
               ))}
             </div>
@@ -461,69 +563,124 @@ export default function BatchDetail() {
       )}
 
       {/* Images Section */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm relative z-0">
         <div className="p-4 md:p-6">
           <div>
             <div>
-              {/* Improved Filters Section */}
-              <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 mb-6">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  {/* Filter Controls */}
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex items-center gap-2 text-sm font-medium text-slate-700">
-                      <Filter className="w-4 h-4" />
-                      Filters:
+              {/* Professional Filters */}
+              <div className="mb-6">
+                <details className="group md:hidden bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
+                  <summary className="flex items-center justify-between p-4 cursor-pointer list-none select-none">
+                    <div className="flex items-center gap-2 font-medium text-slate-700">
+                      <Filter className="w-5 h-5 text-blue-600" />
+                      <span>Filters & Sort</span>
+                      {(imageFilter !== "all" ||
+                        statusFilter !== "all" ||
+                        annotationCountFilter !== "all") && (
+                        <span className="flex items-center justify-center w-5 h-5 bg-blue-600 text-white rounded-full text-[10px] ml-1">
+                          !
+                        </span>
+                      )}
                     </div>
+                    <ChevronDown className="w-5 h-5 text-slate-400 group-open:rotate-180 transition-transform" />
+                  </summary>
+                  <div className="p-4 border-t border-slate-200 space-y-4">
+                    {/* Mobile Filter Content */}
+                    <div className="space-y-3">
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
+                          Assignment
+                        </label>
+                        <select
+                          value={imageFilter}
+                          onChange={(e) => setImageFilter(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="all">All Images</option>
+                          <option value="assigned">Assigned Only</option>
+                          <option value="unassigned">Unassigned Only</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
+                          Status
+                        </label>
+                        <select
+                          value={statusFilter}
+                          onChange={(e) => setStatusFilter(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="all">All Statuses</option>
+                          <option value="inferred">Inferred</option>
+                          <option value="being_annotated">In Progress</option>
+                          <option value="annotated">Annotated</option>
+                          <option value="verified">Verified</option>
+                          <option value="completed">Completed</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
+                          Box Count
+                        </label>
+                        <select
+                          value={annotationCountFilter}
+                          onChange={(e) =>
+                            setAnnotationCountFilter(e.target.value)
+                          }
+                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="all">All Counts</option>
+                          <option value="0">No Boxes (0)</option>
+                          <option value="1-5">1-5 Boxes</option>
+                          <option value="6-10">6-10 Boxes</option>
+                          <option value="11-20">11-20 Boxes</option>
+                          <option value="21+">21+ Boxes</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </details>
 
-                    {/* Assignment Filter */}
-                    <div className="flex flex-col gap-1">
-                      <label className="text-xs text-slate-500 font-medium">
-                        Assignment
-                      </label>
+                {/* Desktop Filters (Hidden on Mobile) */}
+                <div className="hidden md:flex flex-wrap items-center justify-between gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                  <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                      <Filter className="w-4 h-4 text-blue-600" />
+                      Filters
+                    </div>
+                    <div className="h-4 w-px bg-slate-300"></div>
+
+                    <div className="flex gap-3">
                       <select
                         value={imageFilter}
                         onChange={(e) => setImageFilter(e.target.value)}
-                        className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white shadow-sm transition-all"
+                        className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
                       >
-                        <option value="all">All Images</option>
-                        <option value="assigned">Assigned Only</option>
-                        <option value="unassigned">Unassigned Only</option>
+                        <option value="all">Assignment: All</option>
+                        <option value="assigned">Assigned</option>
+                        <option value="unassigned">Unassigned</option>
                       </select>
-                    </div>
-
-                    {/* Status Filter */}
-                    <div className="flex flex-col gap-1">
-                      <label className="text-xs text-slate-500 font-medium">
-                        Status
-                      </label>
                       <select
                         value={statusFilter}
                         onChange={(e) => setStatusFilter(e.target.value)}
-                        className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white shadow-sm transition-all"
+                        className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
                       >
-                        <option value="all">All Statuses</option>
+                        <option value="all">Status: All</option>
                         <option value="inferred">Inferred</option>
                         <option value="being_annotated">In Progress</option>
                         <option value="annotated">Annotated</option>
                         <option value="verified">Verified</option>
                         <option value="completed">Completed</option>
                       </select>
-                    </div>
-
-                    {/* Annotation Count Filter */}
-                    <div className="flex flex-col gap-1">
-                      <label className="text-xs text-slate-500 font-medium">
-                        Box Count
-                      </label>
                       <select
                         value={annotationCountFilter}
                         onChange={(e) =>
                           setAnnotationCountFilter(e.target.value)
                         }
-                        className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white shadow-sm transition-all"
+                        className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
                       >
-                        <option value="all">All Counts</option>
-                        <option value="0">No Boxes (0)</option>
+                        <option value="all">Boxes: All</option>
+                        <option value="0">0 Boxes</option>
                         <option value="1-5">1-5 Boxes</option>
                         <option value="6-10">6-10 Boxes</option>
                         <option value="11-20">11-20 Boxes</option>
@@ -531,7 +688,6 @@ export default function BatchDetail() {
                       </select>
                     </div>
 
-                    {/* Clear Filters Button */}
                     {(imageFilter !== "all" ||
                       statusFilter !== "all" ||
                       annotationCountFilter !== "all") && (
@@ -541,30 +697,41 @@ export default function BatchDetail() {
                           setStatusFilter("all");
                           setAnnotationCountFilter("all");
                         }}
-                        className="self-end px-3 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors shadow-sm"
+                        className="text-sm text-red-600 font-medium hover:text-red-700"
                       >
-                        Clear All
+                        Clear
                       </button>
                     )}
                   </div>
 
-                  {/* Results Count */}
-                  <div className="flex items-center gap-2 px-4 py-2 bg-white rounded-lg border border-slate-200 shadow-sm">
-                    <Hash className="w-4 h-4 text-slate-400" />
-                    <span className="text-sm font-medium text-slate-700">
-                      Showing{" "}
-                      <span className="text-blue-600 font-bold">
-                        {filteredImages.length}
-                      </span>
-                      {totalImagesCount > 0 && (
-                        <span className="text-slate-500">
-                          {" "}
-                          of {totalImagesCount}
-                        </span>
-                      )}{" "}
-                      images
-                    </span>
+                  <div className="text-sm text-slate-500">
+                    Showing{" "}
+                    <span className="font-bold text-slate-900">
+                      {filteredImages.length}
+                    </span>{" "}
+                    images
                   </div>
+                </div>
+
+                {/* Active Filter Chips (Desktop/Tablet) */}
+                <div className="md:hidden mt-3 flex items-center justify-between">
+                  <div className="text-xs font-medium text-slate-500">
+                    Found {filteredImages.length} images
+                  </div>
+                  {(imageFilter !== "all" ||
+                    statusFilter !== "all" ||
+                    annotationCountFilter !== "all") && (
+                    <button
+                      onClick={() => {
+                        setImageFilter("all");
+                        setStatusFilter("all");
+                        setAnnotationCountFilter("all");
+                      }}
+                      className="text-xs text-red-500 font-medium"
+                    >
+                      Reset Filters
+                    </button>
+                  )}
                 </div>
               </div>
 

@@ -235,124 +235,221 @@ export default function Annotate() {
   return (
     <div className="h-full flex flex-col bg-slate-900">
       {/* Top Bar */}
-      <div className="bg-slate-800 border-b border-slate-700 px-4 py-2 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Link
-            to={`/batches/${batchId}`}
-            className="flex items-center gap-2 text-slate-400 hover:text-white transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span className="hidden md:inline">Back</span>
-          </Link>
-          <div className="hidden md:block h-6 w-px bg-slate-700" />
-          <div>
-            <h1 className="hidden lg:block text-white font-medium">
-              {currentBatch?.name}
-            </h1>
-            <div className="flex items-center gap-3 text-sm">
-              <span className="text-slate-400 bg-slate-700/50 px-2 py-0.5 rounded">
-                {currentImageIndex + 1} / {images.length}
-              </span>
-              <span
-                className="text-slate-300 truncate max-w-[150px] md:max-w-[300px]"
-                title={currentImage?.filename}
-              >
+      {/* Top Bar */}
+      <div className="bg-slate-800 border-b border-slate-700">
+        {/* Mobile Header Layout (2 Rows) */}
+        <div className="md:hidden flex flex-col bg-slate-800 shadow-sm z-10">
+          {/* Row 1: Primary Navigation & Actions */}
+          <div className="flex items-center px-4 py-3 border-b border-slate-700/50 gap-3">
+            {/* Left: Back */}
+            <Link
+              to={`/batches/${batchId}`}
+              className="p-1 -ml-1 text-slate-400 hover:text-white transition-colors flex-shrink-0"
+            >
+              <ArrowLeft className="w-6 h-6" />
+            </Link>
+
+            {/* Center: Title/Filename */}
+            <div className="flex-1 min-w-0 text-center flex flex-col items-center justify-center">
+              <h1 className="text-white font-medium text-sm truncate leading-tight w-full">
                 {currentImage?.filename}
+              </h1>
+              <p className="text-[10px] text-slate-500 truncate">
+                {currentImage?.width} × {currentImage?.height} px
+              </p>
+            </div>
+
+            {/* Right: Save Action */}
+            <button
+              onClick={saveAnnotations}
+              disabled={isSaving || !hasUnsavedChanges}
+              className={`p-2 rounded-lg transition-colors flex-shrink-0 ${
+                hasUnsavedChanges
+                  ? "bg-blue-600 text-white shadow-lg shadow-blue-900/20"
+                  : "bg-slate-700/50 text-slate-500"
+              }`}
+            >
+              {isSaving ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <Save className="w-5 h-5" />
+              )}
+            </button>
+          </div>
+
+          {/* Row 2: Secondary Toolbar (Stats & Tools) */}
+          <div className="flex items-center justify-between px-3 py-2 bg-slate-800/50 border-b border-slate-700/30 gap-2">
+            {/* Left: Stats Group */}
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <span className="text-slate-400 font-mono text-xs bg-slate-900/50 px-2 py-1 rounded border border-slate-700/50">
+                {currentImageIndex + 1}/{images.length}
               </span>
-              <span className="hidden md:inline text-slate-500 text-xs">
-                ({currentImage?.width} × {currentImage?.height})
+              <span className="text-blue-400 text-xs font-medium px-2 py-1 rounded bg-blue-500/10 border border-blue-500/20 whitespace-nowrap">
+                {annotations.length} Box{annotations.length !== 1 ? "es" : ""}
               </span>
-              <span className="bg-blue-600/20 text-blue-400 px-2 py-0.5 rounded-full text-xs font-semibold border border-blue-500/30">
-                {annotations.length} Objects
-              </span>
+            </div>
+
+            {/* Right: Tools Group */}
+            <div className="flex items-center gap-1.5 flex-shrink-0 text-slate-400">
+              {/* Filter - Compact */}
+              <div className="relative">
+                <select
+                  value={filterClass}
+                  onChange={(e) => setFilterClass(e.target.value)}
+                  className="appearance-none bg-slate-700 border-none text-white text-[10px] rounded py-1 pl-2 pr-1 w-[4.5rem] truncate focus:ring-1 focus:ring-blue-500 text-center"
+                >
+                  <option value="all">All Class</option>
+                  {classLabels.map((label) => (
+                    <option key={label.id} value={label.id}>
+                      {label.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="w-px h-4 bg-slate-700 mx-1"></div>
+
+              {/* Vis Toggle */}
+              <button
+                onClick={() =>
+                  showBoxes || showLabels ? hideAll() : showAll()
+                }
+                className={`p-1.5 rounded-md transition-colors ${
+                  showBoxes || showLabels
+                    ? "text-blue-400 bg-blue-500/10"
+                    : "text-slate-500 hover:text-slate-300"
+                }`}
+              >
+                {showBoxes || showLabels ? (
+                  <Eye className="w-4 h-4" />
+                ) : (
+                  <EyeOff className="w-4 h-4" />
+                )}
+              </button>
+
+              {/* Settings / Sidebar Toggle */}
+              <button
+                onClick={() => setShowMobileSettings(!showMobileSettings)}
+                className="p-1.5 rounded-md hover:bg-slate-700 hover:text-white transition-colors"
+                title="Open Sidebar"
+              >
+                <Settings2 className="w-4 h-4" />
+              </button>
+
+              {/* Delete Image */}
+              <button
+                onClick={() => handleDeleteImage()}
+                className="p-1.5 rounded-md hover:bg-red-900/20 hover:text-red-400 transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          {/* Auto-save toggle */}
-          {/* Auto-save toggle */}
-          <label className="hidden md:flex items-center gap-2 text-sm text-slate-400">
-            <input
-              type="checkbox"
-              checked={autoSave}
-              onChange={(e) => setAutoSave(e.target.checked)}
-              className="w-4 h-4 rounded text-blue-600"
-            />
-            Auto Save
-          </label>
-
-          {/* Save button */}
-          <button
-            onClick={saveAnnotations}
-            disabled={isSaving || !hasUnsavedChanges}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg transition-colors ${
-              hasUnsavedChanges
-                ? "bg-blue-600 hover:bg-blue-700 text-white"
-                : "bg-slate-700 text-slate-400"
-            }`}
-          >
-            {isSaving ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Save className="w-4 h-4" />
-            )}
-            {isSaving ? (
-              "Saving..."
-            ) : (
-              <span className="hidden md:inline">Save (Ctrl+S)</span>
-            )}
-          </button>
-
-          {/* Delete Image button */}
-          <button
-            onClick={() => handleDeleteImage()}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
-            title="Delete Current Image"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span className="hidden md:inline">Delete Image</span>
-          </button>
-
-          {/* Delete Selected (Mobile Only) */}
-          {selectedAnnotationId && (
-            <button
-              onClick={() => deleteAnnotation(selectedAnnotationId)}
-              className="md:hidden flex items-center justify-center p-2 rounded-lg bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
-              title="Delete Selected Box"
+        {/* Desktop Header Layout */}
+        <div className="hidden md:flex items-center justify-between px-4 py-2">
+          <div className="flex items-center gap-4">
+            <Link
+              to={`/batches/${batchId}`}
+              className="flex items-center gap-2 text-slate-400 hover:text-white transition-colors"
             >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden md:inline">Back</span>
+            </Link>
+            <div className="hidden md:block h-6 w-px bg-slate-700" />
+            <div>
+              <h1 className="hidden lg:block text-white font-medium">
+                {currentBatch?.name}
+              </h1>
+              <div className="flex items-center gap-3 text-sm">
+                <span className="text-slate-400 bg-slate-700/50 px-2 py-0.5 rounded">
+                  {currentImageIndex + 1} / {images.length}
+                </span>
+                <span
+                  className="text-slate-300 truncate max-w-[150px] md:max-w-[300px]"
+                  title={currentImage?.filename}
+                >
+                  {currentImage?.filename}
+                </span>
+                <span className="hidden md:inline text-slate-500 text-xs">
+                  ({currentImage?.width} × {currentImage?.height})
+                </span>
+                <span className="bg-blue-600/20 text-blue-400 px-2 py-0.5 rounded-full text-xs font-semibold border border-blue-500/30">
+                  {annotations.length} Objects
+                </span>
+              </div>
+            </div>
+          </div>
 
-          {/* Visibility toggles */}
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-3">
+            {/* Auto-save toggle */}
+            <label className="hidden md:flex items-center gap-2 text-sm text-slate-400">
+              <input
+                type="checkbox"
+                checked={autoSave}
+                onChange={(e) => setAutoSave(e.target.checked)}
+                className="w-4 h-4 rounded text-blue-600"
+              />
+              Auto Save
+            </label>
+
+            {/* Save button */}
             <button
-              onClick={() => setShowMobileSettings(!showMobileSettings)}
-              className="md:hidden p-2 rounded-lg bg-slate-700 text-slate-400 hover:text-white transition-colors"
-              title="Settings & Tools"
-            >
-              <Settings2 className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => (showBoxes || showLabels ? hideAll() : showAll())}
-              className={`hidden md:block p-2 rounded-lg transition-colors ${
-                showBoxes || showLabels
-                  ? "bg-blue-600 text-white"
+              onClick={saveAnnotations}
+              disabled={isSaving || !hasUnsavedChanges}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg transition-colors ${
+                hasUnsavedChanges
+                  ? "bg-blue-600 hover:bg-blue-700 text-white"
                   : "bg-slate-700 text-slate-400"
               }`}
-              title={
-                showBoxes || showLabels
-                  ? "Hide Annotations (Ctrl+H)"
-                  : "Show Annotations (Ctrl+H)"
-              }
             >
-              {showBoxes || showLabels ? (
-                <Eye className="w-4 h-4" />
+              {isSaving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <EyeOff className="w-4 h-4" />
+                <Save className="w-4 h-4" />
+              )}
+              {isSaving ? (
+                "Saving..."
+              ) : (
+                <span className="hidden md:inline">Save (Ctrl+S)</span>
               )}
             </button>
+
+            {/* Delete Image button */}
+            <button
+              onClick={() => handleDeleteImage()}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
+              title="Delete Current Image"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span className="hidden md:inline">Delete Image</span>
+            </button>
+
+            {/* Visibility toggles */}
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() =>
+                  showBoxes || showLabels ? hideAll() : showAll()
+                }
+                className={`hidden md:block p-2 rounded-lg transition-colors ${
+                  showBoxes || showLabels
+                    ? "bg-blue-600 text-white"
+                    : "bg-slate-700 text-slate-400"
+                }`}
+                title={
+                  showBoxes || showLabels
+                    ? "Hide Annotations (Ctrl+H)"
+                    : "Show Annotations (Ctrl+H)"
+                }
+              >
+                {showBoxes || showLabels ? (
+                  <Eye className="w-4 h-4" />
+                ) : (
+                  <EyeOff className="w-4 h-4" />
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -464,8 +561,19 @@ export default function Annotate() {
             </div>
           </div>
 
-          {/* Filter */}
-          <div className="hidden md:block p-4 border-b border-slate-700">
+          {/* Filter & Mobile Settings */}
+          <div className="p-4 border-b border-slate-700">
+            {/* Auto Save (Mobile Only) */}
+            <label className="md:hidden flex items-center gap-2 text-sm text-slate-400 mb-4 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoSave}
+                onChange={(e) => setAutoSave(e.target.checked)}
+                className="w-4 h-4 rounded text-blue-600 bg-slate-700 border-slate-600 focus:ring-blue-600 focus:ring-offset-slate-800"
+              />
+              Auto Save Changes
+            </label>
+
             <label className="text-sm text-slate-400 block mb-2">
               Filter by Class
             </label>

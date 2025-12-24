@@ -1163,11 +1163,11 @@ function CreateBatchModal({ onClose, onSuccess }) {
               </p>
 
               {/* Input Mode Selector */}
-              <div className="flex gap-2 mb-4">
+              <div className="flex flex-col sm:flex-row gap-2 mb-4">
                 <button
                   type="button"
                   onClick={() => setLabelInputMode("manual")}
-                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
                     labelInputMode === "manual"
                       ? "bg-blue-100 text-blue-700 border-2 border-blue-500"
                       : "bg-slate-100 hover:bg-slate-200 text-slate-600"
@@ -1176,30 +1176,32 @@ function CreateBatchModal({ onClose, onSuccess }) {
                   <Plus className="w-4 h-4" />
                   Manual
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setLabelInputMode("file")}
-                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    labelInputMode === "file"
-                      ? "bg-blue-100 text-blue-700 border-2 border-blue-500"
-                      : "bg-slate-100 hover:bg-slate-200 text-slate-600"
-                  }`}
-                >
-                  <Upload className="w-4 h-4" />
-                  Upload File
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLabelInputMode("paste")}
-                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    labelInputMode === "paste"
-                      ? "bg-blue-100 text-blue-700 border-2 border-blue-500"
-                      : "bg-slate-100 hover:bg-slate-200 text-slate-600"
-                  }`}
-                >
-                  <FileText className="w-4 h-4" />
-                  Paste Text
-                </button>
+                <div className="flex gap-2 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setLabelInputMode("file")}
+                    className={`flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                      labelInputMode === "file"
+                        ? "bg-blue-100 text-blue-700 border-2 border-blue-500"
+                        : "bg-slate-100 hover:bg-slate-200 text-slate-600"
+                    }`}
+                  >
+                    <Upload className="w-4 h-4" />
+                    Upload
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLabelInputMode("paste")}
+                    className={`flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                      labelInputMode === "paste"
+                        ? "bg-blue-100 text-blue-700 border-2 border-blue-500"
+                        : "bg-slate-100 hover:bg-slate-200 text-slate-600"
+                    }`}
+                  >
+                    <FileText className="w-4 h-4" />
+                    Paste
+                  </button>
+                </div>
               </div>
 
               {/* File Upload Mode */}
@@ -1241,43 +1243,63 @@ function CreateBatchModal({ onClose, onSuccess }) {
                 </div>
               )}
 
-              {/* Manual Input Mode */}
+              {/* Manual Input Mode - Responsive Grid */}
               {labelInputMode === "manual" && (
-                <div className="flex items-center gap-2 mb-4">
-                  <input
-                    type="number"
-                    value={newLabel.class_id}
-                    onChange={(e) =>
-                      setNewLabel({ ...newLabel, class_id: e.target.value })
-                    }
-                    className="w-16 px-2 py-2 border border-slate-300 rounded-lg text-sm"
-                    placeholder="ID"
-                    min="0"
-                  />
-                  <input
-                    type="text"
-                    value={newLabel.name}
-                    onChange={(e) =>
-                      setNewLabel({ ...newLabel, name: e.target.value })
-                    }
-                    className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                    placeholder="Label name"
-                  />
-                  <input
-                    type="color"
-                    value={newLabel.color}
-                    onChange={(e) =>
-                      setNewLabel({ ...newLabel, color: e.target.value })
-                    }
-                    className="w-10 h-10 rounded cursor-pointer border-0"
-                  />
-                  <button
-                    type="button"
-                    onClick={addLabel}
-                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-medium transition-colors"
-                  >
-                    Add
-                  </button>
+                <div className="grid grid-cols-[4rem_1fr] sm:grid-cols-[4rem_1fr_auto_auto] gap-2 mb-4 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                  <div className="col-span-1">
+                    <label className="text-[10px] uppercase font-bold text-slate-400 mb-1 block pl-1">
+                      ID
+                    </label>
+                    <input
+                      type="number"
+                      value={newLabel.class_id}
+                      onChange={(e) =>
+                        setNewLabel({ ...newLabel, class_id: e.target.value })
+                      }
+                      className="w-full px-2 py-2 border border-slate-300 rounded-lg text-sm text-center"
+                      placeholder="#"
+                      min="0"
+                    />
+                  </div>
+                  <div className="col-span-1">
+                    <label className="text-[10px] uppercase font-bold text-slate-400 mb-1 block pl-1">
+                      Label Name
+                    </label>
+                    <input
+                      type="text"
+                      value={newLabel.name}
+                      onChange={(e) =>
+                        setNewLabel({ ...newLabel, name: e.target.value })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                      placeholder="e.g. Person"
+                    />
+                  </div>
+                  <div className="col-span-1 sm:col-auto">
+                    <label className="text-[10px] uppercase font-bold text-slate-400 mb-1 block pl-1">
+                      Color
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="color"
+                        value={newLabel.color}
+                        onChange={(e) =>
+                          setNewLabel({ ...newLabel, color: e.target.value })
+                        }
+                        className="w-full sm:w-10 h-[38px] p-1 bg-white border border-slate-300 rounded-lg cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                  <div className="col-span-1 sm:col-auto flex flex-col justify-end">
+                    <button
+                      type="button"
+                      onClick={addLabel}
+                      className="h-[38px] px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-1 w-full"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span className="sm:hidden">Add</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
