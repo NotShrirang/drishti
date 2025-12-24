@@ -175,7 +175,8 @@ export default function Models() {
                 </div>
                 <div className="flex items-center gap-2 text-sm text-slate-500">
                   <HardDrive className="w-4 h-4" />
-                  <span>{model.file_size_display || "Unknown size"}</span>
+                  {console.log(model)}
+                  <span>{model.toString()}</span>
                 </div>
                 {model.class_names && model.class_names.length > 0 && (
                   <div className="flex items-center gap-2 text-sm text-slate-500">

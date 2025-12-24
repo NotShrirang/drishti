@@ -7,6 +7,7 @@ import os
 class User(AbstractUser):
     """Custom User model with roles"""
     ROLE_CHOICES = [
+        ('super_admin', 'Super Admin'),
         ('ml_engineer', 'ML Engineer'),
         ('data_admin', 'Data Admin'),
         ('data_annotator', 'Data Annotator'),

@@ -72,16 +72,16 @@ class RegisterView(APIView):
     permission_classes = [permissions.AllowAny]
     
     def post(self, request):
-        # Only ML Engineers can create new users
+        # Only ML Engineers and Super Admins can create new users
         if not request.user.is_authenticated:
             return Response(
                 {'error': 'Authentication required'},
                 status=status.HTTP_401_UNAUTHORIZED
             )
         
-        if getattr(request.user, 'role', None) != 'ml_engineer':
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'super_admin']:
             return Response(
-                {'error': 'Only ML Engineers can create new users'},
+                {'error': 'Only ML Engineers and Super Admins can create new users'},
                 status=status.HTTP_403_FORBIDDEN
             )
         
@@ -132,16 +132,16 @@ class UserViewSet(viewsets.ModelViewSet):
         return queryset
     
     def create(self, request):
-        """Create new user - ML Engineers only"""
+        """Create new user - ML Engineers and Super Admins only"""
         if not request.user.is_authenticated:
             return Response(
                 {'error': 'Authentication required'},
                 status=status.HTTP_401_UNAUTHORIZED
             )
         
-        if getattr(request.user, 'role', None) != 'ml_engineer':
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'super_admin']:
             return Response(
-                {'error': 'Only ML Engineers can create new users'},
+                {'error': 'Only ML Engineers and Super Admins can create new users'},
                 status=status.HTTP_403_FORBIDDEN
             )
         
@@ -231,13 +231,13 @@ class BatchViewSet(viewsets.ModelViewSet):
         return BatchDetailSerializer
     
     def destroy(self, request, *args, **kwargs):
-        """Delete a batch and all associated files (ML Engineers only)"""
+        """Delete a batch and all associated files (ML Engineers and Super Admins only)"""
         batch = self.get_object()
         
-        # Only ML Engineers can delete batches
-        if not hasattr(request, 'user') or request.user.role != 'ml_engineer':
+        # Only ML Engineers and Super Admins can delete batches
+        if not hasattr(request, 'user') or request.user.role not in ['ml_engineer', 'super_admin']:
             return Response(
-                {'error': 'Only ML Engineers can delete batches'},
+                {'error': 'Only ML Engineers and Super Admins can delete batches'},
                 status=status.HTTP_403_FORBIDDEN
             )
         
@@ -412,6 +412,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             # Get all video files
             video_files = get_video_files(staging_dir)
             batch.total_videos = len(video_files)
+            batch.save()
             
             if not video_files:
                 raise Exception("No video files found in the downloaded content")
@@ -469,8 +470,9 @@ class BatchViewSet(viewsets.ModelViewSet):
             
             # Step 3: Create class labels before inference
             default_colors = [
-                '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7',
-                '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9'
+                '#DC143C', '#00CED1', '#4169E1', '#FFD700', '#DA70D6',
+                '#00FA9A', '#FF8C00', '#9370DB', '#FF1493', '#32CD32',
+                '#1E90FF', '#FF4500', '#FF69B4', '#00FF7F', '#8A2BE2'
             ]
             
             # Create class labels from model's class names if available
@@ -832,6 +834,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             # Get all video files
             video_files = get_video_files(staging_dir)
             batch.total_videos = len(video_files)
+            batch.save()
             
             if not video_files:
                 raise Exception("No video files found in the upload")
@@ -888,8 +891,9 @@ class BatchViewSet(viewsets.ModelViewSet):
             
             # Step 3: Create class labels match logic from existing
             default_colors = [
-                '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7',
-                '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9'
+                '#DC143C', '#00CED1', '#4169E1', '#FFD700', '#DA70D6',
+                '#00FA9A', '#FF8C00', '#9370DB', '#FF1493', '#32CD32',
+                '#1E90FF', '#FF4500', '#FF69B4', '#00FF7F', '#8A2BE2'
             ]
             
             class_label_map = {}
@@ -1364,8 +1368,9 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         # Create class labels
         default_colors = [
-            '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7',
-            '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9'
+            '#DC143C', '#00CED1', '#4169E1', '#FFD700', '#DA70D6',
+            '#00FA9A', '#FF8C00', '#9370DB', '#FF1493', '#32CD32',
+            '#1E90FF', '#FF4500', '#FF69B4', '#00FF7F', '#8A2BE2'
         ]
         
         # Use provided labels or create defaults

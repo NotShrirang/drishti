@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
 import { batchesAPI, yoloModelsAPI } from "../services/api";
+import { AuthImage } from "../hooks/useAuthImage.jsx";
 import {
   Plus,
   FolderOpen,
@@ -124,6 +125,15 @@ export default function Batches() {
               to={`/batches/${batch.id}`}
               className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 hover:shadow-md transition-shadow"
             >
+              {/* Image Collage - Show 6 sample images at the top */}
+              {batch.total_images > 0 &&
+                (batch.status === "ready" ||
+                  batch.status === "inferencing" ||
+                  batch.status === "in_progress" ||
+                  batch.status === "completed") && (
+                  <BatchImageCollage batchId={batch.id} />
+                )}
+
               <div className="flex items-start justify-between mb-4">
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-blue-100 rounded-lg">
@@ -214,7 +224,9 @@ export default function Batches() {
               {/* Progress bar */}
               <div className="relative pt-1">
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs text-slate-500">Progress</span>
+                  <span className="text-xs text-slate-500">
+                    Annotation Progress
+                  </span>
                   <span className="text-xs font-medium text-slate-700">
                     {batch.progress_percentage}%
                   </span>
@@ -262,6 +274,7 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
   );
   const [errorMessage, setErrorMessage] = useState("");
   const [totalImages, setTotalImages] = useState(0);
+  const [totalVideos, setTotalVideos] = useState(batch.total_videos || 0);
   const [batchType, setBatchType] = useState(
     batch.batch_type || "annotated_frames"
   );
@@ -279,6 +292,7 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
         setProgressMessage(data.progress_message);
         setErrorMessage(data.error_message);
         setTotalImages(data.total_images);
+        setTotalVideos(data.total_videos || 0);
         setBatchType(data.batch_type || "annotated_frames");
         setProgress(data.progress || {});
 
@@ -493,7 +507,7 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
                   <div className="flex justify-between text-sm mb-2">
                     <span className="font-medium text-purple-700">
                       📹 Video {progress.current_video_index || 0} of{" "}
-                      {batch.total_videos || "?"}
+                      {totalVideos || "?"}
                     </span>
                     <span className="text-purple-600 font-mono">
                       {progress.current_video}
@@ -1357,6 +1371,66 @@ function CreateBatchModal({ onClose, onSuccess }) {
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+// Batch Image Collage Component - Show single preview image
+// Batch Image Collage Component - Show collage of up to 3 images
+function BatchImageCollage({ batchId }) {
+  const [sampleImages, setSampleImages] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const loadSampleImages = async () => {
+      try {
+        setIsLoading(true);
+        const response = await batchesAPI.getImages(batchId, {
+          page: 1,
+          page_size: 3,
+        });
+        if (response.data.results) {
+          setSampleImages(response.data.results);
+        }
+      } catch (error) {
+        console.error("Failed to load sample images:", error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    loadSampleImages();
+  }, [batchId]);
+
+  if (isLoading) {
+    return (
+      <div className="mb-3 h-32 bg-slate-200 rounded-lg animate-pulse grid grid-cols-3 gap-0.5">
+        <div className="bg-slate-300" />
+        <div className="bg-slate-300" />
+        <div className="bg-slate-300" />
+      </div>
+    );
+  }
+
+  if (sampleImages.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="mb-3 h-32 rounded-lg overflow-hidden grid grid-cols-3 gap-0.5 bg-slate-100">
+      {sampleImages.map((img) => (
+        <div key={img.id} className="relative w-full h-full bg-slate-200">
+          <AuthImage
+            imageId={img.id}
+            alt={img.filename}
+            className="w-full h-full object-contain"
+          />
+        </div>
+      ))}
+      {/* Fill empty slots if less than 3 images */}
+      {[...Array(Math.max(0, 3 - sampleImages.length))].map((_, i) => (
+        <div key={`empty-${i}`} className="w-full h-full bg-slate-50" />
+      ))}
     </div>
   );
 }

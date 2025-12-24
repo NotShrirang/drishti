@@ -55,8 +55,9 @@ export const useAuthStore = create((set, get) => ({
 
   // Role checks
   isMLEngineer: () => get().user?.role === 'ml_engineer',
+  isSuperAdmin: () => get().user?.role === 'super_admin',
   isDataAdmin: () => get().user?.role === 'data_admin',
   isAnnotator: () => get().user?.role === 'data_annotator',
-  hasAdminAccess: () => ['ml_engineer', 'data_admin'].includes(get().user?.role),
+  hasAdminAccess: () => ['ml_engineer', 'data_admin', 'super_admin'].includes(get().user?.role),
 }));
 

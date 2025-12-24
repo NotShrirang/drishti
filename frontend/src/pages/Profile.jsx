@@ -109,7 +109,7 @@ export default function Profile() {
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 capitalize border border-blue-100">
                   <Briefcase className="w-3.5 h-3.5" />
-                  {user.role?.replace("_", " ")}
+                  {user.role?.replace("_", " ").toUpperCase()}
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-100">
                   <Shield className="w-3.5 h-3.5" />

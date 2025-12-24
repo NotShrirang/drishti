@@ -17,10 +17,13 @@ import {
   Box,
   TrendingUp,
   Zap,
+  Brain,
+  Server,
+  PencilLine,
 } from "lucide-react";
 
 export default function Users() {
-  const { isMLEngineer, hasAdminAccess } = useAuthStore();
+  const { isMLEngineer, isSuperAdmin, hasAdminAccess } = useAuthStore();
   const [users, setUsers] = useState([]);
   const [annotatorStats, setAnnotatorStats] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -49,12 +52,14 @@ export default function Users() {
 
   const getRoleIcon = (role) => {
     switch (role) {
+      case "super_admin":
+        return <Shield className="w-4 h-4 text-red-500" />;
       case "ml_engineer":
-        return <Shield className="w-4 h-4 text-purple-500" />;
+        return <Brain className="w-4 h-4 text-purple-500" />;
       case "data_admin":
-        return <Database className="w-4 h-4 text-blue-500" />;
+        return <Server className="w-4 h-4 text-blue-500" />;
       case "data_annotator":
-        return <PenTool className="w-4 h-4 text-green-500" />;
+        return <PencilLine className="w-4 h-4 text-green-500" />;
       default:
         return null;
     }
@@ -62,6 +67,7 @@ export default function Users() {
 
   const getRoleBadge = (role) => {
     const styles = {
+      super_admin: "bg-red-100 text-red-700",
       ml_engineer: "bg-purple-100 text-purple-700",
       data_admin: "bg-blue-100 text-blue-700",
       data_annotator: "bg-green-100 text-green-700",
@@ -104,7 +110,7 @@ export default function Users() {
             Manage users and track annotator progress
           </p>
         </div>
-        {isMLEngineer() && (
+        {(isMLEngineer() || isSuperAdmin()) && (
           <button
             onClick={() => setShowCreateModal(true)}
             className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors w-full md:w-auto"
@@ -116,7 +122,20 @@ export default function Users() {
       </div>
 
       {/* Role Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-200 hover:border-red-300 transition-colors">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-red-600 rounded-xl">
+              <Shield className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-slate-800">
+                {users.filter((u) => u.role === "super_admin").length}
+              </p>
+              <p className="text-sm text-slate-500">Super Admins</p>
+            </div>
+          </div>
+        </div>
         <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-200 hover:border-purple-300 transition-colors">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-purple-600 rounded-xl">
@@ -348,21 +367,31 @@ export default function Users() {
         <div className="p-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <h2 className="font-semibold text-slate-800">All Users</h2>
           <div className="flex flex-wrap gap-2">
-            {["all", "ml_engineer", "data_admin", "data_annotator"].map(
-              (tab) => (
-                <button
-                  key={tab}
-                  onClick={() => setActiveTab(tab)}
-                  className={`flex-1 md:flex-none px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                    activeTab === tab
-                      ? "bg-blue-600 text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  }`}
-                >
-                  {tab === "all" ? "All" : tab.replace("_", " ")}
-                </button>
-              )
-            )}
+            {[
+              "all",
+              "super_admin",
+              "ml_engineer",
+              "data_admin",
+              "data_annotator",
+            ].map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                className={`flex-1 md:flex-none px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  activeTab === tab
+                    ? "bg-blue-600 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {tab === "all"
+                  ? "All"
+                  : tab
+                      .replace("_", " ")
+                      .split()
+                      .map((word) => word.toUpperCase())
+                      .join(" ")}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -408,7 +437,7 @@ export default function Users() {
                         )}`}
                       >
                         {getRoleIcon(user.role)}
-                        {user.role.replace("_", " ")}
+                        {user.role.replace("_", " ").toUpperCase()}
                       </span>
                     </div>
                     <div className="text-right">
@@ -483,7 +512,7 @@ export default function Users() {
                       )}`}
                     >
                       {getRoleIcon(user.role)}
-                      {user.role.replace("_", " ")}
+                      {user.role.replace("_", " ").toUpperCase()}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-slate-600 font-medium">
@@ -661,6 +690,7 @@ function CreateUserModal({ onClose, onSuccess }) {
               <option value="data_annotator">Data Annotator</option>
               <option value="data_admin">Data Admin</option>
               <option value="ml_engineer">ML Engineer</option>
+              <option value="super_admin">Super Admin</option>
             </select>
           </div>
 

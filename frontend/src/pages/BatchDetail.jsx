@@ -43,18 +43,19 @@ import {
 export default function BatchDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { hasAdminAccess, isMLEngineer, user } = useAuthStore();
+  const { hasAdminAccess, isMLEngineer, isSuperAdmin, user } = useAuthStore();
   const [batch, setBatch] = useState(null);
   const [images, setImages] = useState([]);
   const [stats, setStats] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("overview");
+  // Removed tabs - always show images directly
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [showLabelsModal, setShowLabelsModal] = useState(false);
   const [showReallocationModal, setShowReallocationModal] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [imageFilter, setImageFilter] = useState("all"); // all, assigned, unassigned
   const [statusFilter, setStatusFilter] = useState("all");
+  const [annotationCountFilter, setAnnotationCountFilter] = useState("all"); // all, 0, 1-5, 6-10, 11-20, 21+
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -103,13 +104,11 @@ export default function BatchDetail() {
         page_size: 20,
       };
 
-      // Add filters - only on images tab
-      if (activeTab === "images") {
-        if (statusFilter !== "all") {
-          params.status = statusFilter;
-        }
-        // Note: imageFilter (assigned/unassigned) is applied client-side for now
+      // Add filters
+      if (statusFilter !== "all") {
+        params.status = statusFilter;
       }
+      // Note: imageFilter (assigned/unassigned) is applied client-side for now
 
       const response = await batchesAPI.getImages(id, params);
 
@@ -132,13 +131,11 @@ export default function BatchDetail() {
 
   useEffect(() => {
     // Reset pagination when filters change
-    if (activeTab === "images") {
-      setCurrentPage(1);
-      setImages([]);
-      loadImagesInternal(1, true);
-    }
+    setCurrentPage(1);
+    setImages([]);
+    loadImagesInternal(1, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageFilter, statusFilter, activeTab]);
+  }, [imageFilter, statusFilter, annotationCountFilter]);
 
   const loadMoreImages = useCallback(() => {
     if (hasNextPage && !isLoadingMore) {
@@ -235,10 +232,36 @@ export default function BatchDetail() {
     return `${(seconds / 3600).toFixed(1)}h`;
   };
 
-  // Filter images (client-side for assigned/unassigned filter)
+  // Filter images (client-side for assigned/unassigned and annotation count filter)
   const filteredImages = images.filter((img) => {
+    // Assignment filter
     if (imageFilter === "assigned" && !img.assigned_to) return false;
     if (imageFilter === "unassigned" && img.assigned_to) return false;
+
+    // Annotation count filter
+    if (annotationCountFilter !== "all") {
+      const count = img.annotation_count || 0;
+      switch (annotationCountFilter) {
+        case "0":
+          if (count !== 0) return false;
+          break;
+        case "1-5":
+          if (count < 1 || count > 5) return false;
+          break;
+        case "6-10":
+          if (count < 6 || count > 10) return false;
+          break;
+        case "11-20":
+          if (count < 11 || count > 20) return false;
+          break;
+        case "21+":
+          if (count < 21) return false;
+          break;
+        default:
+          break;
+      }
+    }
+
     return true;
   });
 
@@ -280,7 +303,7 @@ export default function BatchDetail() {
 
       if (node) observerRef.current.observe(node);
     },
-    [isLoading, isLoadingMore, hasNextPage, currentPage, activeTab]
+    [isLoading, isLoadingMore, hasNextPage, currentPage]
   );
 
   // Clean up observer on unmount
@@ -336,6 +359,24 @@ export default function BatchDetail() {
               <Play className="w-5 h-5" />
               Start Annotating
             </Link>
+            {hasAdminAccess() && (
+              <>
+                <button
+                  onClick={() => setShowAssignModal(true)}
+                  className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-violet-600 hover:bg-violet-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+                >
+                  <UserPlus className="w-5 h-5" />
+                  Assign Images to Annotators
+                </button>
+                <button
+                  onClick={() => setShowLabelsModal(true)}
+                  className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-slate-600 hover:bg-slate-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+                >
+                  <Tag className="w-5 h-5" />
+                  Edit Labels [{batch.class_labels?.length || 0}]
+                </button>
+              </>
+            )}
             {hasAdminAccess() && batch.status !== "completed" && (
               <button
                 onClick={handleMarkCompleted}
@@ -345,7 +386,7 @@ export default function BatchDetail() {
                 Mark Completed
               </button>
             )}
-            {isMLEngineer() && (
+            {(isMLEngineer() || isSuperAdmin()) && (
               <button
                 onClick={() => setShowDeleteModal(true)}
                 className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 rounded-lg transition-colors"
@@ -368,352 +409,163 @@ export default function BatchDetail() {
         />
       )}
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 hover:border-blue-300 transition-colors">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-blue-600 rounded-xl">
-              <Image className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-800">
-                {stats?.user_counts?.total_images ?? batch.total_images}
-              </p>
-              <p className="text-sm text-slate-500">
-                {hasAdminAccess() ? "Total Images" : "Assigned Images"}
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-xl border border-slate-200 hover:border-emerald-300 transition-colors">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-emerald-600 rounded-xl">
-              <CheckCircle className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-800">
-                {stats?.user_counts?.annotated_images ?? batch.annotated_images}
-              </p>
-              <p className="text-sm text-slate-500">Annotated</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-xl border border-slate-200 hover:border-amber-300 transition-colors">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-amber-600 rounded-xl">
-              <Clock className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-800">
-                {stats?.user_counts?.pending_images ??
-                  batch.total_images - batch.annotated_images}
-              </p>
-              <p className="text-sm text-slate-500">Pending</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-xl border border-slate-200 hover:border-violet-300 transition-colors">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-violet-600 rounded-xl">
-              <Tag className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-slate-800">
-                {batch.class_labels?.length || 0}
-              </p>
-              <p className="text-sm text-slate-500">Classes</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
-        <div className="border-b border-slate-200 overflow-x-auto">
-          <nav className="flex min-w-max">
-            {["overview", "images", "labels"].map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`px-6 py-4 text-sm font-medium capitalize transition-all ${
-                  activeTab === tab
-                    ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/50"
-                    : "text-slate-500 hover:text-slate-700 hover:bg-slate-50"
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </nav>
-        </div>
-
-        <div className="p-4 md:p-6">
-          {activeTab === "overview" && (
-            <div className="space-y-6">
-              {/* Status Distribution */}
-              {stats && (
-                <div>
-                  <h3 className="font-semibold text-slate-800 mb-3 flex items-center gap-2">
-                    <Target className="w-4 h-4 text-slate-400" />
-                    Status Distribution
-                  </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-                    {[
-                      { key: "inferred", label: "Inferred", color: "slate" },
-                      {
-                        key: "being_annotated",
-                        label: "In Progress",
-                        color: "amber",
-                      },
-                      {
-                        key: "annotated",
-                        label: "Annotated",
-                        color: "emerald",
-                      },
-                      { key: "verified", label: "Verified", color: "violet" },
-                      { key: "completed", label: "Completed", color: "sky" },
-                    ].map(({ key, label, color }) => (
-                      <div
-                        key={key}
-                        className={`text-center p-4 bg-${color}-50 rounded-xl border border-${color}-100 hover:border-${color}-200 transition-colors`}
-                      >
-                        <p className={`text-2xl font-bold text-${color}-700`}>
-                          {stats.status_distribution?.[key] || 0}
-                        </p>
-                        <p className={`text-xs text-${color}-600 mt-1`}>
-                          {label}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Annotator Progress - Admin Only */}
-              {hasAdminAccess() && stats?.annotator_progress?.length > 0 && (
-                <div className="bg-slate-50 rounded-xl p-4 md:p-5 border border-slate-200">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 gap-4">
-                    <div className="flex items-center gap-3">
-                      <h3 className="font-semibold text-slate-800 flex items-center gap-2">
-                        <Users className="w-4 h-4 text-slate-400" />
-                        Annotator Progress
-                      </h3>
-                      <button
-                        onClick={() => setShowStats(!showStats)}
-                        className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white rounded-lg border border-slate-200 hover:border-slate-300 transition-colors"
-                        title={showStats ? "Hide Stats" : "Show Stats"}
-                      >
-                        {showStats ? (
-                          <EyeOff className="w-3.5 h-3.5" />
-                        ) : (
-                          <Eye className="w-3.5 h-3.5" />
-                        )}
-                        {showStats ? "Hide Speeds" : "Show Speeds"}
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {stats?.load_balance_suggestions?.length > 0 && (
-                        <button
-                          onClick={() => setShowReallocationModal(true)}
-                          className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-amber-700 bg-amber-100 hover:bg-amber-200 rounded-lg transition-colors flex-1 md:flex-none justify-center"
-                        >
-                          <AlertCircle className="w-4 h-4" />
-                          Load Imbalance Detected
-                        </button>
-                      )}
-                      <button
-                        onClick={() => setShowAssignModal(true)}
-                        className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-blue-600 bg-blue-100 hover:bg-blue-200 rounded-lg transition-colors flex-1 md:flex-none justify-center"
-                      >
-                        <UserPlus className="w-4 h-4" />
-                        Assign Images
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    {stats.annotator_progress.map((annotator) => {
-                      const progress =
-                        annotator.total > 0
-                          ? (annotator.completed / annotator.total) * 100
-                          : 0;
-                      const speed = annotator.speed;
-
-                      return (
-                        <div
-                          key={annotator.assigned_to__id}
-                          className="bg-white rounded-xl p-4 border border-slate-200 hover:border-slate-300 transition-all"
-                        >
-                          <div className="flex items-center gap-4">
-                            {/* Avatar */}
-                            <div className="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center text-white font-bold text-lg">
-                              {annotator.assigned_to__username
-                                ?.charAt(0)
-                                .toUpperCase()}
-                            </div>
-
-                            {/* Info */}
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between mb-2">
-                                <div>
-                                  <p className="font-semibold text-slate-800">
-                                    {annotator.assigned_to__first_name ||
-                                      annotator.assigned_to__username}
-                                  </p>
-                                  <p className="text-xs text-slate-500">
-                                    @{annotator.assigned_to__username}
-                                  </p>
-                                </div>
-                                <div className="text-right">
-                                  <span
-                                    className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                                      progress >= 90
-                                        ? "bg-emerald-100 text-emerald-700"
-                                        : progress >= 50
-                                        ? "bg-amber-100 text-amber-700"
-                                        : "bg-slate-100 text-slate-700"
-                                    }`}
-                                  >
-                                    {annotator.completed}/{annotator.total}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* Progress bar */}
-                              <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full transition-all duration-500 ${
-                                    progress >= 90
-                                      ? "bg-emerald-500"
-                                      : progress >= 50
-                                      ? "bg-amber-500"
-                                      : "bg-blue-500"
-                                  }`}
-                                  style={{ width: `${progress}%` }}
-                                />
-                              </div>
-
-                              {/* Speed stats (collapsible) */}
-                              {showStats && speed && (
-                                <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-4 gap-3">
-                                  <div className="flex items-center gap-2">
-                                    <Timer className="w-3.5 h-3.5 text-blue-500" />
-                                    <div>
-                                      <p className="text-xs text-slate-500">
-                                        Per Frame
-                                      </p>
-                                      <p className="text-sm font-semibold text-slate-700">
-                                        {formatSpeed(
-                                          speed.avg_seconds_per_frame
-                                        )}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <Box className="w-3.5 h-3.5 text-violet-500" />
-                                    <div>
-                                      <p className="text-xs text-slate-500">
-                                        Per Box
-                                      </p>
-                                      <p className="text-sm font-semibold text-slate-700">
-                                        {formatSpeed(speed.avg_seconds_per_box)}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <TrendingUp className="w-3.5 h-3.5 text-emerald-500" />
-                                    <div>
-                                      <p className="text-xs text-slate-500">
-                                        Boxes/min
-                                      </p>
-                                      <p className="text-sm font-semibold text-slate-700">
-                                        {speed.avg_boxes_per_second > 0
-                                          ? (
-                                              speed.avg_boxes_per_second * 60
-                                            ).toFixed(1)
-                                          : "N/A"}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <Clock className="w-3.5 h-3.5 text-amber-500" />
-                                    <div>
-                                      <p className="text-xs text-slate-500">
-                                        Total Time
-                                      </p>
-                                      <p className="text-sm font-semibold text-slate-700">
-                                        {formatTime(
-                                          speed.total_time_spent_seconds
-                                        )}
-                                      </p>
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {hasAdminAccess() &&
-                (!stats?.annotator_progress ||
-                  stats.annotator_progress.length === 0) && (
-                  <div className="text-center py-12 bg-slate-50 rounded-xl border-2 border-dashed border-slate-200">
-                    <Users className="w-16 h-16 text-slate-300 mx-auto mb-4" />
-                    <p className="text-slate-500 mb-4 text-lg">
-                      No images assigned yet
-                    </p>
-                    <button
-                      onClick={() => setShowAssignModal(true)}
-                      className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg transition-colors"
-                    >
-                      <UserPlus className="w-5 h-5" />
-                      Assign Images to Annotators
-                    </button>
-                  </div>
-                )}
-            </div>
-          )}
-
-          {activeTab === "images" && (
-            <div>
-              {/* Filters */}
-              <div className="flex items-center justify-between mb-4 gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-2 text-sm text-slate-500">
-                    <Filter className="w-4 h-4" />
-                    Filters:
-                  </div>
-                  <select
-                    value={imageFilter}
-                    onChange={(e) => setImageFilter(e.target.value)}
-                    className="px-3 py-1.5 text-sm border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
-                  >
-                    <option value="all">All Images</option>
-                    <option value="assigned">Assigned Only</option>
-                    <option value="unassigned">Unassigned Only</option>
-                  </select>
-                  <select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                    className="px-3 py-1.5 text-sm border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="inferred">Inferred</option>
-                    <option value="being_annotated">In Progress</option>
-                    <option value="annotated">Annotated</option>
-                    <option value="verified">Verified</option>
-                    <option value="completed">Completed</option>
-                  </select>
-                </div>
-                <p className="text-sm text-slate-500">
-                  Showing {filteredImages.length}{" "}
-                  {totalImagesCount > 0 && `of ${totalImagesCount}`} images
+      {/* Status Distribution - Single row with total images on left */}
+      {stats && (
+        <div className="bg-white p-4 rounded-xl border border-slate-200 mb-6">
+          <div className="flex items-center gap-4">
+            {/* Total Images - Leftmost */}
+            <div className="flex items-center gap-3 pr-4 border-r border-slate-200">
+              <div className="p-2.5 bg-blue-600 rounded-xl">
+                <Image className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <p className="text-2xl font-bold text-slate-800">
+                  {stats?.user_counts?.total_images ?? batch.total_images}
                 </p>
+                <p className="text-xs text-slate-500">
+                  {hasAdminAccess() ? "Total Images" : "Assigned Images"}
+                </p>
+              </div>
+            </div>
+
+            {/* Status Distribution Cards - Single row */}
+            <div className="flex-1 flex items-center gap-3 overflow-x-auto">
+              {[
+                { key: "inferred", label: "Inferred", color: "slate" },
+                {
+                  key: "being_annotated",
+                  label: "Being Annotated",
+                  color: "amber",
+                },
+                {
+                  key: "annotated",
+                  label: "Annotated",
+                  color: "emerald",
+                },
+                { key: "verified", label: "Verified", color: "violet" },
+                { key: "completed", label: "Completed", color: "sky" },
+              ].map(({ key, label, color }) => (
+                <div
+                  key={key}
+                  className={`flex-shrink-0 text-center p-4 bg-${color}-50 rounded-xl border border-${color}-100 hover:border-${color}-200 transition-colors min-w-[100px]`}
+                >
+                  <p className={`text-2xl font-bold text-${color}-700`}>
+                    {stats.status_distribution?.[key] || 0}
+                  </p>
+                  <p className={`text-xs text-${color}-600 mt-1`}>{label}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Images Section */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
+        <div className="p-4 md:p-6">
+          <div>
+            <div>
+              {/* Improved Filters Section */}
+              <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 mb-6">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  {/* Filter Controls */}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                      <Filter className="w-4 h-4" />
+                      Filters:
+                    </div>
+
+                    {/* Assignment Filter */}
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs text-slate-500 font-medium">
+                        Assignment
+                      </label>
+                      <select
+                        value={imageFilter}
+                        onChange={(e) => setImageFilter(e.target.value)}
+                        className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white shadow-sm transition-all"
+                      >
+                        <option value="all">All Images</option>
+                        <option value="assigned">Assigned Only</option>
+                        <option value="unassigned">Unassigned Only</option>
+                      </select>
+                    </div>
+
+                    {/* Status Filter */}
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs text-slate-500 font-medium">
+                        Status
+                      </label>
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white shadow-sm transition-all"
+                      >
+                        <option value="all">All Statuses</option>
+                        <option value="inferred">Inferred</option>
+                        <option value="being_annotated">In Progress</option>
+                        <option value="annotated">Annotated</option>
+                        <option value="verified">Verified</option>
+                        <option value="completed">Completed</option>
+                      </select>
+                    </div>
+
+                    {/* Annotation Count Filter */}
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs text-slate-500 font-medium">
+                        Box Count
+                      </label>
+                      <select
+                        value={annotationCountFilter}
+                        onChange={(e) =>
+                          setAnnotationCountFilter(e.target.value)
+                        }
+                        className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white shadow-sm transition-all"
+                      >
+                        <option value="all">All Counts</option>
+                        <option value="0">No Boxes (0)</option>
+                        <option value="1-5">1-5 Boxes</option>
+                        <option value="6-10">6-10 Boxes</option>
+                        <option value="11-20">11-20 Boxes</option>
+                        <option value="21+">21+ Boxes</option>
+                      </select>
+                    </div>
+
+                    {/* Clear Filters Button */}
+                    {(imageFilter !== "all" ||
+                      statusFilter !== "all" ||
+                      annotationCountFilter !== "all") && (
+                      <button
+                        onClick={() => {
+                          setImageFilter("all");
+                          setStatusFilter("all");
+                          setAnnotationCountFilter("all");
+                        }}
+                        className="self-end px-3 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors shadow-sm"
+                      >
+                        Clear All
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Results Count */}
+                  <div className="flex items-center gap-2 px-4 py-2 bg-white rounded-lg border border-slate-200 shadow-sm">
+                    <Hash className="w-4 h-4 text-slate-400" />
+                    <span className="text-sm font-medium text-slate-700">
+                      Showing{" "}
+                      <span className="text-blue-600 font-bold">
+                        {filteredImages.length}
+                      </span>
+                      {totalImagesCount > 0 && (
+                        <span className="text-slate-500">
+                          {" "}
+                          of {totalImagesCount}
+                        </span>
+                      )}{" "}
+                      images
+                    </span>
+                  </div>
+                </div>
               </div>
 
               {/* Image Grid with Assignment & Status Info */}
@@ -844,53 +696,7 @@ export default function BatchDetail() {
                 )}
               </div>
             </div>
-          )}
-
-          {activeTab === "labels" && (
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <p className="text-sm text-slate-500">
-                  {batch.class_labels?.length || 0} class labels defined
-                </p>
-                {hasAdminAccess() && (
-                  <button
-                    onClick={() => setShowLabelsModal(true)}
-                    className="text-sm text-blue-600 hover:text-blue-700 font-medium"
-                  >
-                    Edit Labels
-                  </button>
-                )}
-              </div>
-              {batch.class_labels?.length > 0 ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                  {batch.class_labels.map((label) => (
-                    <div
-                      key={label.id}
-                      className="flex items-center gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200 hover:border-slate-300 transition-colors"
-                    >
-                      <div
-                        className="w-10 h-10 rounded-xl shadow-inner"
-                        style={{ backgroundColor: label.color }}
-                      />
-                      <div>
-                        <p className="font-semibold text-slate-800">
-                          {label.name}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          ID: {label.class_id} • {label.count} boxes
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-center py-12">
-                  <Tag className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                  <p className="text-slate-500">No class labels defined</p>
-                </div>
-              )}
-            </div>
-          )}
+          </div>
         </div>
       </div>
 
@@ -1569,7 +1375,7 @@ function WorkReallocationModal({
   );
 }
 
-// Labels Modal (unchanged but slightly styled)
+// Improved Labels Modal
 function LabelsModal({ batch, onClose, onSuccess }) {
   const [labels, setLabels] = useState(batch.class_labels || []);
   const [isLoading, setIsLoading] = useState(false);
@@ -1589,6 +1395,7 @@ function LabelsModal({ batch, onClose, onSuccess }) {
       onSuccess();
     } catch (error) {
       console.error("Failed to update labels:", error);
+      alert("Failed to update labels. Please try again.");
     } finally {
       setIsLoading(false);
     }
@@ -1596,72 +1403,132 @@ function LabelsModal({ batch, onClose, onSuccess }) {
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
-        <div className="p-6 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-xl font-bold text-slate-800">
-            Edit Class Labels
-          </h2>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+        {/* Header */}
+        <div className="p-6 border-b border-slate-200 bg-gradient-to-r from-violet-50 to-blue-50">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-violet-600 rounded-xl">
+                <Tag className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <h2 className="text-2xl font-bold text-slate-800">
+                  Edit Class Labels
+                </h2>
+                <p className="text-sm text-slate-500 mt-0.5">
+                  {labels.length} label{labels.length !== 1 ? "s" : ""} defined
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              className="p-2 hover:bg-white/80 rounded-lg transition-colors"
+            >
+              <X className="w-5 h-5 text-slate-600" />
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6">
-          <div className="space-y-3 max-h-96 overflow-y-auto">
-            {labels.map((label, index) => (
-              <div
-                key={label.id}
-                className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl"
-              >
-                <span className="w-8 text-sm text-slate-500 font-mono">
-                  {label.class_id}
-                </span>
-                <input
-                  type="text"
-                  value={label.name}
-                  onChange={(e) => {
-                    const newLabels = [...labels];
-                    newLabels[index].name = e.target.value;
-                    setLabels(newLabels);
-                  }}
-                  className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500"
-                />
-                <input
-                  type="color"
-                  value={label.color}
-                  onChange={(e) => {
-                    const newLabels = [...labels];
-                    newLabels[index].color = e.target.value;
-                    setLabels(newLabels);
-                  }}
-                  className="w-10 h-10 rounded-lg cursor-pointer border-0"
-                />
+        {/* Content */}
+        <form
+          onSubmit={handleSubmit}
+          className="flex flex-col flex-1 overflow-hidden"
+        >
+          <div className="flex-1 overflow-y-auto p-6">
+            {labels.length === 0 ? (
+              <div className="text-center py-12">
+                <Tag className="w-16 h-16 text-slate-300 mx-auto mb-4" />
+                <p className="text-slate-500 text-lg">
+                  No class labels defined
+                </p>
               </div>
-            ))}
+            ) : (
+              <div className="space-y-3">
+                {labels.map((label, index) => (
+                  <div
+                    key={label.id}
+                    className="flex items-center gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200 hover:border-slate-300 transition-all"
+                  >
+                    {/* Class ID Badge */}
+                    <div className="flex-shrink-0">
+                      <div className="w-12 h-12 rounded-xl flex items-center justify-center bg-white border-2 border-slate-300 font-bold text-slate-700">
+                        {label.class_id}
+                      </div>
+                    </div>
+
+                    {/* Color Picker */}
+                    <div className="flex-shrink-0">
+                      <label className="block text-xs text-slate-500 mb-1.5 font-medium">
+                        Color
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="color"
+                          value={label.color}
+                          onChange={(e) => {
+                            const newLabels = [...labels];
+                            newLabels[index].color = e.target.value;
+                            setLabels(newLabels);
+                          }}
+                          className="w-14 h-14 rounded-lg cursor-pointer border-2 border-slate-300 shadow-sm hover:shadow-md transition-shadow"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Label Name */}
+                    <div className="flex-1 min-w-0">
+                      <label className="block text-xs text-slate-500 mb-1.5 font-medium">
+                        Label Name
+                      </label>
+                      <input
+                        type="text"
+                        value={label.name}
+                        onChange={(e) => {
+                          const newLabels = [...labels];
+                          newLabels[index].name = e.target.value;
+                          setLabels(newLabels);
+                        }}
+                        className="w-full px-4 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-violet-500 focus:border-violet-500 transition-all bg-white"
+                        placeholder="Enter label name..."
+                      />
+                    </div>
+
+                    {/* Box Count Info */}
+                    <div className="flex-shrink-0 text-right">
+                      <div className="text-xs text-slate-500 mb-1">Boxes</div>
+                      <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold text-slate-700">
+                        {label.count || 0}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="flex gap-3 mt-6">
+          {/* Footer */}
+          <div className="p-6 border-t border-slate-200 bg-slate-50 flex gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-2.5 border border-slate-300 rounded-xl hover:bg-slate-50 font-medium transition-colors"
+              className="flex-1 px-4 py-3 border-2 border-slate-300 rounded-xl hover:bg-white font-medium text-slate-700 transition-colors"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={isLoading}
-              className="flex-1 flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-medium disabled:opacity-50 transition-colors"
+              disabled={isLoading || labels.length === 0}
+              className="flex-1 flex items-center justify-center gap-2 bg-violet-600 hover:bg-violet-700 text-white px-4 py-3 rounded-xl font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm hover:shadow-md"
             >
               {isLoading ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  Saving...
+                </>
               ) : (
                 <>
                   <Save className="w-5 h-5" />
-                  Save Labels
+                  Save Changes
                 </>
               )}
             </button>

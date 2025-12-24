@@ -131,8 +131,8 @@ export default function Layout() {
             <p className="font-medium text-sm text-ellipsis overflow-hidden whitespace-nowrap">
               {user?.first_name || user?.username} {user?.last_name || ""}
             </p>
-            <p className="text-xs font-medium text-slate-200 bg-slate-800 p-1 rounded-full w-fit">
-              {user?.role?.replace("_", " ").split(" ")[0].toUpperCase()}
+            <p className="text-xs font-medium text-slate-200 p-1 rounded-full w-fit">
+              {user?.role?.replace("_", " ").toUpperCase()}
             </p>
           </NavLink>
           <button

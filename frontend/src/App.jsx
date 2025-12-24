@@ -50,7 +50,7 @@ function App() {
           <Route
             path="models"
             element={
-              <PrivateRoute allowedRoles={["ml_engineer", "data_admin"]}>
+              <PrivateRoute allowedRoles={["ml_engineer", "data_admin", "super_admin"]}>
                 <Models />
               </PrivateRoute>
             }
@@ -58,7 +58,7 @@ function App() {
           <Route
             path="users"
             element={
-              <PrivateRoute allowedRoles={["ml_engineer", "data_admin"]}>
+              <PrivateRoute allowedRoles={["ml_engineer", "data_admin", "super_admin"]}>
                 <Users />
               </PrivateRoute>
             }

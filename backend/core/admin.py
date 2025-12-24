@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
-from .models import User, Batch, ClassLabel, Image, Annotation, Assignment
+from .models import User, Batch, ClassLabel, Image, Annotation, Assignment, YOLOModel, AnnotatorStats
 
 
 @admin.register(User)
@@ -45,3 +45,17 @@ class AnnotationAdmin(admin.ModelAdmin):
 class AssignmentAdmin(admin.ModelAdmin):
     list_display = ['batch', 'annotator', 'assigned_by', 'total_assigned', 'completed', 'assigned_at']
     list_filter = ['batch', 'annotator']
+
+
+@admin.register(YOLOModel)
+class YOLOModelAdmin(admin.ModelAdmin):
+    list_display = ['name', 'version', 'model_type', 'is_active', 'uploaded_by', 'created_at']
+    list_filter = ['is_active']
+    search_fields = ['name', 'version']
+
+
+@admin.register(AnnotatorStats)
+class AnnotatorStatsAdmin(admin.ModelAdmin):
+    list_display = ["annotator", "batch", "total_images_annotated", "total_boxes_created", "total_time_spent_seconds", "avg_seconds_per_frame", "avg_boxes_per_second", "avg_seconds_per_box", "last_annotation_at", "current_session_start", "created_at", "updated_at"]
+    list_filter = ["annotator", "batch"]
+    search_fields = ["annotator", "batch"]
