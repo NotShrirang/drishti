@@ -445,6 +445,17 @@ export default function Annotate() {
                   <EyeOff className="w-4 h-4" />
                 )}
               </button>
+              <button
+                onClick={toggleLabels}
+                className={`hidden md:block p-2 rounded-lg transition-colors ${
+                  showLabels
+                    ? "bg-emerald-600 text-white"
+                    : "bg-slate-700 text-slate-400"
+                }`}
+                title={showLabels ? "Hide Labels" : "Show Labels"}
+              >
+                <Tag className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>
@@ -513,7 +524,7 @@ export default function Annotate() {
           </div>
 
           {/* Mobile Operations Row: Visibility & Clear All */}
-          <div className="md:hidden p-4 border-b border-slate-700 grid grid-cols-2 gap-2">
+          <div className="md:hidden p-4 border-b border-slate-700 grid grid-cols-3 gap-2">
             <button
               onClick={() => (showBoxes || showLabels ? hideAll() : showAll())}
               className={`flex items-center justify-center gap-2 p-2 rounded-lg transition-colors text-sm ${
@@ -535,11 +546,22 @@ export default function Annotate() {
               )}
             </button>
             <button
+              onClick={toggleLabels}
+              className={`flex items-center justify-center gap-2 p-2 rounded-lg transition-colors text-sm ${
+                showLabels
+                  ? "bg-emerald-600 text-white"
+                  : "bg-slate-700 text-slate-400"
+              }`}
+            >
+              <Tag className="w-4 h-4" />
+              <span>{showLabels ? "Labels" : "No Labels"}</span>
+            </button>
+            <button
               onClick={clearAnnotations}
               className="flex items-center justify-center gap-2 px-3 py-2 bg-red-600/20 hover:bg-red-600/30 text-red-400 rounded-lg transition-colors text-sm"
             >
               <Trash2 className="w-4 h-4" />
-              <span>Clear All</span>
+              <span>Clear</span>
             </button>
           </div>
 
@@ -610,10 +632,11 @@ export default function Annotate() {
                   </p>
                 ) : (
                   annotations.map((ann, index) => {
-                    const hasQualityIssue = ann.quality_status && 
-                      ann.quality_status !== 'okay' && 
-                      ann.quality_status !== 'unknown';
-                    
+                    const hasQualityIssue =
+                      ann.quality_status &&
+                      ann.quality_status !== "okay" &&
+                      ann.quality_status !== "unknown";
+
                     return (
                       <div
                         key={ann.id}
@@ -632,17 +655,20 @@ export default function Annotate() {
                           {index + 1}. {ann.class_name}
                         </span>
                         {hasQualityIssue && (
-                          <span 
-                            className="flex-shrink-0" 
-                            title={`Quality: ${ann.quality_status.replace('_', ' ')}`}
+                          <span
+                            className="flex-shrink-0"
+                            title={`Quality: ${ann.quality_status.replace(
+                              "_",
+                              " "
+                            )}`}
                           >
-                            {ann.quality_status === 'blurry' && (
+                            {ann.quality_status === "blurry" && (
                               <AlertCircle className="w-3 h-3 text-amber-400" />
                             )}
-                            {ann.quality_status === 'pixelated' && (
+                            {ann.quality_status === "pixelated" && (
                               <AlertCircle className="w-3 h-3 text-orange-400" />
                             )}
-                            {ann.quality_status === 'small_object' && (
+                            {ann.quality_status === "small_object" && (
                               <AlertTriangle className="w-3 h-3 text-red-400" />
                             )}
                           </span>
@@ -863,7 +889,10 @@ function AnnotationCanvas({
     // Base scale: scales the image to fit within the container (contain mode)
     let baseScale = 1;
     if (naturalWidth && naturalHeight && containerWidth && containerHeight) {
-      baseScale = Math.min(containerWidth / naturalWidth, containerHeight / naturalHeight);
+      baseScale = Math.min(
+        containerWidth / naturalWidth,
+        containerHeight / naturalHeight
+      );
     }
 
     // Fitted dimensions (at zoom=1, image fits in container)
@@ -887,10 +916,25 @@ function AnnotationCanvas({
       imageX,
       imageY,
     };
-  }, [naturalWidth, naturalHeight, containerWidth, containerHeight, zoom, panX, panY]);
+  }, [
+    naturalWidth,
+    naturalHeight,
+    containerWidth,
+    containerHeight,
+    zoom,
+    panX,
+    panY,
+  ]);
 
   // Destructure for convenience
-  const { displayWidth, displayHeight, imageX, imageY, fittedWidth, fittedHeight } = layout;
+  const {
+    displayWidth,
+    displayHeight,
+    imageX,
+    imageY,
+    fittedWidth,
+    fittedHeight,
+  } = layout;
 
   // ========== Reset on image change ==========
   useEffect(() => {
@@ -944,8 +988,12 @@ function AnnotationCanvas({
     const nearRight = Math.abs(screenX - (box.left + box.width)) < tolerance;
     const nearTop = Math.abs(screenY - box.top) < tolerance;
     const nearBottom = Math.abs(screenY - (box.top + box.height)) < tolerance;
-    const inHorizRange = screenX > box.left - tolerance && screenX < box.left + box.width + tolerance;
-    const inVertRange = screenY > box.top - tolerance && screenY < box.top + box.height + tolerance;
+    const inHorizRange =
+      screenX > box.left - tolerance &&
+      screenX < box.left + box.width + tolerance;
+    const inVertRange =
+      screenY > box.top - tolerance &&
+      screenY < box.top + box.height + tolerance;
 
     if (nearLeft && nearTop) return "nw";
     if (nearRight && nearTop) return "ne";
@@ -978,8 +1026,28 @@ function AnnotationCanvas({
   };
 
   // ========== Store current values in ref for wheel handler ==========
-  const stateRef = useRef({ zoom, panX, panY, displayWidth, displayHeight, fittedWidth, fittedHeight, containerWidth, containerHeight });
-  stateRef.current = { zoom, panX, panY, displayWidth, displayHeight, fittedWidth, fittedHeight, containerWidth, containerHeight };
+  const stateRef = useRef({
+    zoom,
+    panX,
+    panY,
+    displayWidth,
+    displayHeight,
+    fittedWidth,
+    fittedHeight,
+    containerWidth,
+    containerHeight,
+  });
+  stateRef.current = {
+    zoom,
+    panX,
+    panY,
+    displayWidth,
+    displayHeight,
+    fittedWidth,
+    fittedHeight,
+    containerWidth,
+    containerHeight,
+  };
 
   // ========== Mouse wheel zoom (uses ref to avoid stale closures) ==========
   useEffect(() => {
@@ -990,7 +1058,17 @@ function AnnotationCanvas({
       e.preventDefault();
       if (!naturalWidth || !naturalHeight) return;
 
-      const { zoom: currentZoom, panX: currentPanX, panY: currentPanY, displayWidth: dw, displayHeight: dh, fittedWidth: fw, fittedHeight: fh, containerWidth: cw, containerHeight: ch } = stateRef.current;
+      const {
+        zoom: currentZoom,
+        panX: currentPanX,
+        panY: currentPanY,
+        displayWidth: dw,
+        displayHeight: dh,
+        fittedWidth: fw,
+        fittedHeight: fh,
+        containerWidth: cw,
+        containerHeight: ch,
+      } = stateRef.current;
 
       const rect = container.getBoundingClientRect();
       const mouseX = e.clientX - rect.left;
@@ -1095,8 +1173,12 @@ function AnnotationCanvas({
     const pos = getMousePos(e);
 
     if (mode === "panning" && interactionData) {
-      setPanX(interactionData.startPan.x + (pos.x - interactionData.startPos.x));
-      setPanY(interactionData.startPan.y + (pos.y - interactionData.startPos.y));
+      setPanX(
+        interactionData.startPan.x + (pos.x - interactionData.startPos.x)
+      );
+      setPanY(
+        interactionData.startPan.y + (pos.y - interactionData.startPos.y)
+      );
       return;
     }
 
@@ -1110,8 +1192,14 @@ function AnnotationCanvas({
       const dy = (pos.y - interactionData.startPos.y) / displayHeight;
       const orig = interactionData.originalAnn;
 
-      const newCenterX = Math.max(orig.width / 2, Math.min(1 - orig.width / 2, orig.x_center + dx));
-      const newCenterY = Math.max(orig.height / 2, Math.min(1 - orig.height / 2, orig.y_center + dy));
+      const newCenterX = Math.max(
+        orig.width / 2,
+        Math.min(1 - orig.width / 2, orig.x_center + dx)
+      );
+      const newCenterY = Math.max(
+        orig.height / 2,
+        Math.min(1 - orig.height / 2, orig.y_center + dy)
+      );
 
       onBoxUpdated(interactionData.annId, {
         x_center: newCenterX,
@@ -1127,20 +1215,21 @@ function AnnotationCanvas({
 
       let { x_center, y_center, width, height } = originalAnn;
 
+      // Allow resizing to very small boxes (minimum 0.2% of image dimension)
       if (handle.includes("e")) {
-        width = Math.max(0.02, originalAnn.width + dx);
+        width = Math.max(0.002, originalAnn.width + dx);
         x_center = originalAnn.x_center + dx / 2;
       }
       if (handle.includes("w")) {
-        width = Math.max(0.02, originalAnn.width - dx);
+        width = Math.max(0.002, originalAnn.width - dx);
         x_center = originalAnn.x_center + dx / 2;
       }
       if (handle.includes("s")) {
-        height = Math.max(0.02, originalAnn.height + dy);
+        height = Math.max(0.002, originalAnn.height + dy);
         y_center = originalAnn.y_center + dy / 2;
       }
       if (handle.includes("n")) {
-        height = Math.max(0.02, originalAnn.height - dy);
+        height = Math.max(0.002, originalAnn.height - dy);
         y_center = originalAnn.y_center + dy / 2;
       }
 
@@ -1160,8 +1249,14 @@ function AnnotationCanvas({
           const handle = getResizeHandle(pos.x, pos.y, selectedAnn);
           if (handle) {
             const cursors = {
-              nw: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", se: "nwse-resize",
-              n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize",
+              nw: "nwse-resize",
+              ne: "nesw-resize",
+              sw: "nesw-resize",
+              se: "nwse-resize",
+              n: "ns-resize",
+              s: "ns-resize",
+              e: "ew-resize",
+              w: "ew-resize",
             };
             containerRef.current.style.cursor = cursors[handle];
             return;
@@ -1174,13 +1269,20 @@ function AnnotationCanvas({
 
   const handleMouseUp = () => {
     if (mode === "drawing" && interactionData) {
-      const start = screenToNormalized(interactionData.startPos.x, interactionData.startPos.y);
-      const end = screenToNormalized(interactionData.currentPos.x, interactionData.currentPos.y);
+      const start = screenToNormalized(
+        interactionData.startPos.x,
+        interactionData.startPos.y
+      );
+      const end = screenToNormalized(
+        interactionData.currentPos.x,
+        interactionData.currentPos.y
+      );
 
       const width = Math.abs(end.x - start.x);
       const height = Math.abs(end.y - start.y);
 
-      if (width > 0.01 && height > 0.01) {
+      // Allow very small boxes (minimum 0.2% of image dimension)
+      if (width > 0.002 && height > 0.002) {
         onBoxCreated({
           x_center: (start.x + end.x) / 2,
           y_center: (start.y + end.y) / 2,
@@ -1198,7 +1300,12 @@ function AnnotationCanvas({
   const handleTouchStart = (e) => {
     e.preventDefault();
     const touch = e.touches[0];
-    handleMouseDown({ button: 0, clientX: touch.clientX, clientY: touch.clientY, shiftKey: false });
+    handleMouseDown({
+      button: 0,
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      shiftKey: false,
+    });
   };
 
   const handleTouchMove = (e) => {
@@ -1241,7 +1348,8 @@ function AnnotationCanvas({
 
   const renderResizeHandles = (ann) => {
     const box = getBoxScreen(ann);
-    const handleClass = "absolute w-3 h-3 bg-white border-2 border-blue-500 rounded-sm pointer-events-none";
+    const handleClass =
+      "absolute w-3 h-3 bg-white border-2 border-blue-500 rounded-sm pointer-events-none";
     const positions = [
       { left: box.left - 6, top: box.top - 6 },
       { left: box.left + box.width - 6, top: box.top - 6 },
@@ -1299,7 +1407,9 @@ function AnnotationCanvas({
               const isSelected = ann.id === selectedId;
 
               const hasQualityIssue =
-                ann.quality_status && ann.quality_status !== "okay" && ann.quality_status !== "unknown";
+                ann.quality_status &&
+                ann.quality_status !== "okay" &&
+                ann.quality_status !== "unknown";
 
               const qualityIndicator = hasQualityIssue
                 ? {
@@ -1322,7 +1432,9 @@ function AnnotationCanvas({
               return (
                 <div
                   key={ann.id}
-                  className={`absolute pointer-events-none ${isSelected ? "border-4" : "border-2"}`}
+                  className={`absolute pointer-events-none ${
+                    isSelected ? "border-4" : "border-2"
+                  }`}
                   style={{
                     left: `${leftPercent}%`,
                     top: `${topPercent}%`,
@@ -1333,7 +1445,10 @@ function AnnotationCanvas({
                   }}
                 >
                   {showLabels && (
-                    <div className="absolute left-0 flex items-center gap-1" style={{ top: -24 }}>
+                    <div
+                      className="absolute left-0 flex items-center gap-1"
+                      style={{ top: -24 }}
+                    >
                       <div
                         className="px-1.5 py-0.5 text-xs font-medium text-white whitespace-nowrap"
                         style={{ backgroundColor: ann.class_color }}
@@ -1344,7 +1459,10 @@ function AnnotationCanvas({
                         <div
                           className="px-1.5 py-0.5 text-xs font-bold text-white whitespace-nowrap"
                           style={{ backgroundColor: qualityIndicator.bgColor }}
-                          title={`Quality issue: ${ann.quality_status.replace("_", " ")}`}
+                          title={`Quality issue: ${ann.quality_status.replace(
+                            "_",
+                            " "
+                          )}`}
                         >
                           {qualityIndicator.text}
                         </div>
@@ -1367,16 +1485,23 @@ function AnnotationCanvas({
               const boxWidth = ann.width * displayWidth;
               const boxHeight = ann.height * displayHeight;
 
-              const handleClass = "absolute w-3 h-3 bg-white border-2 border-blue-500 rounded-sm pointer-events-none";
+              const handleClass =
+                "absolute w-3 h-3 bg-white border-2 border-blue-500 rounded-sm pointer-events-none";
               const positions = [
                 { left: boxLeft - 6, top: boxTop - 6 },
                 { left: boxLeft + boxWidth - 6, top: boxTop - 6 },
                 { left: boxLeft - 6, top: boxTop + boxHeight - 6 },
                 { left: boxLeft + boxWidth - 6, top: boxTop + boxHeight - 6 },
                 { left: boxLeft + boxWidth / 2 - 6, top: boxTop - 6 },
-                { left: boxLeft + boxWidth / 2 - 6, top: boxTop + boxHeight - 6 },
+                {
+                  left: boxLeft + boxWidth / 2 - 6,
+                  top: boxTop + boxHeight - 6,
+                },
                 { left: boxLeft - 6, top: boxTop + boxHeight / 2 - 6 },
-                { left: boxLeft + boxWidth - 6, top: boxTop + boxHeight / 2 - 6 },
+                {
+                  left: boxLeft + boxWidth - 6,
+                  top: boxTop + boxHeight / 2 - 6,
+                },
               ];
 
               return positions.map((pos, i) => (
@@ -1408,7 +1533,9 @@ function AnnotationCanvas({
         >
           <span className="text-lg font-bold">−</span>
         </button>
-        <span className="text-white text-sm min-w-[50px] text-center">{zoomPercent}%</span>
+        <span className="text-white text-sm min-w-[50px] text-center">
+          {zoomPercent}%
+        </span>
         <button
           onClick={handleZoomIn}
           className="w-8 h-8 flex items-center justify-center text-white hover:bg-white/20 rounded"
