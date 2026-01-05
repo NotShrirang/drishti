@@ -132,16 +132,16 @@ class UserViewSet(viewsets.ModelViewSet):
         return queryset
     
     def create(self, request):
-        """Create new user - ML Engineers and Super Admins only"""
+        """Create new user - ML Engineers, Data Admins, and Super Admins only"""
         if not request.user.is_authenticated:
             return Response(
                 {'error': 'Authentication required'},
                 status=status.HTTP_401_UNAUTHORIZED
             )
         
-        if getattr(request.user, 'role', None) not in ['ml_engineer', 'super_admin']:
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
             return Response(
-                {'error': 'Only ML Engineers and Super Admins can create new users'},
+                {'error': 'Only ML Engineers, Data Admins, and Super Admins can create new users'},
                 status=status.HTTP_403_FORBIDDEN
             )
         
