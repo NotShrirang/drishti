@@ -368,6 +368,251 @@ def get_image_dimensions(image_path: str) -> tuple:
     return 0, 0
 
 
+# ============== Annotation Quality Validation Functions ==============
+
+import numpy as np
+
+
+def calculate_blur_score(image_crop: np.ndarray) -> float:
+    """
+    Calculate blur score using Laplacian variance.
+    Higher score = sharper image, lower score = blurrier image.
+    
+    Args:
+        image_crop: BGR image crop (numpy array)
+        
+    Returns:
+        Blur score (Laplacian variance)
+    """
+    if image_crop is None or image_crop.size == 0:
+        return 0.0
+    
+    # Convert to grayscale if needed
+    if len(image_crop.shape) == 3:
+        gray = cv2.cvtColor(image_crop, cv2.COLOR_BGR2GRAY)
+    else:
+        gray = image_crop
+    
+    # Calculate Laplacian variance
+    laplacian = cv2.Laplacian(gray, cv2.CV_64F)
+    variance = laplacian.var()
+    
+    return float(variance)
+
+
+def calculate_pixelation_score(image_crop: np.ndarray) -> float:
+    """
+    Calculate pixelation score using edge density and gradient analysis.
+    Lower score = more pixelated (fewer/blockier edges), higher = more detailed.
+    
+    Args:
+        image_crop: BGR image crop (numpy array)
+        
+    Returns:
+        Pixelation score (edge density ratio)
+    """
+    if image_crop is None or image_crop.size == 0:
+        return 0.0
+    
+    # Convert to grayscale
+    if len(image_crop.shape) == 3:
+        gray = cv2.cvtColor(image_crop, cv2.COLOR_BGR2GRAY)
+    else:
+        gray = image_crop
+    
+    # Apply Sobel edge detection
+    sobelx = cv2.Sobel(gray, cv2.CV_64F, 1, 0, ksize=3)
+    sobely = cv2.Sobel(gray, cv2.CV_64F, 0, 1, ksize=3)
+    
+    # Calculate gradient magnitude
+    gradient_magnitude = np.sqrt(sobelx**2 + sobely**2)
+    
+    # Normalize by image area
+    edge_density = gradient_magnitude.mean()
+    
+    # Also check for blocky patterns using DCT-like analysis
+    # High frequency content ratio
+    if gray.shape[0] >= 8 and gray.shape[1] >= 8:
+        # Simple frequency analysis using DFT
+        dft = np.fft.fft2(gray.astype(float))
+        dft_shift = np.fft.fftshift(dft)
+        magnitude_spectrum = np.abs(dft_shift)
+        
+        # Calculate ratio of high-frequency to low-frequency content
+        h, w = gray.shape
+        center_h, center_w = h // 2, w // 2
+        
+        # Low frequency region (center 1/4)
+        low_freq_region = magnitude_spectrum[
+            center_h - h//4:center_h + h//4,
+            center_w - w//4:center_w + w//4
+        ]
+        
+        # High frequency region (outer edges)
+        high_freq = magnitude_spectrum.sum() - low_freq_region.sum()
+        total_freq = magnitude_spectrum.sum()
+        
+        if total_freq > 0:
+            high_freq_ratio = high_freq / total_freq
+            # Combine edge density and frequency ratio
+            return float(edge_density * (1 + high_freq_ratio))
+    
+    return float(edge_density)
+
+
+def validate_annotation_quality(
+    image_path: str,
+    x_center: float,
+    y_center: float,
+    width: float,
+    height: float,
+    blur_threshold: float = 50.0,
+    pixelation_threshold: float = 8.0,
+    min_area_ratio: float = 0.002  # 0.2% of frame
+) -> Dict[str, Any]:
+    """
+    Validate quality of a single annotation (bounding box).
+    
+    Args:
+        image_path: Path to the image file
+        x_center, y_center, width, height: Normalized bbox coordinates (0-1)
+        blur_threshold: Laplacian variance below this is considered blurry
+        pixelation_threshold: Edge density below this is considered pixelated
+        min_area_ratio: Minimum bbox area as ratio of image area (default 1%)
+        
+    Returns:
+        Dictionary with quality assessment:
+        {
+            'status': 'okay' | 'blurry' | 'pixelated' | 'small_object',
+            'blur_score': float,
+            'pixelation_score': float,
+            'area_ratio': float,
+            'is_blurry': bool,
+            'is_pixelated': bool,
+            'is_small': bool
+        }
+    """
+    result = {
+        'status': 'okay',
+        'blur_score': 0.0,
+        'pixelation_score': 0.0,
+        'area_ratio': 0.0,
+        'is_blurry': False,
+        'is_pixelated': False,
+        'is_small': False
+    }
+    
+    # Read image
+    img = cv2.imread(image_path)
+    if img is None:
+        result['status'] = 'unknown'
+        return result
+    
+    img_height, img_width = img.shape[:2]
+    
+    # Calculate pixel coordinates
+    box_width_px = int(width * img_width)
+    box_height_px = int(height * img_height)
+    x1 = int((x_center - width / 2) * img_width)
+    y1 = int((y_center - height / 2) * img_height)
+    x2 = x1 + box_width_px
+    y2 = y1 + box_height_px
+    
+    # Clamp to image boundaries
+    x1 = max(0, x1)
+    y1 = max(0, y1)
+    x2 = min(img_width, x2)
+    y2 = min(img_height, y2)
+    
+    # Check if valid crop
+    if x2 <= x1 or y2 <= y1:
+        result['status'] = 'unknown'
+        return result
+    
+    # Extract crop
+    crop = img[y1:y2, x1:x2]
+    
+    # Skip very small crops (less than 8x8)
+    if crop.shape[0] < 8 or crop.shape[1] < 8:
+        result['status'] = 'small_object'
+        result['is_small'] = True
+        result['area_ratio'] = width * height
+        return result
+    
+    # Calculate area ratio
+    area_ratio = width * height
+    result['area_ratio'] = area_ratio
+    
+    # Check if object is too small
+    if area_ratio < min_area_ratio:
+        result['is_small'] = True
+    
+    # Calculate blur score
+    blur_score = calculate_blur_score(crop)
+    result['blur_score'] = blur_score
+    
+    if blur_score < blur_threshold:
+        result['is_blurry'] = True
+    
+    # Calculate pixelation score
+    pixelation_score = calculate_pixelation_score(crop)
+    result['pixelation_score'] = pixelation_score
+    
+    if pixelation_score < pixelation_threshold:
+        result['is_pixelated'] = True
+    
+    # Determine final status (priority: small_object > blurry > pixelated > okay)
+    if result['is_small']:
+        result['status'] = 'small_object'
+    elif result['is_blurry']:
+        result['status'] = 'blurry'
+    elif result['is_pixelated']:
+        result['status'] = 'pixelated'
+    else:
+        result['status'] = 'okay'
+    
+    return result
+
+
+def validate_image_annotations(
+    image_path: str,
+    annotations: List[Dict[str, float]],
+    blur_threshold: float = 50.0,
+    pixelation_threshold: float = 8.0,
+    min_area_ratio: float = 0.002
+) -> List[Dict[str, Any]]:
+    """
+    Validate all annotations in an image.
+    
+    Args:
+        image_path: Path to the image file
+        annotations: List of annotation dicts with x_center, y_center, width, height
+        blur_threshold: Laplacian variance below this is considered blurry
+        pixelation_threshold: Edge density below this is considered pixelated
+        min_area_ratio: Minimum bbox area as ratio of image area
+        
+    Returns:
+        List of validation results for each annotation
+    """
+    results = []
+    
+    for ann in annotations:
+        result = validate_annotation_quality(
+            image_path=image_path,
+            x_center=ann['x_center'],
+            y_center=ann['y_center'],
+            width=ann['width'],
+            height=ann['height'],
+            blur_threshold=blur_threshold,
+            pixelation_threshold=pixelation_threshold,
+            min_area_ratio=min_area_ratio
+        )
+        result['annotation_id'] = ann.get('id')
+        results.append(result)
+    
+    return results
+
+
 # For standalone testing
 if __name__ == "__main__":
     print("This module provides utility functions for video processing.")
@@ -377,3 +622,5 @@ if __name__ == "__main__":
     print("  - run_yolo_inference()")
     print("  - run_yolo_inference_batch()")
     print("  - run_yolo_inference_incremental()")
+    print("  - validate_annotation_quality()")
+    print("  - validate_image_annotations()")

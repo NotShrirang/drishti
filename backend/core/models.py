@@ -18,11 +18,25 @@ class User(AbstractUser):
     # Stats
     total_annotations = models.IntegerField(default=0)
     
+    # QA Stats
+    qa_annotations_validated = models.IntegerField(default=0)
+    qa_issues_found = models.IntegerField(default=0)
+    qa_blurry_count = models.IntegerField(default=0)
+    qa_pixelated_count = models.IntegerField(default=0)
+    qa_small_object_count = models.IntegerField(default=0)
+    
     class Meta:
         db_table = 'users'
     
     def __str__(self):
         return f"{self.username} ({self.get_role_display()})"
+    
+    @property
+    def qa_error_rate(self):
+        """Calculate QA error rate as percentage"""
+        if self.qa_annotations_validated == 0:
+            return 0.0
+        return round((self.qa_issues_found / self.qa_annotations_validated) * 100, 2)
 
 
 class Batch(models.Model):
@@ -183,6 +197,14 @@ class Image(models.Model):
 
 class Annotation(models.Model):
     """Individual bounding box annotation"""
+    QUALITY_STATUS_CHOICES = [
+        ('unknown', 'Unknown'),
+        ('okay', 'Okay'),
+        ('blurry', 'Blurry'),
+        ('pixelated', 'Pixelated'),
+        ('small_object', 'Small Object'),
+    ]
+    
     image = models.ForeignKey(Image, on_delete=models.CASCADE, related_name='annotations')
     class_label = models.ForeignKey(ClassLabel, on_delete=models.CASCADE, related_name='annotations')
     
@@ -191,6 +213,26 @@ class Annotation(models.Model):
     y_center = models.FloatField()
     width = models.FloatField()
     height = models.FloatField()
+    
+    # Quality validation status
+    quality_status = models.CharField(
+        max_length=20, 
+        choices=QUALITY_STATUS_CHOICES, 
+        default='unknown'
+    )
+    quality_score = models.FloatField(default=0.0)  # Score from validation (e.g., blur score)
+    
+    # Quality issue suppression
+    quality_issue_suppressed = models.BooleanField(default=False)
+    quality_suppressed_by = models.ForeignKey(
+        User, 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True,
+        related_name='suppressed_quality_issues'
+    )
+    quality_suppressed_at = models.DateTimeField(null=True, blank=True)
+    quality_suppression_note = models.TextField(blank=True, default='')
     
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='created_annotations')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -202,6 +244,10 @@ class Annotation(models.Model):
     def to_yolo_format(self):
         """Return annotation in YOLO format string"""
         return f"{self.class_label.class_id} {self.x_center} {self.y_center} {self.width} {self.height}"
+    
+    def get_area_ratio(self):
+        """Calculate bbox area as ratio of image area"""
+        return self.width * self.height
     
     def __str__(self):
         return f"{self.class_label.name} on {self.image.filename}"

@@ -5,11 +5,17 @@ from .models import User, Batch, ClassLabel, Image, Annotation, Assignment, YOLO
 
 class UserSerializer(serializers.ModelSerializer):
     """Serializer for User model"""
+    qa_error_rate = serializers.FloatField(read_only=True)
+    
     class Meta:
         model = User
         fields = ['id', 'username', 'email', 'first_name', 'last_name', 'role', 
-                  'total_annotations', 'created_at', 'is_active']
-        read_only_fields = ['id', 'created_at', 'total_annotations']
+                  'total_annotations', 'created_at', 'is_active',
+                  'qa_annotations_validated', 'qa_issues_found', 'qa_blurry_count',
+                  'qa_pixelated_count', 'qa_small_object_count', 'qa_error_rate']
+        read_only_fields = ['id', 'created_at', 'total_annotations', 
+                           'qa_annotations_validated', 'qa_issues_found', 'qa_blurry_count',
+                           'qa_pixelated_count', 'qa_small_object_count', 'qa_error_rate']
 
 
 class UserCreateSerializer(serializers.ModelSerializer):
@@ -70,11 +76,16 @@ class AnnotationSerializer(serializers.ModelSerializer):
     class_name = serializers.CharField(source='class_label.name', read_only=True)
     class_color = serializers.CharField(source='class_label.color', read_only=True)
     class_id = serializers.IntegerField(source='class_label.class_id', read_only=True)
+    quality_suppressed_by_name = serializers.CharField(source='quality_suppressed_by.username', read_only=True)
+    image_filename = serializers.CharField(source='image.filename', read_only=True)
     
     class Meta:
         model = Annotation
-        fields = ['id', 'class_label', 'class_id', 'class_name', 'class_color',
-                  'x_center', 'y_center', 'width', 'height', 'created_at']
+        fields = ['id', 'image', 'image_filename', 'class_label', 'class_id', 'class_name', 'class_color',
+                  'x_center', 'y_center', 'width', 'height', 'quality_status', 
+                  'quality_score', 'quality_issue_suppressed', 'quality_suppressed_by',
+                  'quality_suppressed_by_name', 'quality_suppressed_at', 'quality_suppression_note',
+                  'created_at']
 
 
 class AnnotationCreateSerializer(serializers.ModelSerializer):
@@ -89,11 +100,12 @@ class ImageListSerializer(serializers.ModelSerializer):
     assigned_to_name = serializers.CharField(source='assigned_to.username', read_only=True)
     annotation_count = serializers.SerializerMethodField()
     class_ids = serializers.SerializerMethodField()
+    quality_issues = serializers.SerializerMethodField()
     
     class Meta:
         model = Image
         fields = ['id', 'filename', 'status', 'assigned_to', 'assigned_to_name', 
-                  'annotation_count', 'width', 'height', 'class_ids']
+                  'annotation_count', 'width', 'height', 'class_ids', 'quality_issues']
     
     def get_annotation_count(self, obj):
         return obj.annotations.count()
@@ -101,6 +113,11 @@ class ImageListSerializer(serializers.ModelSerializer):
     def get_class_ids(self, obj):
         """Return unique class IDs present in this image's annotations"""
         return list(obj.annotations.values_list('class_label__class_id', flat=True).distinct())
+    
+    def get_quality_issues(self, obj):
+        """Return count of annotations with quality issues"""
+        issues = obj.annotations.exclude(quality_status__in=['okay', 'unknown']).count()
+        return issues
 
 
 class ImageDetailSerializer(serializers.ModelSerializer):
@@ -132,6 +149,7 @@ class BatchListSerializer(serializers.ModelSerializer):
     verified_images = serializers.SerializerMethodField()
     completed_images = serializers.SerializerMethodField()
     yolo_model_name = serializers.CharField(source='yolo_model.name', read_only=True)
+    qa_issues = serializers.SerializerMethodField()
     
     class Meta:
         model = Batch
@@ -139,7 +157,7 @@ class BatchListSerializer(serializers.ModelSerializer):
                   'total_images', 'annotated_images', 'verified_images', 
                   'completed_images', 'downloaded_by', 'downloaded_by_name', 
                   'downloaded_at', 'progress_percentage', 'batch_type',
-                  'yolo_model', 'yolo_model_name', 'total_videos', 'processed_videos']
+                  'yolo_model', 'yolo_model_name', 'total_videos', 'processed_videos', 'qa_issues']
     
     def _get_user_images(self, obj):
         """Get the images queryset filtered for the current user if they're a data annotator"""
@@ -174,6 +192,20 @@ class BatchListSerializer(serializers.ModelSerializer):
             return 0
         annotated = self.get_annotated_images(obj)
         return round((annotated / total) * 100, 1)
+    
+    def get_qa_issues(self, obj):
+        """Return count of annotations with quality issues"""
+        from django.db.models import Count, Q
+        
+        issues = Annotation.objects.filter(
+            image__batch=obj,
+            image__is_active=True
+        ).filter(
+            Q(quality_status='blurry') | 
+            Q(quality_status='pixelated') | 
+            Q(quality_status='small_object')
+        ).count()
+        return issues
 
 
 class BatchDetailSerializer(serializers.ModelSerializer):

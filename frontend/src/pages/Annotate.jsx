@@ -21,6 +21,8 @@ import {
   CheckCircle2,
   PlayCircle,
   Settings2,
+  AlertTriangle,
+  AlertCircle,
 } from "lucide-react";
 
 export default function Annotate() {
@@ -99,17 +101,11 @@ export default function Annotate() {
     goToImage(index);
   };
 
-  // Load batch on mount
+  // Load batch on mount with optional specific image
   useEffect(() => {
-    loadBatch(batchId);
-  }, [batchId]);
-
-  // Load specific image if provided
-  useEffect(() => {
-    if (imageId && images.length > 0) {
-      loadImage(parseInt(imageId));
-    }
-  }, [imageId, images.length]);
+    const startImageId = imageId ? parseInt(imageId) : null;
+    loadBatch(batchId, startImageId);
+  }, [batchId, imageId]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -613,34 +609,56 @@ export default function Annotate() {
                     No annotations
                   </p>
                 ) : (
-                  annotations.map((ann, index) => (
-                    <div
-                      key={ann.id}
-                      onClick={() => selectAnnotation(ann.id)}
-                      className={`flex items-center gap-2 p-1.5 rounded cursor-pointer transition-colors ${
-                        selectedAnnotationId === ann.id
-                          ? "bg-blue-600/30 border border-blue-500"
-                          : "bg-slate-700/50 hover:bg-slate-700 border border-transparent"
-                      }`}
-                    >
+                  annotations.map((ann, index) => {
+                    const hasQualityIssue = ann.quality_status && 
+                      ann.quality_status !== 'okay' && 
+                      ann.quality_status !== 'unknown';
+                    
+                    return (
                       <div
-                        className="w-3 h-3 rounded flex-shrink-0"
-                        style={{ backgroundColor: ann.class_color }}
-                      />
-                      <span className="flex-1 text-white text-xs truncate">
-                        {index + 1}. {ann.class_name}
-                      </span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteAnnotation(ann.id);
-                        }}
-                        className="p-0.5 hover:bg-red-600/30 rounded text-slate-400 hover:text-red-400"
+                        key={ann.id}
+                        onClick={() => selectAnnotation(ann.id)}
+                        className={`flex items-center gap-2 p-1.5 rounded cursor-pointer transition-colors ${
+                          selectedAnnotationId === ann.id
+                            ? "bg-blue-600/30 border border-blue-500"
+                            : "bg-slate-700/50 hover:bg-slate-700 border border-transparent"
+                        }`}
                       >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))
+                        <div
+                          className="w-3 h-3 rounded flex-shrink-0"
+                          style={{ backgroundColor: ann.class_color }}
+                        />
+                        <span className="flex-1 text-white text-xs truncate">
+                          {index + 1}. {ann.class_name}
+                        </span>
+                        {hasQualityIssue && (
+                          <span 
+                            className="flex-shrink-0" 
+                            title={`Quality: ${ann.quality_status.replace('_', ' ')}`}
+                          >
+                            {ann.quality_status === 'blurry' && (
+                              <AlertCircle className="w-3 h-3 text-amber-400" />
+                            )}
+                            {ann.quality_status === 'pixelated' && (
+                              <AlertCircle className="w-3 h-3 text-orange-400" />
+                            )}
+                            {ann.quality_status === 'small_object' && (
+                              <AlertTriangle className="w-3 h-3 text-red-400" />
+                            )}
+                          </span>
+                        )}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteAnnotation(ann.id);
+                          }}
+                          className="p-0.5 hover:bg-red-600/30 rounded text-slate-400 hover:text-red-400"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             )}
@@ -1328,6 +1346,31 @@ function AnnotationCanvas({
 
           const isSelected = ann.id === selectedId;
 
+          const hasQualityIssue = ann.quality_status && 
+            ann.quality_status !== 'okay' && 
+            ann.quality_status !== 'unknown';
+          
+          // Get quality indicator with proper color
+          const getQualityIndicator = () => {
+            if (!hasQualityIssue) return null;
+            
+            let bgColor, text;
+            if (ann.quality_status === 'blurry') {
+              bgColor = '#f59e0b'; // amber-500
+              text = '⚠';
+            } else if (ann.quality_status === 'pixelated') {
+              bgColor = '#f97316'; // orange-500
+              text = '⚠';
+            } else if (ann.quality_status === 'small_object') {
+              bgColor = '#ef4444'; // red-500
+              text = '⚠';
+            }
+            
+            return { bgColor, text };
+          };
+          
+          const qualityIndicator = getQualityIndicator();
+
           return (
             <div
               key={ann.id}
@@ -1344,14 +1387,28 @@ function AnnotationCanvas({
               }}
             >
               {showLabels && (
-                <div
-                  className="absolute left-0 px-1.5 py-0.5 text-xs font-medium text-white whitespace-nowrap"
-                  style={{
-                    backgroundColor: ann.class_color,
-                    top: -24,
-                  }}
-                >
-                  {ann.class_name}
+                <div className="absolute left-0 top-0 flex items-center gap-1" style={{ top: -24 }}>
+                  {/* Class label */}
+                  <div
+                    className="px-1.5 py-0.5 text-xs font-medium text-white whitespace-nowrap"
+                    style={{
+                      backgroundColor: ann.class_color,
+                    }}
+                  >
+                    {ann.class_name}
+                  </div>
+                  {/* Quality warning badge */}
+                  {qualityIndicator && (
+                    <div
+                      className="px-1.5 py-0.5 text-xs font-bold text-white whitespace-nowrap"
+                      style={{
+                        backgroundColor: qualityIndicator.bgColor,
+                      }}
+                      title={`Quality issue: ${ann.quality_status.replace('_', ' ')}`}
+                    >
+                      {qualityIndicator.text}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

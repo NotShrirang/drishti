@@ -30,7 +30,7 @@ export const useAnnotationStore = create((set, get) => ({
   lastActivityAt: null, // Last activity timestamp (for pause detection)
 
   // Load batch with images
-  loadBatch: async (batchId) => {
+  loadBatch: async (batchId, startImageId = null) => {
     set({ isLoading: true });
     try {
       // Fetch batch info
@@ -59,9 +59,10 @@ export const useAnnotationStore = create((set, get) => ({
         isLoading: false,
       });
 
-      // Load first image
+      // Load specific image if provided, otherwise load first image
       if (allImages.length > 0) {
-        await get().loadImage(allImages[0].id);
+        const imageIdToLoad = startImageId || allImages[0].id;
+        await get().loadImage(imageIdToLoad);
       }
     } catch (error) {
       console.error('Failed to load batch:', error);

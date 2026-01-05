@@ -6,6 +6,7 @@ import {
   usersAPI,
   assignmentsAPI,
   imagesAPI,
+  annotationsAPI,
 } from "../services/api";
 import { AuthImage } from "../hooks/useAuthImage.jsx";
 import Plot from "react-plotly.js";
@@ -41,6 +42,10 @@ import {
   AlertTriangle,
   BarChart3,
   PieChart,
+  Shield,
+  ShieldAlert,
+  Scan,
+  ShieldAlertIcon,
 } from "lucide-react";
 
 export default function BatchDetail() {
@@ -66,6 +71,66 @@ export default function BatchDetail() {
   const [annotators, setAnnotators] = useState([]); // list of annotators
   const [selectedImages, setSelectedImages] = useState([]); // array of selected image IDs
   const [isDeletingImages, setIsDeletingImages] = useState(false);
+
+  // Validation state
+  const [showValidationModal, setShowValidationModal] = useState(false);
+  const [isValidating, setIsValidating] = useState(false);
+  const [validationResults, setValidationResults] = useState(null);
+  const [qualityFilter, setQualityFilter] = useState("all"); // all, issues, okay
+
+  // Background validation state
+  const [isValidatingBackground, setIsValidatingBackground] = useState(false);
+  const [validationProgress, setValidationProgress] = useState({
+    current: 0,
+    total: 0,
+    currentImage: "",
+    issuesFound: 0,
+  });
+  const [liveIssues, setLiveIssues] = useState([]);
+  const [validationParams, setValidationParams] = useState(null);
+  const [validationImageIds, setValidationImageIds] = useState([]);
+  const [isResumedValidation, setIsResumedValidation] = useState(false);
+
+  // Annotator QA stats
+  const [annotatorQAStats, setAnnotatorQAStats] = useState([]);
+  const [isLoadingAnnotatorQA, setIsLoadingAnnotatorQA] = useState(false);
+
+  // Ref to track if validation should be cancelled
+  const validationCancelledRef = useRef(false);
+
+  // Restore validation state on mount
+  useEffect(() => {
+    const savedValidation = localStorage.getItem(`validation_${id}`);
+    if (savedValidation) {
+      try {
+        const validation = JSON.parse(savedValidation);
+        const now = Date.now();
+        // Only restore if validation started less than 1 hour ago
+        if (validation.startTime && now - validation.startTime < 3600000) {
+          setValidationProgress(validation.progress);
+          setLiveIssues(validation.liveIssues || []);
+          setValidationParams(validation.params);
+          setValidationImageIds(validation.imageIds || []);
+          setIsValidatingBackground(true);
+          setIsResumedValidation(true);
+
+          // Resume validation
+          resumeValidation(
+            validation.imageIds,
+            validation.progress.current,
+            validation.params,
+            validation.liveIssues || []
+          );
+        } else {
+          // Clear old validation state
+          localStorage.removeItem(`validation_${id}`);
+        }
+      } catch (error) {
+        console.error("Failed to restore validation state:", error);
+        localStorage.removeItem(`validation_${id}`);
+      }
+    }
+  }, [id]);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -159,6 +224,7 @@ export default function BatchDetail() {
     annotationCountFilter,
     classFilter,
     annotatorFilter,
+    qualityFilter,
   ]);
 
   const loadMoreImages = useCallback(() => {
@@ -202,6 +268,150 @@ export default function BatchDetail() {
       loadBatchData();
     } catch (error) {
       console.error("Failed to mark as completed:", error);
+    }
+  };
+
+  const loadAnnotatorQAStats = async () => {
+    setIsLoadingAnnotatorQA(true);
+    try {
+      const response = await batchesAPI.getAnnotatorQAStats(id);
+      setAnnotatorQAStats(response.data.annotator_stats || []);
+    } catch (error) {
+      console.error("Failed to load annotator QA stats:", error);
+    } finally {
+      setIsLoadingAnnotatorQA(false);
+    }
+  };
+
+  // Load annotator QA stats when stats tab is active and there are QA issues
+  useEffect(() => {
+    if (activeTab === "stats" && stats?.quality_stats?.total_issues > 0) {
+      loadAnnotatorQAStats();
+    }
+  }, [activeTab, stats?.quality_stats?.total_issues]);
+
+  const saveValidationState = (imageIds, progress, params, issues) => {
+    const validationState = {
+      imageIds,
+      progress,
+      params,
+      liveIssues: issues,
+      startTime: Date.now(),
+    };
+    localStorage.setItem(`validation_${id}`, JSON.stringify(validationState));
+  };
+
+  const clearValidationState = () => {
+    localStorage.removeItem(`validation_${id}`);
+  };
+
+  const resumeValidation = async (
+    imageIds,
+    startFrom,
+    params,
+    existingIssues
+  ) => {
+    validationCancelledRef.current = false;
+
+    try {
+      let currentIssues = [...existingIssues];
+
+      // Continue from where we left off
+      for (let i = startFrom; i < imageIds.length; i++) {
+        // Check if cancelled
+        if (validationCancelledRef.current) {
+          console.log("Validation cancelled by user");
+          return;
+        }
+
+        const imageId = imageIds[i];
+
+        const response = await batchesAPI.validateImageAnnotations(id, {
+          image_id: imageId,
+          ...params,
+        });
+
+        // Check again if cancelled (in case it was cancelled during API call)
+        if (validationCancelledRef.current) {
+          console.log("Validation cancelled during API call");
+          return;
+        }
+
+        const newProgress = {
+          current: i + 1,
+          total: imageIds.length,
+          currentImage: response.data.image_filename || "",
+          issuesFound:
+            currentIssues.length +
+            (response.data.annotations_with_issues?.length || 0),
+        };
+
+        setValidationProgress(newProgress);
+
+        // Add any new issues to live issues
+        if (response.data.annotations_with_issues?.length > 0) {
+          currentIssues = [
+            ...currentIssues,
+            ...response.data.annotations_with_issues,
+          ];
+          setLiveIssues(currentIssues);
+        }
+
+        // Save progress after each image (only if not cancelled)
+        if (!validationCancelledRef.current) {
+          saveValidationState(imageIds, newProgress, params, currentIssues);
+        }
+      }
+
+      // Validation complete (only if not cancelled)
+      if (!validationCancelledRef.current) {
+        clearValidationState();
+        setIsResumedValidation(false);
+        await loadBatchData();
+      }
+    } catch (error) {
+      console.error("Validation failed:", error);
+      // Clear state on error
+      clearValidationState();
+    } finally {
+      setIsValidatingBackground(false);
+      setIsResumedValidation(false);
+    }
+  };
+
+  const handleStartBackgroundValidation = async (params) => {
+    setIsValidatingBackground(true);
+    setLiveIssues([]);
+    setShowValidationModal(false);
+    setValidationParams(params);
+    setIsResumedValidation(false);
+
+    try {
+      // First, fetch ALL image IDs from the batch (not just loaded ones)
+      const imageIdsResponse = await batchesAPI.getAllImageIds(id);
+      const imageIds = imageIdsResponse.data.image_ids;
+      const total = imageIdsResponse.data.total;
+
+      setValidationImageIds(imageIds);
+
+      const initialProgress = {
+        current: 0,
+        total,
+        currentImage: "",
+        issuesFound: 0,
+      };
+
+      setValidationProgress(initialProgress);
+
+      // Save initial state
+      saveValidationState(imageIds, initialProgress, params, []);
+
+      // Start validation
+      await resumeValidation(imageIds, 0, params, []);
+    } catch (error) {
+      console.error("Background validation failed:", error);
+      clearValidationState();
+      setIsValidatingBackground(false);
     }
   };
 
@@ -365,6 +575,11 @@ export default function BatchDetail() {
       }
     }
 
+    // Quality filter
+    if (qualityFilter === "issues" && (img.quality_issues || 0) === 0)
+      return false;
+    if (qualityFilter === "okay" && (img.quality_issues || 0) > 0) return false;
+
     return true;
   });
 
@@ -494,6 +709,17 @@ export default function BatchDetail() {
                 </>
               )}
 
+              {hasAdminAccess() && (
+                <button
+                  onClick={() => setShowValidationModal(true)}
+                  className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg font-medium transition-colors"
+                  title="Validate Annotations"
+                >
+                  <ShieldAlertIcon className="w-4 h-4" />
+                  Validate
+                </button>
+              )}
+
               {hasAdminAccess() && batch.status !== "completed" && (
                 <button
                   onClick={handleMarkCompleted}
@@ -544,6 +770,16 @@ export default function BatchDetail() {
                 </>
               )}
 
+              {hasAdminAccess() && (
+                <button
+                  onClick={() => setShowValidationModal(true)}
+                  className="flex flex-col items-center justify-center gap-1 bg-indigo-50 text-indigo-700 px-2 py-3 rounded-xl text-xs font-medium border border-indigo-100"
+                >
+                  <ShieldAlertIcon className="w-5 h-5 mb-0.5" />
+                  Validate
+                </button>
+              )}
+
               {hasAdminAccess() && batch.status !== "completed" && (
                 <button
                   onClick={handleMarkCompleted}
@@ -568,6 +804,103 @@ export default function BatchDetail() {
         </div>
       </div>
 
+      {/* Background Validation Progress */}
+      {isValidatingBackground && (
+        <div className="mb-6 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <Loader2 className="w-5 h-5 text-indigo-600 animate-spin" />
+                <span className="font-semibold text-slate-900">
+                  Validating Annotations
+                </span>
+                {isResumedValidation && (
+                  <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full font-medium">
+                    Resumed
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-medium text-slate-600">
+                  {validationProgress.current} / {validationProgress.total}
+                </span>
+                <button
+                  onClick={() => {
+                    validationCancelledRef.current = true;
+                    setIsValidatingBackground(false);
+                    setIsResumedValidation(false);
+                    clearValidationState();
+                  }}
+                  className="text-xs text-red-600 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded transition-colors"
+                  title="Cancel validation"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+
+            {/* Progress Bar */}
+            <div className="w-full bg-slate-200 rounded-full h-2.5 mb-3 overflow-hidden">
+              <div
+                className="h-full bg-indigo-600 transition-all duration-300 ease-out"
+                style={{
+                  width: `${
+                    (validationProgress.current / validationProgress.total) *
+                    100
+                  }%`,
+                }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span className="truncate">
+                {validationProgress.currentImage &&
+                  `Processing: ${validationProgress.currentImage}`}
+              </span>
+              <span className="ml-2 flex-shrink-0">
+                {validationProgress.issuesFound > 0 && (
+                  <span className="text-amber-600 font-medium">
+                    {validationProgress.issuesFound} issue
+                    {validationProgress.issuesFound !== 1 ? "s" : ""} found
+                  </span>
+                )}
+              </span>
+            </div>
+
+            {/* Live Issues */}
+            {liveIssues.length > 0 && (
+              <div className="mt-4 pt-4 border-t border-slate-200">
+                <div className="text-xs font-medium text-slate-700 mb-2">
+                  Recent Issues:
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-32 overflow-y-auto">
+                  {liveIssues
+                    .slice(-6)
+                    .reverse()
+                    .map((issue, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center gap-2 text-xs bg-amber-50 border border-amber-200 rounded px-2 py-1.5"
+                      >
+                        <AlertTriangle className="w-3 h-3 text-amber-600 flex-shrink-0" />
+                        <div className="truncate">
+                          <span className="font-medium">
+                            {issue.image_filename}
+                          </span>
+                          <span className="text-slate-600">
+                            {" "}
+                            • {issue.class_name}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Processing Status Banner */}
       {isProcessing && (
         <ProcessingStatusBanner
@@ -578,12 +911,65 @@ export default function BatchDetail() {
         />
       )}
 
+      {/* QA Issues Alert Banner */}
+      {stats?.quality_stats && stats.quality_stats.total_issues > 0 && (
+        <div className="mb-6 bg-gradient-to-r from-amber-50 to-red-50 border-2 border-amber-200 rounded-xl p-4 shadow-sm">
+          <div className="flex items-start gap-4">
+            <div className="flex-shrink-0">
+              <div className="p-3 bg-amber-500 rounded-xl">
+                <ShieldAlert className="w-6 h-6 text-white" />
+              </div>
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-lg font-bold text-amber-900">
+                  Quality Issues Detected
+                </h3>
+                <span className="px-3 py-1 bg-red-100 text-red-700 rounded-full text-sm font-bold">
+                  {stats.quality_stats.total_issues} issues
+                </span>
+              </div>
+              <p className="text-sm text-amber-800 mb-3">
+                {stats.quality_stats.issue_rate}% of annotations have quality
+                issues. Review and verify these annotations.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                {stats.quality_stats.blurry > 0 && (
+                  <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-100 rounded-lg">
+                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                    <span className="text-sm font-medium text-amber-800">
+                      {stats.quality_stats.blurry} Blurry
+                    </span>
+                  </div>
+                )}
+                {stats.quality_stats.pixelated > 0 && (
+                  <div className="flex items-center gap-2 px-3 py-1.5 bg-orange-100 rounded-lg">
+                    <span className="w-2 h-2 rounded-full bg-orange-500" />
+                    <span className="text-sm font-medium text-orange-800">
+                      {stats.quality_stats.pixelated} Pixelated
+                    </span>
+                  </div>
+                )}
+                {stats.quality_stats.small_object > 0 && (
+                  <div className="flex items-center gap-2 px-3 py-1.5 bg-red-100 rounded-lg">
+                    <span className="w-2 h-2 rounded-full bg-red-500" />
+                    <span className="text-sm font-medium text-red-800">
+                      {stats.quality_stats.small_object} Small Objects
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Stats Section */}
       {stats && (
         <div className="mb-6">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             {/* Total Images Card */}
-            <div className="bg-white rounded-lg shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden border-l-4 border-slate-400">
+            <div className="bg-white rounded-lg border-2 transition-all duration-200 overflow-hidden border-l-4 border-slate-400">
               <div className="flex items-center p-4">
                 <div className="flex-shrink-0">
                   <div className="w-12 h-12 bg-slate-600 rounded-full flex items-center justify-center">
@@ -595,7 +981,7 @@ export default function BatchDetail() {
                     {stats?.user_counts?.total_images ?? batch.total_images}
                   </p>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {hasAdminAccess() ? "Total Images" : "Assigned"}
+                    {hasAdminAccess() ? "Total" : "Assigned"}
                   </p>
                 </div>
               </div>
@@ -647,7 +1033,7 @@ export default function BatchDetail() {
               ({ key, label, iconBg, borderColor, bgColor, icon: Icon }) => (
                 <div
                   key={key}
-                  className={`${bgColor} rounded-lg shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden border-l-4 ${borderColor}`}
+                  className={`flex items-center ${bgColor} rounded-lg border-2 transition-all duration-200 overflow-hidden border-l-4 ${borderColor}`}
                 >
                   <div className="flex items-center p-4">
                     <div className="flex-shrink-0">
@@ -703,6 +1089,24 @@ export default function BatchDetail() {
               </span>
             </div>
           </button>
+          {stats?.quality_stats?.total_issues > 0 && (
+            <button
+              onClick={() => setActiveTab("qa-issues")}
+              className={`flex-1 md:flex-none md:px-8 py-4 font-semibold text-sm md:text-base transition-all relative ${
+                activeTab === "qa-issues"
+                  ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/50"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+              }`}
+            >
+              <div className="flex items-center justify-center gap-2">
+                <ShieldAlert className="w-5 h-5" />
+                <span>QA Issues</span>
+                <span className="ml-1 px-2 py-0.5 bg-red-100 text-red-700 rounded-full text-xs font-bold">
+                  {stats.quality_stats.total_issues}
+                </span>
+              </div>
+            </button>
+          )}
         </div>
       </div>
 
@@ -715,7 +1119,149 @@ export default function BatchDetail() {
               classDistribution={stats.class_distribution}
             />
           )}
+
+          {/* Annotator QA Stats */}
+          {(hasAdminAccess() || isMLEngineer()) &&
+            stats?.quality_stats?.total_issues > 0 && (
+              <div className="mt-8">
+                <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-indigo-600" />
+                  Annotator QA Performance
+                </h3>
+
+                {isLoadingAnnotatorQA ? (
+                  <div className="flex items-center justify-center py-8">
+                    <Loader2 className="w-6 h-6 text-slate-400 animate-spin" />
+                  </div>
+                ) : annotatorQAStats.length === 0 ? (
+                  <p className="text-slate-500 text-center py-4">
+                    No annotator stats available
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="bg-slate-50 border-y border-slate-200">
+                          <th className="text-left py-3 px-4 font-semibold text-slate-700">
+                            Annotator
+                          </th>
+                          <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                            Images
+                          </th>
+                          <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                            Annotations
+                          </th>
+                          <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                            <span className="text-emerald-600">Okay</span>
+                          </th>
+                          <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                            <span className="text-amber-600">Blurry</span>
+                          </th>
+                          <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                            <span className="text-orange-600">Pixelated</span>
+                          </th>
+                          <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                            <span className="text-red-600">Small</span>
+                          </th>
+                          <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                            Total Issues
+                          </th>
+                          <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                            Error Rate
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {annotatorQAStats.map((stat) => (
+                          <tr
+                            key={stat.annotator_id}
+                            className="border-b border-slate-100 hover:bg-slate-50"
+                          >
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-2">
+                                <div className="w-8 h-8 bg-slate-200 rounded-full flex items-center justify-center">
+                                  <User className="w-4 h-4 text-slate-600" />
+                                </div>
+                                <span className="font-medium text-slate-800">
+                                  {stat.annotator_name}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="text-center py-3 px-4 text-slate-600">
+                              {stat.images_count}
+                            </td>
+                            <td className="text-center py-3 px-4 font-medium text-slate-800">
+                              {stat.total_annotations}
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              <span className="text-emerald-600 font-medium">
+                                {stat.okay}
+                              </span>
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              {stat.blurry > 0 ? (
+                                <span className="px-2 py-0.5 bg-amber-100 text-amber-700 rounded-full text-xs font-medium">
+                                  {stat.blurry}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">0</span>
+                              )}
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              {stat.pixelated > 0 ? (
+                                <span className="px-2 py-0.5 bg-orange-100 text-orange-700 rounded-full text-xs font-medium">
+                                  {stat.pixelated}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">0</span>
+                              )}
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              {stat.small_object > 0 ? (
+                                <span className="px-2 py-0.5 bg-red-100 text-red-700 rounded-full text-xs font-medium">
+                                  {stat.small_object}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">0</span>
+                              )}
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              {stat.issues > 0 ? (
+                                <span className="font-bold text-red-600">
+                                  {stat.issues}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">0</span>
+                              )}
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              <div
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold ${
+                                  stat.error_rate === 0
+                                    ? "bg-emerald-100 text-emerald-700"
+                                    : stat.error_rate < 5
+                                    ? "bg-yellow-100 text-yellow-700"
+                                    : stat.error_rate < 15
+                                    ? "bg-orange-100 text-orange-700"
+                                    : "bg-red-100 text-red-700"
+                                }`}
+                              >
+                                {stat.error_rate}%
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
         </div>
+      )}
+
+      {activeTab === "qa-issues" && (
+        <QAIssuesTab batchId={batch.id} onIssueUpdated={loadBatchData} />
       )}
 
       {activeTab === "images" && (
@@ -732,6 +1278,7 @@ export default function BatchDetail() {
                       statusFilter !== "all" ||
                       annotationCountFilter !== "all" ||
                       annotatorFilter !== "all" ||
+                      qualityFilter !== "all" ||
                       classFilter.length > 0) && (
                       <span className="flex items-center justify-center w-5 h-5 bg-blue-600 text-white rounded-full text-[10px] ml-1">
                         !
@@ -808,6 +1355,20 @@ export default function BatchDetail() {
                         <option value="6-10">6-10 Boxes</option>
                         <option value="11-20">11-20 Boxes</option>
                         <option value="21+">21+ Boxes</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
+                        Quality
+                      </label>
+                      <select
+                        value={qualityFilter}
+                        onChange={(e) => setQualityFilter(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="all">All Quality</option>
+                        <option value="issues">Has Issues ⚠️</option>
+                        <option value="okay">No Issues ✓</option>
                       </select>
                     </div>
                     {/* Class Filter */}
@@ -935,12 +1496,27 @@ export default function BatchDetail() {
                           <option value="21+">21+</option>
                         </select>
                       </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                          Quality
+                        </label>
+                        <select
+                          value={qualityFilter}
+                          onChange={(e) => setQualityFilter(e.target.value)}
+                          className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
+                        >
+                          <option value="all">All</option>
+                          <option value="issues">Has Issues ⚠️</option>
+                          <option value="okay">No Issues ✓</option>
+                        </select>
+                      </div>
                     </div>
 
                     {(imageFilter !== "all" ||
                       statusFilter !== "all" ||
                       annotationCountFilter !== "all" ||
                       annotatorFilter !== "all" ||
+                      qualityFilter !== "all" ||
                       classFilter.length > 0) && (
                       <button
                         onClick={() => {
@@ -948,6 +1524,7 @@ export default function BatchDetail() {
                           setStatusFilter("all");
                           setAnnotationCountFilter("all");
                           setAnnotatorFilter("all");
+                          setQualityFilter("all");
                           setClassFilter([]);
                         }}
                         className="text-sm text-red-600 font-medium hover:text-red-700"
@@ -1020,6 +1597,7 @@ export default function BatchDetail() {
                   statusFilter !== "all" ||
                   annotationCountFilter !== "all" ||
                   annotatorFilter !== "all" ||
+                  qualityFilter !== "all" ||
                   classFilter.length > 0) && (
                   <button
                     onClick={() => {
@@ -1027,6 +1605,7 @@ export default function BatchDetail() {
                       setStatusFilter("all");
                       setAnnotationCountFilter("all");
                       setAnnotatorFilter("all");
+                      setQualityFilter("all");
                       setClassFilter([]);
                     }}
                     className="text-xs text-red-500 font-medium"
@@ -1153,6 +1732,19 @@ export default function BatchDetail() {
                           <div className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-blue-600 text-white">
                             <User className="w-3 h-3" />
                             {image.assigned_to_name}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Quality Issues Badge - Bottom Right */}
+                      {image.quality_issues > 0 && (
+                        <div className="absolute bottom-2 right-2">
+                          <div
+                            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-amber-500 text-white"
+                            title={`${image.quality_issues} quality issue(s)`}
+                          >
+                            <ShieldAlert className="w-3 h-3" />
+                            {image.quality_issues}
                           </div>
                         </div>
                       )}
@@ -1323,6 +1915,19 @@ export default function BatchDetail() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Annotation Validation Modal */}
+      {showValidationModal && (
+        <ValidationModal
+          batchId={batch.id}
+          onClose={() => setShowValidationModal(false)}
+          onComplete={(results) => {
+            setValidationResults(results);
+            loadBatchData();
+          }}
+          onStartBackground={handleStartBackgroundValidation}
+        />
       )}
     </div>
   );
@@ -2369,6 +2974,881 @@ function ProcessingStatusBanner({
           ></div>
         </div>
       )}
+    </div>
+  );
+}
+
+// QA Issues Tab Component
+function QAIssuesTab({ batchId, onIssueUpdated }) {
+  const { hasAdminAccess } = useAuthStore();
+  const [issues, setIssues] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState("all"); // all, blurry, pixelated, small_object
+  const [suppressedFilter, setSuppressedFilter] = useState("all"); // all, true, false
+  const [selectedIssue, setSelectedIssue] = useState(null);
+  const [showSuppressModal, setShowSuppressModal] = useState(false);
+
+  useEffect(() => {
+    loadIssues();
+  }, [batchId, statusFilter, suppressedFilter]);
+
+  const loadIssues = async () => {
+    try {
+      setIsLoading(true);
+      const params = {};
+      if (statusFilter !== "all") params.status = statusFilter;
+      if (suppressedFilter !== "all") params.suppressed = suppressedFilter;
+
+      const response = await batchesAPI.getQualityIssues(batchId, params);
+      setIssues(response.data.annotations);
+    } catch (error) {
+      console.error("Failed to load QA issues:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSuppressIssue = async (annotation, suppress, note = "") => {
+    try {
+      await annotationsAPI.suppressIssue(annotation.id, { suppress, note });
+      loadIssues();
+      onIssueUpdated();
+      setShowSuppressModal(false);
+      setSelectedIssue(null);
+    } catch (error) {
+      console.error("Failed to suppress issue:", error);
+      alert("Failed to update issue status");
+    }
+  };
+
+  const getStatusColor = (status) => {
+    switch (status) {
+      case "blurry":
+        return "bg-amber-100 text-amber-800 border-amber-200";
+      case "pixelated":
+        return "bg-orange-100 text-orange-800 border-orange-200";
+      case "small_object":
+        return "bg-red-100 text-red-800 border-red-200";
+      default:
+        return "bg-slate-100 text-slate-800 border-slate-200";
+    }
+  };
+
+  const getStatusLabel = (status) => {
+    return status.replace("_", " ").replace(/\b\w/g, (l) => l.toUpperCase());
+  };
+
+  if (isLoading) {
+    return (
+      <div className="bg-white rounded-b-xl border-x border-b border-slate-200 shadow-sm p-12 flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white rounded-b-xl border-x border-b border-slate-200 shadow-sm">
+      <div className="p-4 md:p-6">
+        {/* Filters */}
+        <div className="mb-6 flex flex-wrap gap-4 items-center">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1.5">
+              Issue Type
+            </label>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
+            >
+              <option value="all">All Types</option>
+              <option value="blurry">Blurry</option>
+              <option value="pixelated">Pixelated</option>
+              <option value="small_object">Small Object</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1.5">
+              Status
+            </label>
+            <select
+              value={suppressedFilter}
+              onChange={(e) => setSuppressedFilter(e.target.value)}
+              className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
+            >
+              <option value="all">All</option>
+              <option value="false">Active</option>
+              <option value="true">Suppressed</option>
+            </select>
+          </div>
+          <div className="ml-auto text-sm text-slate-600">
+            <span className="font-bold">{issues.length}</span> issue(s) found
+          </div>
+        </div>
+
+        {/* Issues List */}
+        {issues.length === 0 ? (
+          <div className="text-center py-12">
+            <ShieldAlert className="w-16 h-16 text-slate-300 mx-auto mb-4" />
+            <p className="text-slate-500 text-lg">No quality issues found</p>
+            <p className="text-slate-400 text-sm mt-2">
+              {suppressedFilter === "all"
+                ? "All annotations passed quality validation"
+                : "Try adjusting the filters"}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {issues.map((annotation) => (
+              <div
+                key={annotation.id}
+                className={`p-4 border-2 rounded-lg transition-all ${
+                  annotation.quality_issue_suppressed
+                    ? "bg-slate-50 border-slate-200 opacity-60"
+                    : "bg-white border-slate-200 hover:border-slate-300"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-3 mb-2">
+                      <span
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${getStatusColor(
+                          annotation.quality_status
+                        )}`}
+                      >
+                        {getStatusLabel(annotation.quality_status)}
+                      </span>
+                      <span className="text-sm font-medium text-slate-700">
+                        {annotation.image_filename}
+                      </span>
+                      <span
+                        className="px-2 py-0.5 rounded text-xs font-medium"
+                        style={{
+                          backgroundColor: `${annotation.class_color}20`,
+                          color: annotation.class_color,
+                          border: `1px solid ${annotation.class_color}40`,
+                        }}
+                      >
+                        {annotation.class_name}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 space-y-1">
+                      <div>
+                        Quality Score: {annotation.quality_score.toFixed(2)} |
+                        Size:{" "}
+                        {(annotation.width * annotation.height * 100).toFixed(
+                          6
+                        )}
+                        % of frame
+                      </div>
+                      {annotation.quality_issue_suppressed && (
+                        <div className="flex items-center gap-2 mt-2 p-2 bg-slate-100 rounded">
+                          <CheckCircle className="w-4 h-4 text-slate-600" />
+                          <span className="text-slate-700 font-medium">
+                            Suppressed by{" "}
+                            {annotation.quality_suppressed_by_name}
+                          </span>
+                          <span className="text-slate-500">
+                            on{" "}
+                            {new Date(
+                              annotation.quality_suppressed_at
+                            ).toLocaleDateString()}
+                          </span>
+                          {annotation.quality_suppression_note && (
+                            <span className="text-slate-600 italic">
+                              - "{annotation.quality_suppression_note}"
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  {hasAdminAccess() && (
+                    <div className="flex gap-2">
+                      <Link
+                        to={`/annotate/${batchId}/${annotation.image}`}
+                        className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+                      >
+                        View
+                      </Link>
+                      {!annotation.quality_issue_suppressed ? (
+                        <button
+                          onClick={() => {
+                            setSelectedIssue(annotation);
+                            setShowSuppressModal(true);
+                          }}
+                          className="px-3 py-1.5 text-sm bg-slate-600 hover:bg-slate-700 text-white rounded-lg transition-colors"
+                        >
+                          Suppress
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleSuppressIssue(annotation, false)}
+                          className="px-3 py-1.5 text-sm bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-colors"
+                        >
+                          Unsuppress
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Suppress Modal */}
+      {showSuppressModal && selectedIssue && (
+        <SuppressIssueModal
+          annotation={selectedIssue}
+          onConfirm={(note) => handleSuppressIssue(selectedIssue, true, note)}
+          onClose={() => {
+            setShowSuppressModal(false);
+            setSelectedIssue(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// Suppress Issue Modal
+function SuppressIssueModal({ annotation, onConfirm, onClose }) {
+  const [note, setNote] = useState("");
+
+  return (
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg">
+        <div className="p-6 border-b border-slate-200">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-slate-800">
+                Suppress Quality Issue
+              </h2>
+              <p className="text-sm text-slate-500 mt-1">
+                Mark this issue as reviewed and acceptable
+              </p>
+            </div>
+            <button
+              onClick={onClose}
+              className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="p-6">
+          <div className="mb-4 p-4 bg-slate-50 rounded-lg">
+            <div className="text-sm text-slate-700 space-y-2">
+              <div>
+                <span className="font-medium">Image:</span>{" "}
+                {annotation.image_filename}
+              </div>
+              <div>
+                <span className="font-medium">Class:</span>{" "}
+                {annotation.class_name}
+              </div>
+              <div>
+                <span className="font-medium">Issue:</span>{" "}
+                {annotation.quality_status.replace("_", " ")}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-2">
+              Note (optional)
+            </label>
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Why are you suppressing this issue? (e.g., 'Acceptable quality for this use case')"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 resize-none"
+              rows={3}
+            />
+          </div>
+        </div>
+
+        <div className="p-6 border-t border-slate-200 bg-slate-50 flex gap-3">
+          <button
+            onClick={onClose}
+            className="flex-1 px-4 py-2.5 border-2 border-slate-300 rounded-lg hover:bg-white font-medium text-slate-700 transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={() => onConfirm(note)}
+            className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors"
+          >
+            Suppress Issue
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Annotation Validation Modal
+function ValidationModal({ batchId, onClose, onComplete, onStartBackground }) {
+  const [isValidating, setIsValidating] = useState(false);
+  const [results, setResults] = useState(null);
+  const [error, setError] = useState(null);
+  const [batch, setBatch] = useState(null);
+  const [classLabels, setClassLabels] = useState([]);
+
+  // Validation parameters
+  const [blurThreshold, setBlurThreshold] = useState(50);
+  const [pixelationThreshold, setPixelationThreshold] = useState(8);
+  const [minAreaPercent, setMinAreaPercent] = useState(0.2);
+  const [usePerClassThresholds, setUsePerClassThresholds] = useState(false);
+  const [classThresholds, setClassThresholds] = useState({});
+
+  useEffect(() => {
+    loadBatchData();
+  }, [batchId]);
+
+  const loadBatchData = async () => {
+    try {
+      const response = await batchesAPI.getById(batchId);
+      setBatch(response.data);
+      setClassLabels(response.data.class_labels || []);
+
+      // Initialize class thresholds with default value
+      const initialThresholds = {};
+      (response.data.class_labels || []).forEach((label) => {
+        initialThresholds[label.class_id] = 0.2;
+      });
+      setClassThresholds(initialThresholds);
+    } catch (err) {
+      console.error("Failed to load batch:", err);
+    }
+  };
+
+  const getValidationPayload = () => {
+    const payload = {
+      blur_threshold: blurThreshold,
+      pixelation_threshold: pixelationThreshold,
+      min_area_ratio: minAreaPercent / 100, // Convert percentage to ratio
+    };
+
+    // Add per-class thresholds if enabled
+    if (usePerClassThresholds) {
+      const classThresholdsRatio = {};
+      Object.keys(classThresholds).forEach((classId) => {
+        classThresholdsRatio[classId] = classThresholds[classId] / 100;
+      });
+      payload.class_thresholds = classThresholdsRatio;
+    }
+
+    return payload;
+  };
+
+  const handleValidate = async () => {
+    setIsValidating(true);
+    setError(null);
+
+    try {
+      const response = await batchesAPI.validateAnnotations(
+        batchId,
+        getValidationPayload()
+      );
+
+      setResults(response.data);
+      onComplete(response.data);
+    } catch (err) {
+      console.error("Validation failed:", err);
+      setError(
+        err.response?.data?.error || "Validation failed. Please try again."
+      );
+    } finally {
+      setIsValidating(false);
+    }
+  };
+
+  const handleStartBackground = () => {
+    if (onStartBackground) {
+      onStartBackground(getValidationPayload());
+    }
+  };
+
+  const getStatusColor = (status) => {
+    switch (status) {
+      case "okay":
+        return "bg-emerald-500";
+      case "blurry":
+        return "bg-amber-500";
+      case "pixelated":
+        return "bg-orange-500";
+      case "small_object":
+        return "bg-red-500";
+      default:
+        return "bg-slate-400";
+    }
+  };
+
+  const getStatusLabel = (status) => {
+    switch (status) {
+      case "okay":
+        return "Okay";
+      case "blurry":
+        return "Blurry";
+      case "pixelated":
+        return "Pixelated";
+      case "small_object":
+        return "Small Object";
+      case "unknown":
+        return "Unknown";
+      default:
+        return status;
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col">
+        {/* Header */}
+        <div className="p-6 border-b border-slate-200 bg-gradient-to-r from-indigo-50 to-violet-50">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-indigo-600 rounded-xl">
+                <ShieldAlertIcon className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <h2 className="text-xl font-bold text-slate-800">
+                  Validate Annotations
+                </h2>
+                <p className="text-sm text-slate-500 mt-0.5">
+                  Check for blurry, pixelated, or small bounding boxes
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              className="p-2 hover:bg-white/80 rounded-lg transition-colors"
+            >
+              <X className="w-5 h-5 text-slate-600" />
+            </button>
+          </div>
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {!results ? (
+            <>
+              {/* Validation Parameters */}
+              <div className="space-y-4 mb-6">
+                <h3 className="font-semibold text-slate-700 text-sm uppercase tracking-wider">
+                  Validation Thresholds
+                </h3>
+
+                <div className="bg-slate-50 rounded-xl p-4 space-y-4">
+                  <div>
+                    <label className="flex items-center justify-between text-sm text-slate-600 mb-2">
+                      <span>Blur Threshold (Laplacian variance)</span>
+                      <input
+                        type="number"
+                        min="10"
+                        max="200"
+                        value={blurThreshold}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (val >= 10 && val <= 200) setBlurThreshold(val);
+                        }}
+                        className="w-20 px-2 py-1 text-xs font-mono border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </label>
+                    <input
+                      type="range"
+                      min="10"
+                      max="200"
+                      value={blurThreshold}
+                      onChange={(e) => setBlurThreshold(Number(e.target.value))}
+                      className="w-full"
+                    />
+                    <p className="text-xs text-slate-400 mt-1">
+                      Lower value = stricter (more detections). Boxes with blur
+                      score below this are marked blurry. Default: 50
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="flex items-center justify-between text-sm text-slate-600 mb-2">
+                      <span>Pixelation Threshold (Edge density)</span>
+                      <input
+                        type="number"
+                        min="2"
+                        max="30"
+                        value={pixelationThreshold}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (val >= 2 && val <= 30)
+                            setPixelationThreshold(val);
+                        }}
+                        className="w-20 px-2 py-1 text-xs font-mono border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </label>
+                    <input
+                      type="range"
+                      min="2"
+                      max="30"
+                      value={pixelationThreshold}
+                      onChange={(e) =>
+                        setPixelationThreshold(Number(e.target.value))
+                      }
+                      className="w-full"
+                    />
+                    <p className="text-xs text-slate-400 mt-1">
+                      Lower value = stricter. Boxes with fewer edges are marked
+                      pixelated. Default: 8
+                    </p>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-3">
+                      <label className="text-sm font-semibold text-slate-700">
+                        Minimum Area Thresholds
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={usePerClassThresholds}
+                          onChange={(e) =>
+                            setUsePerClassThresholds(e.target.checked)
+                          }
+                          className="w-4 h-4 text-blue-600 rounded"
+                        />
+                        <span className="text-xs text-slate-600">
+                          Per-class thresholds
+                        </span>
+                      </label>
+                    </div>
+
+                    {!usePerClassThresholds ? (
+                      <div>
+                        <label className="flex items-center justify-between text-sm text-slate-600 mb-2">
+                          <span>Global Minimum Area (% of frame)</span>
+                          <input
+                            type="number"
+                            min="0.000001"
+                            max="5"
+                            step="0.000001"
+                            value={minAreaPercent}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (val >= 0.000001 && val <= 5)
+                                setMinAreaPercent(val);
+                            }}
+                            className="w-28 px-2 py-1 text-xs font-mono border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </label>
+                        <input
+                          type="range"
+                          min="0.000001"
+                          max="5"
+                          step="0.000001"
+                          value={minAreaPercent}
+                          onChange={(e) =>
+                            setMinAreaPercent(Number(e.target.value))
+                          }
+                          className="w-full"
+                        />
+                        <p className="text-xs text-slate-400 mt-1">
+                          Boxes smaller than this percentage are marked as
+                          "small object". Range: 0.000001% - 5%
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3 max-h-48 overflow-y-auto p-2 bg-slate-50 rounded-lg">
+                        {classLabels.map((label) => (
+                          <div key={label.class_id}>
+                            <div className="flex items-center justify-between mb-1">
+                              <div className="flex items-center gap-2">
+                                <div
+                                  className="w-3 h-3 rounded"
+                                  style={{ backgroundColor: label.color }}
+                                />
+                                <span className="text-sm font-medium text-slate-700">
+                                  {label.name}
+                                </span>
+                              </div>
+                              <input
+                                type="number"
+                                min="0.000001"
+                                max="5"
+                                step="0.000001"
+                                value={classThresholds[label.class_id] || 0.2}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value);
+                                  if (val >= 0.000001 && val <= 5) {
+                                    setClassThresholds({
+                                      ...classThresholds,
+                                      [label.class_id]: val,
+                                    });
+                                  }
+                                }}
+                                className="w-28 px-2 py-1 text-xs font-mono border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              />
+                            </div>
+                            <input
+                              type="range"
+                              min="0.000001"
+                              max="5"
+                              step="0.000001"
+                              value={classThresholds[label.class_id] || 0.2}
+                              onChange={(e) =>
+                                setClassThresholds({
+                                  ...classThresholds,
+                                  [label.class_id]: Number(e.target.value),
+                                })
+                              }
+                              className="w-full"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* What will be checked */}
+              <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4">
+                <h4 className="font-semibold text-indigo-800 mb-3 flex items-center gap-2">
+                  <Shield className="w-4 h-4" />
+                  Validation Checks
+                </h4>
+                <ul className="space-y-2 text-sm text-indigo-700">
+                  <li className="flex items-start gap-2">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mt-1.5 flex-shrink-0" />
+                    <span>
+                      <strong>Blurry:</strong> Uses Laplacian variance to detect
+                      out-of-focus regions
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="w-1.5 h-1.5 rounded-full bg-orange-500 mt-1.5 flex-shrink-0" />
+                    <span>
+                      <strong>Pixelated:</strong> Analyzes edge density to find
+                      blocky/aliased content
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 mt-1.5 flex-shrink-0" />
+                    <span>
+                      <strong>Small Object:</strong> Flags boxes under{" "}
+                      {minAreaPercent.toFixed(6)}% of frame area
+                    </span>
+                  </li>
+                </ul>
+              </div>
+
+              {error && (
+                <div className="mt-4 bg-red-50 border border-red-200 rounded-lg p-3">
+                  <p className="text-sm text-red-700">{error}</p>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {/* Results */}
+              <div className="text-center mb-6">
+                <div className="inline-flex items-center justify-center w-16 h-16 bg-emerald-100 rounded-full mb-4">
+                  <CheckCircle className="w-8 h-8 text-emerald-600" />
+                </div>
+                <h3 className="text-lg font-semibold text-slate-800">
+                  Validation Complete!
+                </h3>
+                <p className="text-sm text-slate-500 mt-1">{results.message}</p>
+              </div>
+
+              {/* Results Summary */}
+              <div className="bg-slate-50 rounded-xl p-4 space-y-3">
+                <h4 className="font-semibold text-slate-700 text-sm uppercase tracking-wider mb-3">
+                  Quality Distribution
+                </h4>
+
+                {Object.entries(results.issues_found || {}).map(
+                  ([status, count]) => (
+                    <div
+                      key={status}
+                      className="flex items-center justify-between"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`w-3 h-3 rounded-full ${getStatusColor(
+                            status
+                          )}`}
+                        />
+                        <span className="text-sm text-slate-700">
+                          {getStatusLabel(status)}
+                        </span>
+                      </div>
+                      <span className="font-semibold text-slate-900">
+                        {count}
+                      </span>
+                    </div>
+                  )
+                )}
+
+                <div className="border-t border-slate-200 pt-3 mt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium text-slate-700">
+                      Total Validated
+                    </span>
+                    <span className="font-bold text-slate-900">
+                      {results.validated_count}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Thresholds Used */}
+              <div className="bg-slate-50 p-4 rounded-lg mt-4">
+                <h4 className="text-sm font-semibold text-slate-700 mb-3">
+                  Thresholds Used
+                </h4>
+                <div className="space-y-2 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Blur Threshold:</span>
+                    <span className="font-mono text-slate-900">
+                      {results.thresholds_used.blur_threshold}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">
+                      Pixelation Threshold:
+                    </span>
+                    <span className="font-mono text-slate-900">
+                      {results.thresholds_used.pixelation_threshold}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">
+                      {results.thresholds_used.class_thresholds &&
+                      Object.keys(results.thresholds_used.class_thresholds)
+                        .length > 0
+                        ? "Default Minimum Area:"
+                        : "Minimum Area:"}
+                    </span>
+                    <span className="font-mono text-slate-900">
+                      {(results.thresholds_used.min_area_ratio * 100).toFixed(
+                        6
+                      )}
+                      %
+                    </span>
+                  </div>
+                  {results.thresholds_used.class_thresholds &&
+                    Object.keys(results.thresholds_used.class_thresholds)
+                      .length > 0 && (
+                      <div className="pt-2 border-t border-slate-200">
+                        <div className="text-xs font-medium text-slate-600 mb-2">
+                          Per-Class Thresholds:
+                        </div>
+                        <div className="space-y-1 pl-2 text-xs">
+                          {Object.entries(
+                            results.thresholds_used.class_thresholds
+                          ).map(([classId, threshold]) => {
+                            const label = classLabels.find(
+                              (l) => l.class_id === parseInt(classId)
+                            );
+                            return (
+                              <div
+                                key={classId}
+                                className="flex justify-between"
+                              >
+                                <span className="text-slate-600">
+                                  {label?.name || `Class ${classId}`}:
+                                </span>
+                                <span className="font-mono text-slate-900">
+                                  {(threshold * 100).toFixed(6)}%
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              {/* Issues Summary */}
+              {(results.issues_found?.blurry > 0 ||
+                results.issues_found?.pixelated > 0 ||
+                results.issues_found?.small_object > 0) && (
+                <div className="mt-4 bg-amber-50 border border-amber-200 rounded-xl p-4">
+                  <div className="flex items-start gap-3">
+                    <ShieldAlert className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <h4 className="font-semibold text-amber-800">
+                        Issues Found
+                      </h4>
+                      <p className="text-sm text-amber-700 mt-1">
+                        {(results.issues_found?.blurry || 0) +
+                          (results.issues_found?.pixelated || 0) +
+                          (results.issues_found?.small_object || 0)}{" "}
+                        annotations have quality issues. Use the Quality filter
+                        to review them.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="p-6 border-t border-slate-200 bg-slate-50">
+          {!results ? (
+            <>
+              <div className="flex gap-3 mb-3">
+                <button
+                  onClick={handleStartBackground}
+                  disabled={isValidating}
+                  className="flex-1 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-3 rounded-xl font-medium disabled:opacity-50 transition-colors shadow-sm hover:shadow-md"
+                  title="Validate in background with live progress updates"
+                >
+                  <RefreshCw className="w-5 h-5" />
+                  Run in Background
+                </button>
+                <button
+                  onClick={handleValidate}
+                  disabled={isValidating}
+                  className="flex-1 flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3 rounded-xl font-medium disabled:opacity-50 transition-colors shadow-sm hover:shadow-md"
+                  title="Run validation and wait for results"
+                >
+                  {isValidating ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      Validating...
+                    </>
+                  ) : (
+                    <>
+                      <ShieldAlertIcon className="w-5 h-5" />
+                      Run Now
+                    </>
+                  )}
+                </button>
+              </div>
+              <button
+                onClick={onClose}
+                disabled={isValidating}
+                className="w-full px-4 py-2 border border-slate-300 rounded-xl hover:bg-white font-medium text-slate-600 text-sm transition-colors"
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={onClose}
+              className="w-full px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-medium transition-colors"
+            >
+              Done
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

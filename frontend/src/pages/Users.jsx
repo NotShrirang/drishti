@@ -20,6 +20,8 @@ import {
   Brain,
   Server,
   PencilLine,
+  ShieldAlert,
+  AlertTriangle,
 } from "lucide-react";
 
 export default function Users() {
@@ -452,7 +454,39 @@ export default function Users() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 text-xs text-slate-400 pl-1">
+              {/* QA Stats Row */}
+              {user.qa_annotations_validated > 0 && (
+                <div className="flex items-center gap-3 mt-2 pt-2 border-t border-slate-100">
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <ShieldAlert className="w-3.5 h-3.5 text-slate-500" />
+                    <span className="text-slate-500">QA:</span>
+                    <span className="font-medium text-slate-700">
+                      {user.qa_annotations_validated} validated
+                    </span>
+                  </div>
+                  {user.qa_issues_found > 0 && (
+                    <div className="flex items-center gap-1 text-xs text-amber-600">
+                      <AlertTriangle className="w-3 h-3" />
+                      <span className="font-medium">{user.qa_issues_found} issues</span>
+                    </div>
+                  )}
+                  <span
+                    className={`ml-auto px-2 py-0.5 rounded-full text-xs font-bold ${
+                      user.qa_error_rate === 0
+                        ? "bg-emerald-100 text-emerald-700"
+                        : user.qa_error_rate < 5
+                        ? "bg-yellow-100 text-yellow-700"
+                        : user.qa_error_rate < 15
+                        ? "bg-orange-100 text-orange-700"
+                        : "bg-red-100 text-red-700"
+                    }`}
+                  >
+                    {user.qa_error_rate}% error
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 text-xs text-slate-400 pl-1 mt-2">
                 <span className="truncate">{user.email || "No email"}</span>
               </div>
             </div>
@@ -475,6 +509,15 @@ export default function Users() {
                 </th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
                   Annotations
+                </th>
+                <th className="text-center px-4 py-3 text-sm font-medium text-slate-600">
+                  QA Validated
+                </th>
+                <th className="text-center px-4 py-3 text-sm font-medium text-slate-600">
+                  QA Issues
+                </th>
+                <th className="text-center px-4 py-3 text-sm font-medium text-slate-600">
+                  Error Rate
                 </th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
                   Status
@@ -517,6 +560,40 @@ export default function Users() {
                   </td>
                   <td className="px-4 py-3 text-slate-600 font-medium">
                     {user.total_annotations}
+                  </td>
+                  <td className="px-4 py-3 text-center text-slate-600">
+                    {user.qa_annotations_validated || 0}
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    {user.qa_issues_found > 0 ? (
+                      <div className="flex items-center justify-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                        <span className="font-medium text-amber-600">
+                          {user.qa_issues_found}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">0</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    {user.qa_annotations_validated > 0 ? (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                          user.qa_error_rate === 0
+                            ? "bg-emerald-100 text-emerald-700"
+                            : user.qa_error_rate < 5
+                            ? "bg-yellow-100 text-yellow-700"
+                            : user.qa_error_rate < 15
+                            ? "bg-orange-100 text-orange-700"
+                            : "bg-red-100 text-red-700"
+                        }`}
+                      >
+                        {user.qa_error_rate}%
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">-</span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <span

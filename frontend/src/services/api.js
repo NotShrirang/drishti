@@ -72,6 +72,16 @@ export const batchesAPI = {
   getImages: (id, params) => api.get(`/batches/${id}/images/`, { params }),
   getStats: (id) => api.get(`/batches/${id}/stats/`),
   getDownloadStatus: (id) => api.get(`/batches/${id}/download_status/`),
+  // Annotation quality validation
+  validateAnnotations: (id, params = {}) =>
+    api.post(`/batches/${id}/validate_annotations/`, params),
+  validateImageAnnotations: (id, params = {}) =>
+    api.post(`/batches/${id}/validate_image_annotations/`, params),
+  getValidationSummary: (id) => api.get(`/batches/${id}/validation_summary/`),
+  getAnnotatorQAStats: (id) => api.get(`/batches/${id}/annotator_qa_stats/`),
+  getAllImageIds: (id) => api.get(`/batches/${id}/all_image_ids/`),
+  getQualityIssues: (id, params = {}) =>
+    api.get(`/batches/${id}/quality_issues/`, { params }),
 };
 
 // Images API
@@ -102,6 +112,8 @@ export const assignmentsAPI = {
 export const annotationsAPI = {
   getByImage: (imageId) =>
     api.get('/annotations/', { params: { image: imageId } }),
+  suppressIssue: (id, data) =>
+    api.post(`/annotations/${id}/suppress_issue/`, data),
 };
 
 // YOLO Models API

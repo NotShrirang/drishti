@@ -1653,6 +1653,16 @@ class BatchViewSet(viewsets.ModelViewSet):
                             'reason': f"{fast['annotator_name']} is {int(fast['completion_rate']*100)}% done, {slow['annotator_name']} has {slow['pending']} pending"
                         })
         
+        # Get QA/quality statistics
+        quality_stats = Annotation.objects.filter(
+            image__batch=batch,
+            image__is_active=True
+        ).values('quality_status').annotate(count=Count('id'))
+        
+        quality_dict = {item['quality_status']: item['count'] for item in quality_stats}
+        total_annotations = sum(quality_dict.values())
+        qa_issues = quality_dict.get('blurry', 0) + quality_dict.get('pixelated', 0) + quality_dict.get('small_object', 0)
+        
         return Response({
             'batch': BatchDetailSerializer(batch).data,
             'status_distribution': {item['status']: item['count'] for item in status_counts},
@@ -1663,7 +1673,355 @@ class BatchViewSet(viewsets.ModelViewSet):
                 'total_images': total_images,
                 'annotated_images': annotated_images,
                 'pending_images': total_images - annotated_images,
+            },
+            'quality_stats': {
+                'total_annotations': total_annotations,
+                'quality_distribution': quality_dict,
+                'total_issues': qa_issues,
+                'issue_rate': round(qa_issues / total_annotations * 100, 1) if total_annotations > 0 else 0,
+                'blurry': quality_dict.get('blurry', 0),
+                'pixelated': quality_dict.get('pixelated', 0),
+                'small_object': quality_dict.get('small_object', 0),
+                'okay': quality_dict.get('okay', 0),
+                'unknown': quality_dict.get('unknown', 0),
             }
+        })
+    
+    @action(detail=True, methods=['post'])
+    def validate_image_annotations(self, request, pk=None):
+        """
+        Run quality validation on annotations for a specific image in a batch.
+        Used for progressive validation.
+        """
+        from .utils import validate_annotation_quality
+        
+        batch = self.get_object()
+        image_id = request.data.get('image_id')
+        
+        if not image_id:
+            return Response(
+                {'error': 'image_id is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Get optional parameters from request
+        blur_threshold = float(request.data.get('blur_threshold', 50.0))
+        pixelation_threshold = float(request.data.get('pixelation_threshold', 8.0))
+        min_area_ratio = float(request.data.get('min_area_ratio', 0.002))
+        class_thresholds = request.data.get('class_thresholds', {})
+        
+        try:
+            image = batch.images.get(id=image_id, is_active=True)
+        except:
+            return Response(
+                {'error': 'Image not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        if not image.file_path or not os.path.exists(image.file_path):
+            return Response(
+                {'error': 'Image file not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        validated_count = 0
+        issues_found = {
+            'blurry': 0,
+            'pixelated': 0,
+            'small_object': 0,
+            'okay': 0
+        }
+        annotations_with_issues = []
+        
+        # Get the annotator for this image (if assigned)
+        annotator = image.assigned_to
+        annotator_stats = {
+            'validated': 0,
+            'issues': 0,
+            'blurry': 0,
+            'pixelated': 0,
+            'small_object': 0
+        }
+        
+        for annotation in image.annotations.all():
+            # Get class-specific threshold if available
+            class_id = str(annotation.class_label.class_id)
+            area_threshold = float(class_thresholds.get(class_id, min_area_ratio))
+            
+            # Validate this annotation
+            result = validate_annotation_quality(
+                image_path=image.file_path,
+                x_center=annotation.x_center,
+                y_center=annotation.y_center,
+                width=annotation.width,
+                height=annotation.height,
+                blur_threshold=blur_threshold,
+                pixelation_threshold=pixelation_threshold,
+                min_area_ratio=area_threshold
+            )
+            
+            # Update annotation with validation results
+            annotation.quality_status = result['status']
+            annotation.quality_score = result.get('blur_score', 0.0)
+            annotation.save(update_fields=['quality_status', 'quality_score'])
+            
+            validated_count += 1
+            issues_found[result['status']] = issues_found.get(result['status'], 0) + 1
+            
+            # Track annotator stats
+            annotator_stats['validated'] += 1
+            if result['status'] != 'okay':
+                annotator_stats['issues'] += 1
+                if result['status'] == 'blurry':
+                    annotator_stats['blurry'] += 1
+                elif result['status'] == 'pixelated':
+                    annotator_stats['pixelated'] += 1
+                elif result['status'] == 'small_object':
+                    annotator_stats['small_object'] += 1
+            
+            # Add to issues list if not okay
+            if result['status'] != 'okay':
+                annotations_with_issues.append({
+                    'id': annotation.id,
+                    'image_id': image.id,
+                    'image_filename': image.filename,
+                    'class_name': annotation.class_label.name,
+                    'quality_status': result['status'],
+                    'quality_score': result.get('blur_score', 0.0),
+                    'size_percent': annotation.width * annotation.height * 100
+                })
+        
+        # Update annotator QA stats if image was assigned
+        if annotator:
+            annotator.qa_annotations_validated += annotator_stats['validated']
+            annotator.qa_issues_found += annotator_stats['issues']
+            annotator.qa_blurry_count += annotator_stats['blurry']
+            annotator.qa_pixelated_count += annotator_stats['pixelated']
+            annotator.qa_small_object_count += annotator_stats['small_object']
+            annotator.save(update_fields=[
+                'qa_annotations_validated', 'qa_issues_found',
+                'qa_blurry_count', 'qa_pixelated_count', 'qa_small_object_count'
+            ])
+        
+        return Response({
+            'success': True,
+            'image_id': image.id,
+            'image_filename': image.filename,
+            'validated_count': validated_count,
+            'issues_found': issues_found,
+            'annotations_with_issues': annotations_with_issues
+        })
+
+    @action(detail=True, methods=['post'])
+    def validate_annotations(self, request, pk=None):
+        """
+        Run quality validation on all annotations in a batch.
+        Checks each bounding box for:
+        - Blurriness (using Laplacian variance)
+        - Pixelation (using edge density analysis)
+        - Small objects (area below class-specific thresholds)
+        """
+        from .utils import validate_annotation_quality
+        
+        batch = self.get_object()
+        
+        # Get optional parameters from request
+        blur_threshold = float(request.data.get('blur_threshold', 50.0))
+        pixelation_threshold = float(request.data.get('pixelation_threshold', 8.0))
+        min_area_ratio = float(request.data.get('min_area_ratio', 0.002))  # 0.2% default
+        
+        # Get per-class thresholds (optional)
+        class_thresholds = request.data.get('class_thresholds', {})  # {class_id: min_area_ratio}
+        
+        # Get all active images in the batch with their annotations
+        images = batch.images.filter(is_active=True).prefetch_related('annotations', 'annotations__class_label')
+        
+        total_annotations = 0
+        validated_count = 0
+        issues_found = {
+            'blurry': 0,
+            'pixelated': 0,
+            'small_object': 0,
+            'okay': 0,
+            'unknown': 0
+        }
+        
+        for image in images:
+            if not image.file_path or not os.path.exists(image.file_path):
+                continue
+            
+            for annotation in image.annotations.all():
+                total_annotations += 1
+                
+                # Get class-specific threshold if available
+                class_id = str(annotation.class_label.class_id)
+                area_threshold = float(class_thresholds.get(class_id, min_area_ratio))
+                
+                # Validate this annotation
+                result = validate_annotation_quality(
+                    image_path=image.file_path,
+                    x_center=annotation.x_center,
+                    y_center=annotation.y_center,
+                    width=annotation.width,
+                    height=annotation.height,
+                    blur_threshold=blur_threshold,
+                    pixelation_threshold=pixelation_threshold,
+                    min_area_ratio=area_threshold
+                )
+                
+                # Update annotation with validation results
+                annotation.quality_status = result['status']
+                annotation.quality_score = result.get('blur_score', 0.0)
+                annotation.save(update_fields=['quality_status', 'quality_score'])
+                
+                validated_count += 1
+                issues_found[result['status']] = issues_found.get(result['status'], 0) + 1
+        
+        return Response({
+            'success': True,
+            'message': f'Validated {validated_count} annotations in {images.count()} images',
+            'total_annotations': total_annotations,
+            'validated_count': validated_count,
+            'issues_found': issues_found,
+            'thresholds_used': {
+                'blur_threshold': blur_threshold,
+                'pixelation_threshold': pixelation_threshold,
+                'min_area_ratio': min_area_ratio,
+                'class_thresholds': class_thresholds
+            }
+        })
+    
+    @action(detail=True, methods=['get'])
+    def validation_summary(self, request, pk=None):
+        """Get a summary of annotation quality for the batch"""
+        batch = self.get_object()
+        
+        # Count annotations by quality status
+        quality_stats = Annotation.objects.filter(
+            image__batch=batch,
+            image__is_active=True
+        ).values('quality_status').annotate(count=Count('id'))
+        
+        stats_dict = {item['quality_status']: item['count'] for item in quality_stats}
+        
+        total = sum(stats_dict.values())
+        issues_total = stats_dict.get('blurry', 0) + stats_dict.get('pixelated', 0) + stats_dict.get('small_object', 0)
+        
+        return Response({
+            'total_annotations': total,
+            'quality_distribution': stats_dict,
+            'total_issues': issues_total,
+            'issue_rate': round(issues_total / total * 100, 1) if total > 0 else 0
+        })
+    
+    @action(detail=True, methods=['get'])
+    def all_image_ids(self, request, pk=None):
+        """Get all active image IDs in the batch (for validation purposes)"""
+        batch = self.get_object()
+        image_ids = list(batch.images.filter(is_active=True).values_list('id', flat=True))
+        return Response({
+            'image_ids': image_ids,
+            'total': len(image_ids)
+        })
+    
+    @action(detail=True, methods=['get'])
+    def annotator_qa_stats(self, request, pk=None):
+        """Get QA stats breakdown by annotator for this batch"""
+        batch = self.get_object()
+        
+        # Get all images in this batch that are assigned
+        from django.db.models import Count, Q
+        
+        # Get annotators who have assignments in this batch
+        assigned_images = batch.images.filter(
+            is_active=True,
+            assigned_to__isnull=False
+        ).select_related('assigned_to')
+        
+        # Group by annotator and count QA issues
+        annotator_stats = {}
+        
+        for image in assigned_images:
+            annotator = image.assigned_to
+            if annotator.id not in annotator_stats:
+                annotator_stats[annotator.id] = {
+                    'annotator_id': annotator.id,
+                    'annotator_name': annotator.get_full_name() or annotator.username,
+                    'total_annotations': 0,
+                    'okay': 0,
+                    'blurry': 0,
+                    'pixelated': 0,
+                    'small_object': 0,
+                    'unknown': 0,
+                    'issues': 0,
+                    'images_count': 0
+                }
+            
+            annotator_stats[annotator.id]['images_count'] += 1
+            
+            # Count annotations for this image
+            for annotation in image.annotations.all():
+                annotator_stats[annotator.id]['total_annotations'] += 1
+                status = annotation.quality_status
+                
+                if status in annotator_stats[annotator.id]:
+                    annotator_stats[annotator.id][status] += 1
+                
+                if status in ['blurry', 'pixelated', 'small_object']:
+                    annotator_stats[annotator.id]['issues'] += 1
+        
+        # Calculate error rate for each annotator
+        result = []
+        for stats in annotator_stats.values():
+            total = stats['total_annotations']
+            issues = stats['issues']
+            stats['error_rate'] = round((issues / total) * 100, 2) if total > 0 else 0
+            result.append(stats)
+        
+        # Sort by error rate (highest first)
+        result.sort(key=lambda x: x['error_rate'], reverse=True)
+        
+        return Response({
+            'annotator_stats': result,
+            'total_annotators': len(result)
+        })
+    
+    @action(detail=True, methods=['get'])
+    def quality_issues(self, request, pk=None):
+        """Get all quality issues (annotations with problems) for the batch"""
+        batch = self.get_object()
+        
+        # Get filter parameters
+        status_filter = request.query_params.get('status')  # blurry, pixelated, small_object
+        suppressed_filter = request.query_params.get('suppressed')  # true, false, all
+        
+        # Base query: annotations with quality issues
+        annotations = Annotation.objects.filter(
+            image__batch=batch,
+            image__is_active=True
+        ).exclude(
+            quality_status__in=['okay', 'unknown']
+        ).select_related(
+            'image', 'class_label', 'quality_suppressed_by'
+        ).order_by('-created_at')
+        
+        # Apply filters
+        if status_filter:
+            annotations = annotations.filter(quality_status=status_filter)
+        
+        if suppressed_filter == 'true':
+            annotations = annotations.filter(quality_issue_suppressed=True)
+        elif suppressed_filter == 'false':
+            annotations = annotations.filter(quality_issue_suppressed=False)
+        # 'all' or no filter - show everything
+        
+        # Serialize and return
+        from .serializers import AnnotationSerializer
+        serializer = AnnotationSerializer(annotations, many=True)
+        
+        return Response({
+            'count': annotations.count(),
+            'annotations': serializer.data
         })
 
 
@@ -2286,6 +2644,30 @@ class AnnotationViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(image_id=image_id)
         
         return queryset
+    
+    @action(detail=True, methods=['post'])
+    def suppress_issue(self, request, pk=None):
+        """Suppress or unsuppress a quality issue on an annotation"""
+        annotation = self.get_object()
+        
+        suppress = request.data.get('suppress', True)
+        note = request.data.get('note', '')
+        
+        if suppress:
+            annotation.quality_issue_suppressed = True
+            annotation.quality_suppressed_by = request.user
+            annotation.quality_suppressed_at = timezone.now()
+            annotation.quality_suppression_note = note
+        else:
+            # Unsuppress
+            annotation.quality_issue_suppressed = False
+            annotation.quality_suppressed_by = None
+            annotation.quality_suppressed_at = None
+            annotation.quality_suppression_note = ''
+        
+        annotation.save()
+        
+        return Response(AnnotationSerializer(annotation).data)
 
 
 # ============== YOLO Models ==============

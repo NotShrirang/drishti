@@ -22,6 +22,7 @@ import {
   Brain,
   Scissors,
   Play,
+  ShieldAlert,
 } from "lucide-react";
 
 export default function Batches() {
@@ -199,7 +200,7 @@ export default function Batches() {
               )}
 
               {/* Stats */}
-              <div className="grid grid-cols-3 gap-3 mb-4">
+              <div className="grid grid-cols-2 gap-3 mb-4">
                 <div className="text-center p-2 bg-slate-50 rounded-lg">
                   <Image className="w-4 h-4 text-slate-400 mx-auto mb-1" />
                   <p className="text-sm font-medium">{batch.total_images}</p>
@@ -219,6 +220,15 @@ export default function Batches() {
                   </p>
                   <p className="text-xs text-slate-500">Pending</p>
                 </div>
+                {batch.qa_issues !== undefined && batch.qa_issues > 0 && (
+                  <div className="text-center p-2 bg-red-50 rounded-lg border border-red-200">
+                    <ShieldAlert className="w-4 h-4 text-red-500 mx-auto mb-1" />
+                    <p className="text-sm font-medium text-red-700">
+                      {batch.qa_issues}
+                    </p>
+                    <p className="text-xs text-red-600">QA Issues</p>
+                  </div>
+                )}
               </div>
 
               {/* Progress bar */}
