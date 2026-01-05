@@ -71,3 +71,17 @@ select:focus-visible {
 .toast-enter {
   animation: slideIn 0.3s ease-out;
 }
+
+/* Shimmer animation for histogram bars */
+@keyframes shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.animate-shimmer {
+  animation: shimmer 3s infinite;
+}

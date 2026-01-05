@@ -88,14 +88,19 @@ class ImageListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for image lists"""
     assigned_to_name = serializers.CharField(source='assigned_to.username', read_only=True)
     annotation_count = serializers.SerializerMethodField()
+    class_ids = serializers.SerializerMethodField()
     
     class Meta:
         model = Image
         fields = ['id', 'filename', 'status', 'assigned_to', 'assigned_to_name', 
-                  'annotation_count', 'width', 'height']
+                  'annotation_count', 'width', 'height', 'class_ids']
     
     def get_annotation_count(self, obj):
         return obj.annotations.count()
+    
+    def get_class_ids(self, obj):
+        """Return unique class IDs present in this image's annotations"""
+        return list(obj.annotations.values_list('class_label__class_id', flat=True).distinct())
 
 
 class ImageDetailSerializer(serializers.ModelSerializer):

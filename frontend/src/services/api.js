@@ -84,6 +84,7 @@ export const imagesAPI = {
   updateStatus: (id, status) =>
     api.post(`/images/${id}/update_status/`, { status }),
   delete: (id) => api.delete(`/images/${id}/`),
+  bulkDelete: (data) => api.post('/images/bulk_delete/', data),
   getMyWork: () => api.get('/images/my_work/'),
 };
 

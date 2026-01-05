@@ -167,6 +167,9 @@ class Image(models.Model):
     # Track if stats have been recorded for this image (to avoid double-counting)
     stats_recorded = models.BooleanField(default=False)
     
+    # Soft delete flag
+    is_active = models.BooleanField(default=True)
+    
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     

@@ -158,7 +158,7 @@ class UserViewSet(viewsets.ModelViewSet):
         stats = []
         
         for annotator in annotators:
-            assigned_images = Image.objects.filter(assigned_to=annotator)
+            assigned_images = Image.objects.filter(assigned_to=annotator, is_active=True)
             completed = assigned_images.filter(
                 status__in=['annotated', 'verified', 'completed']
             ).count()
@@ -215,9 +215,10 @@ class BatchViewSet(viewsets.ModelViewSet):
         # Data annotators can only see batches where they have assigned images
         if hasattr(self.request, 'user') and self.request.user.is_authenticated:
             if getattr(self.request.user, 'role', None) == 'data_annotator':
-                # Get batch IDs where this user has assigned images
+                # Get batch IDs where this user has assigned active images
                 assigned_batch_ids = Image.objects.filter(
-                    assigned_to=self.request.user
+                    assigned_to=self.request.user,
+                    is_active=True
                 ).values_list('batch_id', flat=True).distinct()
                 queryset = queryset.filter(id__in=assigned_batch_ids)
         
@@ -1486,7 +1487,8 @@ class BatchViewSet(viewsets.ModelViewSet):
     def images(self, request, pk=None):
         """Get images in a batch with pagination"""
         batch = self.get_object()
-        images = batch.images.all().order_by('id')
+        # Only show active images
+        images = batch.images.filter(is_active=True).order_by('id')
         
         # Data annotators can only see their assigned images
         if request.user.role == 'data_annotator':
@@ -1527,8 +1529,8 @@ class BatchViewSet(viewsets.ModelViewSet):
         """Get batch statistics with annotator performance metrics"""
         batch = self.get_object()
         
-        # Get images queryset - filter for data annotators
-        images = batch.images.all()
+        # Get images queryset - filter for data annotators and only active images
+        images = batch.images.filter(is_active=True)
         if request.user.role == 'data_annotator':
             images = images.filter(assigned_to=request.user)
         
@@ -1538,8 +1540,8 @@ class BatchViewSet(viewsets.ModelViewSet):
         annotator_stats = []
         annotator_speeds = {}
         if request.user.role != 'data_annotator':
-            # Get basic assignment stats
-            raw_stats = batch.images.exclude(
+            # Get basic assignment stats - only active images
+            raw_stats = batch.images.filter(is_active=True).exclude(
                 assigned_to__isnull=True
             ).values(
                 'assigned_to__id', 'assigned_to__username', 'assigned_to__first_name'
@@ -1595,6 +1597,30 @@ class BatchViewSet(viewsets.ModelViewSet):
         total_images = images.count()
         annotated_images = images.filter(status__in=['annotated', 'verified', 'completed']).count()
         
+        # Calculate class distribution statistics
+        class_distribution = []
+        if batch.class_labels.exists():
+            for class_label in batch.class_labels.all():
+                # Count annotations for this class across all active images in the batch
+                annotation_count = Annotation.objects.filter(
+                    image__batch=batch,
+                    image__is_active=True,
+                    class_label=class_label
+                ).count()
+                
+                # Count images that have at least one annotation of this class
+                images_with_class = images.filter(
+                    annotations__class_label=class_label
+                ).distinct().count()
+                
+                class_distribution.append({
+                    'class_id': class_label.class_id,
+                    'class_name': class_label.name,
+                    'color': class_label.color,
+                    'instance_count': annotation_count,  # Total number of bounding boxes
+                    'image_count': images_with_class,    # Number of images containing this class
+                })
+        
         # Check if load balancing is recommended (one annotator way behind)
         load_balance_suggestions = []
         if len(annotator_stats) >= 2:
@@ -1630,6 +1656,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         return Response({
             'batch': BatchDetailSerializer(batch).data,
             'status_distribution': {item['status']: item['count'] for item in status_counts},
+            'class_distribution': class_distribution,
             'annotator_progress': annotator_stats,
             'load_balance_suggestions': load_balance_suggestions,
             'user_counts': {
@@ -1652,7 +1679,8 @@ class ImageViewSet(viewsets.ModelViewSet):
         return ImageDetailSerializer
     
     def get_queryset(self):
-        queryset = Image.objects.all()
+        # Only show active images by default
+        queryset = Image.objects.filter(is_active=True)
         
         # Data annotators can only see their assigned images
         if hasattr(self.request, 'user') and self.request.user.is_authenticated:
@@ -1870,14 +1898,16 @@ class ImageViewSet(viewsets.ModelViewSet):
         return Response(ImageDetailSerializer(image).data)
     
     def _update_batch_stats(self, batch):
-        """Update batch statistics"""
+        """Update batch statistics - only count active images"""
         batch.annotated_images = batch.images.filter(
+            is_active=True,
             status__in=['annotated', 'verified', 'completed']
         ).count()
         batch.verified_images = batch.images.filter(
+            is_active=True,
             status__in=['verified', 'completed']
         ).count()
-        batch.completed_images = batch.images.filter(status='completed').count()
+        batch.completed_images = batch.images.filter(is_active=True, status='completed').count()
         batch.save()
     
     @action(detail=False, methods=['get'])
@@ -1885,12 +1915,13 @@ class ImageViewSet(viewsets.ModelViewSet):
         """Get current user's assigned work"""
         user = request.user
         
-        assigned = Image.objects.filter(assigned_to=user)
+        # Only show active images
+        assigned = Image.objects.filter(assigned_to=user, is_active=True)
         pending = assigned.filter(status__in=['inferred', 'being_annotated'])
         completed = assigned.filter(status__in=['annotated', 'verified', 'completed'])
         
-        # Group by batch
-        batches = Batch.objects.filter(images__assigned_to=user).distinct()
+        # Group by batch - only show batches with active assigned images
+        batches = Batch.objects.filter(images__assigned_to=user, images__is_active=True).distinct()
         batch_stats = []
         
         for batch in batches:
@@ -1908,6 +1939,39 @@ class ImageViewSet(viewsets.ModelViewSet):
             'completed': completed.count(),
             'batches': batch_stats
         })
+    
+    @action(detail=False, methods=['post'])
+    def bulk_delete(self, request):
+        """Soft delete multiple images by marking them as inactive"""
+        image_ids = request.data.get('image_ids', [])
+        
+        if not image_ids:
+            return Response(
+                {'error': 'No image IDs provided'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Get images and mark as inactive
+        images = Image.objects.filter(id__in=image_ids)
+        
+        if not images.exists():
+            return Response(
+                {'error': 'No images found with provided IDs'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Mark images as inactive (soft delete)
+        updated_count = images.update(is_active=False)
+        
+        # Update batch stats for affected batches
+        affected_batches = Batch.objects.filter(images__id__in=image_ids).distinct()
+        for batch in affected_batches:
+            self._update_batch_stats(batch)
+        
+        return Response({
+            'message': f'Successfully marked {updated_count} image(s) as inactive',
+            'deleted_count': updated_count
+        }, status=status.HTTP_200_OK)
 
 
 # ============== Assignments ==============
@@ -1935,10 +1999,11 @@ class AssignmentViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        # Update images
+        # Update images - only active images
         Image.objects.filter(
             id__in=data['image_ids'],
-            batch=batch
+            batch=batch,
+            is_active=True
         ).update(
             assigned_to=annotator,
             assigned_at=timezone.now()
@@ -1990,12 +2055,12 @@ class AssignmentViewSet(viewsets.ModelViewSet):
         except Batch.DoesNotExist:
             return Response({'error': 'Batch not found'}, status=status.HTTP_404_NOT_FOUND)
         
-        # Get images to assign
+        # Get images to assign - only active images
         if 'image_ids' in data and data['image_ids']:
-            images = Image.objects.filter(id__in=data['image_ids'], batch=batch)
+            images = Image.objects.filter(id__in=data['image_ids'], batch=batch, is_active=True)
         else:
-            # Get all unassigned images
-            images = Image.objects.filter(batch=batch, assigned_to__isnull=True)
+            # Get all unassigned active images
+            images = Image.objects.filter(batch=batch, assigned_to__isnull=True, is_active=True)
         
         image_ids = list(images.values_list('id', flat=True))
         total_images = len(image_ids)
@@ -2167,10 +2232,11 @@ class AssignmentViewSet(viewsets.ModelViewSet):
         except (Batch.DoesNotExist, User.DoesNotExist) as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-        # Get pending images from source annotator
+        # Get pending images from source annotator - only active images
         images_query = Image.objects.filter(
             batch=batch,
-            assigned_to=from_annotator
+            assigned_to=from_annotator,
+            is_active=True
         )
         
         if data.get('only_pending', True):

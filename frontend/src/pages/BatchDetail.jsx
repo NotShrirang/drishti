@@ -8,6 +8,7 @@ import {
   imagesAPI,
 } from "../services/api";
 import { AuthImage } from "../hooks/useAuthImage.jsx";
+import Plot from "react-plotly.js";
 import {
   ArrowLeft,
   Image,
@@ -38,6 +39,8 @@ import {
   User,
   Trash2,
   AlertTriangle,
+  BarChart3,
+  PieChart,
 } from "lucide-react";
 
 export default function BatchDetail() {
@@ -48,7 +51,7 @@ export default function BatchDetail() {
   const [images, setImages] = useState([]);
   const [stats, setStats] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
-  // Removed tabs - always show images directly
+  const [activeTab, setActiveTab] = useState("images"); // "stats" or "images"
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [showLabelsModal, setShowLabelsModal] = useState(false);
   const [showReallocationModal, setShowReallocationModal] = useState(false);
@@ -56,8 +59,13 @@ export default function BatchDetail() {
   const [imageFilter, setImageFilter] = useState("all"); // all, assigned, unassigned
   const [statusFilter, setStatusFilter] = useState("all");
   const [annotationCountFilter, setAnnotationCountFilter] = useState("all"); // all, 0, 1-5, 6-10, 11-20, 21+
+  const [classFilter, setClassFilter] = useState([]); // array of selected class_ids
+  const [annotatorFilter, setAnnotatorFilter] = useState("all"); // filter by annotator
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [annotators, setAnnotators] = useState([]); // list of annotators
+  const [selectedImages, setSelectedImages] = useState([]); // array of selected image IDs
+  const [isDeletingImages, setIsDeletingImages] = useState(false);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -69,7 +77,17 @@ export default function BatchDetail() {
 
   useEffect(() => {
     loadBatchData();
+    loadAnnotators();
   }, [id]);
+
+  const loadAnnotators = async () => {
+    try {
+      const response = await usersAPI.getAll({ role: "data_annotator" });
+      setAnnotators(response.data);
+    } catch (error) {
+      console.error("Failed to load annotators:", error);
+    }
+  };
 
   const loadBatchData = async () => {
     try {
@@ -135,7 +153,13 @@ export default function BatchDetail() {
     setImages([]);
     loadImagesInternal(1, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageFilter, statusFilter, annotationCountFilter]);
+  }, [
+    imageFilter,
+    statusFilter,
+    annotationCountFilter,
+    classFilter,
+    annotatorFilter,
+  ]);
 
   const loadMoreImages = useCallback(() => {
     if (hasNextPage && !isLoadingMore) {
@@ -218,6 +242,66 @@ export default function BatchDetail() {
     }
   };
 
+  const toggleImageSelection = (imageId) => {
+    setSelectedImages((prev) => {
+      if (prev.includes(imageId)) {
+        return prev.filter((id) => id !== imageId);
+      } else {
+        return [...prev, imageId];
+      }
+    });
+  };
+
+  const selectAllImages = () => {
+    const allImageIds = filteredImages.map((img) => img.id);
+    setSelectedImages(allImageIds);
+  };
+
+  const deselectAllImages = () => {
+    setSelectedImages([]);
+  };
+
+  const handleDeleteSelectedImages = async () => {
+    if (selectedImages.length === 0) return;
+
+    if (
+      !window.confirm(
+        `Are you sure you want to delete ${selectedImages.length} selected image(s)? This will mark them as inactive.`
+      )
+    ) {
+      return;
+    }
+
+    setIsDeletingImages(true);
+    try {
+      // Call bulk delete API
+      await imagesAPI.bulkDelete({ image_ids: selectedImages });
+
+      // Remove deleted images from local state
+      setImages((prev) =>
+        prev.filter((img) => !selectedImages.includes(img.id))
+      );
+
+      // Update batch count locally
+      setBatch((prev) => ({
+        ...prev,
+        total_images: prev.total_images - selectedImages.length,
+      }));
+
+      // Reload stats
+      const statsRes = await batchesAPI.getStats(id);
+      setStats(statsRes.data);
+
+      // Clear selection
+      setSelectedImages([]);
+    } catch (error) {
+      console.error("Failed to delete images:", error);
+      alert("Failed to delete selected images");
+    } finally {
+      setIsDeletingImages(false);
+    }
+  };
+
   const formatSpeed = (seconds) => {
     if (!seconds || seconds === 0) return "N/A";
     if (seconds < 60) return `${seconds.toFixed(1)}s`;
@@ -232,11 +316,16 @@ export default function BatchDetail() {
     return `${(seconds / 3600).toFixed(1)}h`;
   };
 
-  // Filter images (client-side for assigned/unassigned and annotation count filter)
+  // Filter images (client-side for assigned/unassigned, annotation count, class, and annotator filters)
   const filteredImages = images.filter((img) => {
     // Assignment filter
     if (imageFilter === "assigned" && !img.assigned_to) return false;
     if (imageFilter === "unassigned" && img.assigned_to) return false;
+
+    // Annotator filter
+    if (annotatorFilter !== "all") {
+      if (img.assigned_to !== parseInt(annotatorFilter)) return false;
+    }
 
     // Annotation count filter
     if (annotationCountFilter !== "all") {
@@ -262,10 +351,24 @@ export default function BatchDetail() {
       }
     }
 
+    // Class filter - only show images that have annotations with selected classes
+    if (classFilter.length > 0) {
+      // If image has class_ids array, check if any selected class is present
+      if (img.class_ids && Array.isArray(img.class_ids)) {
+        const hasSelectedClass = classFilter.some((selectedClass) =>
+          img.class_ids.includes(selectedClass)
+        );
+        if (!hasSelectedClass) return false;
+      } else {
+        // If no class_ids data, filter out when class filter is active
+        return false;
+      }
+    }
+
     return true;
   });
 
-  // Check if batch is processing
+  // Check if batch is processing (exclude "ready" status)
   const isProcessing =
     batch &&
     [
@@ -275,7 +378,6 @@ export default function BatchDetail() {
       "splitting_frames",
       "inferencing",
       "processing",
-      "in_progress",
     ].includes(batch.status);
 
   // Set up intersection observer for infinite scroll
@@ -478,171 +580,286 @@ export default function BatchDetail() {
 
       {/* Stats Section */}
       {stats && (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden mb-6 shadow-sm">
-          <div className="flex flex-col md:flex-row">
-            {/* Total Images Highlight */}
-            <div className="p-5 md:w-64 border-b md:border-b-0 md:border-r border-slate-100 flex items-center justify-between md:block bg-slate-50/50">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-blue-600 rounded-lg shadow-sm">
-                  <Image className="w-5 h-5 text-white" />
+        <div className="mb-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+            {/* Total Images Card */}
+            <div className="bg-white rounded-lg shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden border-l-4 border-slate-400">
+              <div className="flex items-center p-4">
+                <div className="flex-shrink-0">
+                  <div className="w-12 h-12 bg-slate-600 rounded-full flex items-center justify-center">
+                    <Image className="w-6 h-6 text-white" />
+                  </div>
                 </div>
-                <span className="text-sm font-medium text-slate-600 md:hidden">
-                  Total Images
-                </span>
-              </div>
-              <div className="md:mt-4">
-                <p className="text-2xl md:text-4xl font-bold text-slate-900">
-                  {stats?.user_counts?.total_images ?? batch.total_images}
-                </p>
-                <p className="text-xs md:text-sm text-slate-500 hidden md:block mt-1">
-                  {hasAdminAccess()
-                    ? "Total Images in Batch"
-                    : "Assigned to You"}
-                </p>
+                <div className="ml-4 border-l-2 border-slate-200 pl-4 flex-1">
+                  <p className="text-2xl font-bold text-slate-900">
+                    {stats?.user_counts?.total_images ?? batch.total_images}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {hasAdminAccess() ? "Total Images" : "Assigned"}
+                  </p>
+                </div>
               </div>
             </div>
 
-            {/* Scrollable Status Cards */}
-            <div className="flex-1 overflow-x-auto p-4 flex gap-3 no-scrollbar">
-              {[
-                {
-                  key: "inferred",
-                  label: "Inferred",
-                  color: "slate",
-                  icon: Clock,
-                },
-                {
-                  key: "being_annotated",
-                  label: "In Progress",
-                  color: "amber",
-                  icon: RefreshCw,
-                },
-                {
-                  key: "annotated",
-                  label: "Annotated",
-                  color: "emerald",
-                  icon: CheckCircle,
-                },
-                {
-                  key: "verified",
-                  label: "Verified",
-                  color: "violet",
-                  icon: Target,
-                },
-                {
-                  key: "completed",
-                  label: "Completed",
-                  color: "sky",
-                  icon: CheckCircle,
-                },
-              ].map(({ key, label, color, icon: Icon }) => (
+            {/* Status Cards */}
+            {[
+              {
+                key: "inferred",
+                label: "Inferred",
+                iconBg: "bg-slate-500",
+                borderColor: "border-slate-400",
+                bgColor: "bg-slate-50",
+                icon: Clock,
+              },
+              {
+                key: "being_annotated",
+                label: "In Progress",
+                iconBg: "bg-amber-500",
+                borderColor: "border-amber-400",
+                bgColor: "bg-amber-50",
+                icon: Play,
+              },
+              {
+                key: "annotated",
+                label: "Annotated",
+                iconBg: "bg-emerald-500",
+                borderColor: "border-emerald-400",
+                bgColor: "bg-emerald-50",
+                icon: Tag,
+              },
+              {
+                key: "verified",
+                label: "Verified",
+                iconBg: "bg-violet-500",
+                borderColor: "border-violet-400",
+                bgColor: "bg-violet-50",
+                icon: CheckCircle,
+              },
+              {
+                key: "completed",
+                label: "Completed",
+                iconBg: "bg-blue-500",
+                borderColor: "border-blue-400",
+                bgColor: "bg-blue-50",
+                icon: Target,
+              },
+            ].map(
+              ({ key, label, iconBg, borderColor, bgColor, icon: Icon }) => (
                 <div
                   key={key}
-                  className={`flex-none w-32 md:w-auto md:flex-1 p-3 rounded-xl border border-${color}-200 bg-${color}-50/50 flex flex-col justify-between gap-2`}
+                  className={`${bgColor} rounded-lg shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden border-l-4 ${borderColor}`}
                 >
-                  <div
-                    className={`text-${color}-600 p-1.5 bg-white rounded-lg self-start shadow-sm`}
-                  >
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <p className={`text-xl font-bold text-${color}-900`}>
-                      {stats.status_distribution?.[key] || 0}
-                    </p>
-                    <p
-                      className={`text-xs font-medium text-${color}-700 mt-0.5`}
-                    >
-                      {label}
-                    </p>
+                  <div className="flex items-center p-4">
+                    <div className="flex-shrink-0">
+                      <div
+                        className={`w-12 h-12 ${iconBg} rounded-full flex items-center justify-center`}
+                      >
+                        <Icon className="w-6 h-6 text-white" />
+                      </div>
+                    </div>
+                    <div className="ml-4 border-l-2 border-slate-200 pl-4 flex-1">
+                      <p className="text-2xl font-bold text-slate-900">
+                        {stats.status_distribution?.[key] || 0}
+                      </p>
+                      <p className="text-xs text-slate-500 mt-0.5">{label}</p>
+                    </div>
                   </div>
                 </div>
-              ))}
-            </div>
+              )
+            )}
           </div>
         </div>
       )}
 
-      {/* Images Section */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm relative z-0">
-        <div className="p-4 md:p-6">
-          <div>
-            <div>
-              {/* Professional Filters */}
-              <div className="mb-6">
-                <details className="group md:hidden bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
-                  <summary className="flex items-center justify-between p-4 cursor-pointer list-none select-none">
-                    <div className="flex items-center gap-2 font-medium text-slate-700">
-                      <Filter className="w-5 h-5 text-blue-600" />
-                      <span>Filters & Sort</span>
-                      {(imageFilter !== "all" ||
-                        statusFilter !== "all" ||
-                        annotationCountFilter !== "all") && (
-                        <span className="flex items-center justify-center w-5 h-5 bg-blue-600 text-white rounded-full text-[10px] ml-1">
-                          !
-                        </span>
-                      )}
-                    </div>
-                    <ChevronDown className="w-5 h-5 text-slate-400 group-open:rotate-180 transition-transform" />
-                  </summary>
-                  <div className="p-4 border-t border-slate-200 space-y-4">
-                    {/* Mobile Filter Content */}
-                    <div className="space-y-3">
-                      <div>
-                        <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
-                          Assignment
-                        </label>
-                        <select
-                          value={imageFilter}
-                          onChange={(e) => setImageFilter(e.target.value)}
-                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                        >
-                          <option value="all">All Images</option>
-                          <option value="assigned">Assigned Only</option>
-                          <option value="unassigned">Unassigned Only</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
-                          Status
-                        </label>
-                        <select
-                          value={statusFilter}
-                          onChange={(e) => setStatusFilter(e.target.value)}
-                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                        >
-                          <option value="all">All Statuses</option>
-                          <option value="inferred">Inferred</option>
-                          <option value="being_annotated">In Progress</option>
-                          <option value="annotated">Annotated</option>
-                          <option value="verified">Verified</option>
-                          <option value="completed">Completed</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
-                          Box Count
-                        </label>
-                        <select
-                          value={annotationCountFilter}
-                          onChange={(e) =>
-                            setAnnotationCountFilter(e.target.value)
-                          }
-                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                        >
-                          <option value="all">All Counts</option>
-                          <option value="0">No Boxes (0)</option>
-                          <option value="1-5">1-5 Boxes</option>
-                          <option value="6-10">6-10 Boxes</option>
-                          <option value="11-20">11-20 Boxes</option>
-                          <option value="21+">21+ Boxes</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                </details>
+      {/* Tabs Navigation */}
+      <div className="bg-white rounded-t-xl border border-slate-200 shadow-sm">
+        <div className="flex border-b border-slate-200">
+          <button
+            onClick={() => setActiveTab("stats")}
+            className={`flex-1 md:flex-none md:px-8 py-4 font-semibold text-sm md:text-base transition-all relative ${
+              activeTab === "stats"
+                ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/50"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+            }`}
+          >
+            <div className="flex items-center justify-center gap-2">
+              <BarChart3 className="w-5 h-5" />
+              <span>Stats</span>
+            </div>
+          </button>
+          <button
+            onClick={() => setActiveTab("images")}
+            className={`flex-1 md:flex-none md:px-8 py-4 font-semibold text-sm md:text-base transition-all relative ${
+              activeTab === "images"
+                ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/50"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+            }`}
+          >
+            <div className="flex items-center justify-center gap-2">
+              <Image className="w-5 h-5" />
+              <span>Images</span>
+              <span className="hidden md:inline-block ml-1 px-2 py-0.5 bg-slate-200 text-slate-700 rounded-full text-xs">
+                {totalImagesCount}
+              </span>
+            </div>
+          </button>
+        </div>
+      </div>
 
-                {/* Desktop Filters (Hidden on Mobile) */}
-                <div className="hidden md:flex flex-wrap items-center justify-between gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
+      {/* Tab Content */}
+      {activeTab === "stats" && (
+        <div className="bg-white rounded-b-xl border-x border-b border-slate-200 shadow-sm p-4 md:p-6">
+          {/* Class Distribution Chart */}
+          {stats?.class_distribution && (
+            <ClassDistributionChart
+              classDistribution={stats.class_distribution}
+            />
+          )}
+        </div>
+      )}
+
+      {activeTab === "images" && (
+        <div className="bg-white rounded-b-xl border-x border-b border-slate-200 shadow-sm relative z-0">
+          <div className="p-4 md:p-6">
+            {/* Professional Filters */}
+            <div className="mb-6">
+              <details className="group md:hidden bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
+                <summary className="flex items-center justify-between p-4 cursor-pointer list-none select-none">
+                  <div className="flex items-center gap-2 font-medium text-slate-700">
+                    <Filter className="w-5 h-5 text-blue-600" />
+                    <span>Filters & Sort</span>
+                    {(imageFilter !== "all" ||
+                      statusFilter !== "all" ||
+                      annotationCountFilter !== "all" ||
+                      annotatorFilter !== "all" ||
+                      classFilter.length > 0) && (
+                      <span className="flex items-center justify-center w-5 h-5 bg-blue-600 text-white rounded-full text-[10px] ml-1">
+                        !
+                      </span>
+                    )}
+                  </div>
+                  <ChevronDown className="w-5 h-5 text-slate-400 group-open:rotate-180 transition-transform" />
+                </summary>
+                <div className="p-4 border-t border-slate-200 space-y-4">
+                  {/* Mobile Filter Content */}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
+                        Assignment
+                      </label>
+                      <select
+                        value={imageFilter}
+                        onChange={(e) => setImageFilter(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="all">All Images</option>
+                        <option value="assigned">Assigned Only</option>
+                        <option value="unassigned">Unassigned Only</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
+                        Annotator
+                      </label>
+                      <select
+                        value={annotatorFilter}
+                        onChange={(e) => setAnnotatorFilter(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="all">All Annotators</option>
+                        {annotators.map((annotator) => (
+                          <option key={annotator.id} value={annotator.id}>
+                            {annotator.first_name || annotator.username}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
+                        Status
+                      </label>
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="all">All Statuses</option>
+                        <option value="inferred">Inferred</option>
+                        <option value="being_annotated">In Progress</option>
+                        <option value="annotated">Annotated</option>
+                        <option value="verified">Verified</option>
+                        <option value="completed">Completed</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
+                        Box Count
+                      </label>
+                      <select
+                        value={annotationCountFilter}
+                        onChange={(e) =>
+                          setAnnotationCountFilter(e.target.value)
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="all">All Counts</option>
+                        <option value="0">No Boxes (0)</option>
+                        <option value="1-5">1-5 Boxes</option>
+                        <option value="6-10">6-10 Boxes</option>
+                        <option value="11-20">11-20 Boxes</option>
+                        <option value="21+">21+ Boxes</option>
+                      </select>
+                    </div>
+                    {/* Class Filter */}
+                    {batch?.class_labels && batch.class_labels.length > 0 && (
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1.5 block">
+                          Class Labels
+                        </label>
+                        <div className="space-y-2 max-h-40 overflow-y-auto">
+                          {batch.class_labels.map((label) => (
+                            <label
+                              key={label.class_id}
+                              className="flex items-center gap-2 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={classFilter.includes(label.class_id)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setClassFilter([
+                                      ...classFilter,
+                                      label.class_id,
+                                    ]);
+                                  } else {
+                                    setClassFilter(
+                                      classFilter.filter(
+                                        (id) => id !== label.class_id
+                                      )
+                                    );
+                                  }
+                                }}
+                                className="w-4 h-4 text-blue-600 rounded"
+                              />
+                              <div
+                                className="w-3 h-3 rounded"
+                                style={{ backgroundColor: label.color }}
+                              ></div>
+                              <span className="text-sm text-slate-700">
+                                {label.name}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </details>
+
+              {/* Desktop Filters (Hidden on Mobile) */}
+              <div className="hidden md:block bg-slate-50 p-4 rounded-xl border border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-4 mb-3">
                   <div className="flex items-center gap-4">
                     <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
                       <Filter className="w-4 h-4 text-blue-600" />
@@ -651,51 +868,87 @@ export default function BatchDetail() {
                     <div className="h-4 w-px bg-slate-300"></div>
 
                     <div className="flex gap-3">
-                      <select
-                        value={imageFilter}
-                        onChange={(e) => setImageFilter(e.target.value)}
-                        className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
-                      >
-                        <option value="all">Assignment: All</option>
-                        <option value="assigned">Assigned</option>
-                        <option value="unassigned">Unassigned</option>
-                      </select>
-                      <select
-                        value={statusFilter}
-                        onChange={(e) => setStatusFilter(e.target.value)}
-                        className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
-                      >
-                        <option value="all">Status: All</option>
-                        <option value="inferred">Inferred</option>
-                        <option value="being_annotated">In Progress</option>
-                        <option value="annotated">Annotated</option>
-                        <option value="verified">Verified</option>
-                        <option value="completed">Completed</option>
-                      </select>
-                      <select
-                        value={annotationCountFilter}
-                        onChange={(e) =>
-                          setAnnotationCountFilter(e.target.value)
-                        }
-                        className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
-                      >
-                        <option value="all">Boxes: All</option>
-                        <option value="0">0 Boxes</option>
-                        <option value="1-5">1-5 Boxes</option>
-                        <option value="6-10">6-10 Boxes</option>
-                        <option value="11-20">11-20 Boxes</option>
-                        <option value="21+">21+ Boxes</option>
-                      </select>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                          Assignment
+                        </label>
+                        <select
+                          value={imageFilter}
+                          onChange={(e) => setImageFilter(e.target.value)}
+                          className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
+                        >
+                          <option value="all">All</option>
+                          <option value="assigned">Assigned</option>
+                          <option value="unassigned">Unassigned</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                          Annotator
+                        </label>
+                        <select
+                          value={annotatorFilter}
+                          onChange={(e) => setAnnotatorFilter(e.target.value)}
+                          className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
+                        >
+                          <option value="all">All</option>
+                          {annotators.map((annotator) => (
+                            <option key={annotator.id} value={annotator.id}>
+                              {annotator.first_name || annotator.username}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                          Status
+                        </label>
+                        <select
+                          value={statusFilter}
+                          onChange={(e) => setStatusFilter(e.target.value)}
+                          className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
+                        >
+                          <option value="all">All</option>
+                          <option value="inferred">Inferred</option>
+                          <option value="being_annotated">In Progress</option>
+                          <option value="annotated">Annotated</option>
+                          <option value="verified">Verified</option>
+                          <option value="completed">Completed</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                          Boxes
+                        </label>
+                        <select
+                          value={annotationCountFilter}
+                          onChange={(e) =>
+                            setAnnotationCountFilter(e.target.value)
+                          }
+                          className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2"
+                        >
+                          <option value="all">All</option>
+                          <option value="0">0</option>
+                          <option value="1-5">1-5</option>
+                          <option value="6-10">6-10</option>
+                          <option value="11-20">11-20</option>
+                          <option value="21+">21+</option>
+                        </select>
+                      </div>
                     </div>
 
                     {(imageFilter !== "all" ||
                       statusFilter !== "all" ||
-                      annotationCountFilter !== "all") && (
+                      annotationCountFilter !== "all" ||
+                      annotatorFilter !== "all" ||
+                      classFilter.length > 0) && (
                       <button
                         onClick={() => {
                           setImageFilter("all");
                           setStatusFilter("all");
                           setAnnotationCountFilter("all");
+                          setAnnotatorFilter("all");
+                          setClassFilter([]);
                         }}
                         className="text-sm text-red-600 font-medium hover:text-red-700"
                       >
@@ -713,38 +966,153 @@ export default function BatchDetail() {
                   </div>
                 </div>
 
-                {/* Active Filter Chips (Desktop/Tablet) */}
-                <div className="md:hidden mt-3 flex items-center justify-between">
-                  <div className="text-xs font-medium text-slate-500">
-                    Found {filteredImages.length} images
+                {/* Class Filter Checkboxes */}
+                {batch?.class_labels && batch.class_labels.length > 0 && (
+                  <div className="flex items-center gap-3 flex-wrap pt-3 border-t border-slate-200">
+                    <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                      Class Labels:
+                    </span>
+                    {batch.class_labels.map((label) => (
+                      <label
+                        key={label.class_id}
+                        className="flex items-center gap-2 cursor-pointer px-3 py-1.5 bg-white border border-slate-300 rounded-lg hover:border-slate-400 transition-colors"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={classFilter.includes(label.class_id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setClassFilter([...classFilter, label.class_id]);
+                            } else {
+                              setClassFilter(
+                                classFilter.filter(
+                                  (id) => id !== label.class_id
+                                )
+                              );
+                            }
+                          }}
+                          className="w-4 h-4 text-blue-600 rounded"
+                        />
+                        <div
+                          className="w-3 h-3 rounded"
+                          style={{ backgroundColor: label.color }}
+                        ></div>
+                        <span className="text-sm text-slate-700 font-medium">
+                          {label.name}
+                        </span>
+                        {label.count !== undefined && (
+                          <span className="text-xs text-slate-500">
+                            ({label.count})
+                          </span>
+                        )}
+                      </label>
+                    ))}
                   </div>
-                  {(imageFilter !== "all" ||
-                    statusFilter !== "all" ||
-                    annotationCountFilter !== "all") && (
-                    <button
-                      onClick={() => {
-                        setImageFilter("all");
-                        setStatusFilter("all");
-                        setAnnotationCountFilter("all");
-                      }}
-                      className="text-xs text-red-500 font-medium"
-                    >
-                      Reset Filters
-                    </button>
-                  )}
-                </div>
+                )}
               </div>
 
-              {/* Image Grid with Assignment & Status Info */}
-              <div
-                ref={scrollContainerRef}
-                className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 max-h-[600px] overflow-y-auto p-1"
-              >
-                {filteredImages.map((image, index) => (
-                  <div key={image.id} className="flex flex-col gap-2">
+              {/* Active Filter Chips (Desktop/Tablet) */}
+              <div className="md:hidden mt-3 flex items-center justify-between">
+                <div className="text-xs font-medium text-slate-500">
+                  Found {filteredImages.length} images
+                </div>
+                {(imageFilter !== "all" ||
+                  statusFilter !== "all" ||
+                  annotationCountFilter !== "all" ||
+                  annotatorFilter !== "all" ||
+                  classFilter.length > 0) && (
+                  <button
+                    onClick={() => {
+                      setImageFilter("all");
+                      setStatusFilter("all");
+                      setAnnotationCountFilter("all");
+                      setAnnotatorFilter("all");
+                      setClassFilter([]);
+                    }}
+                    className="text-xs text-red-500 font-medium"
+                  >
+                    Reset Filters
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Selection Toolbar */}
+            <div className="flex items-center justify-between mb-4 p-3 bg-slate-50 rounded-lg border border-slate-200">
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={
+                      selectedImages.length === filteredImages.length &&
+                      filteredImages.length > 0
+                    }
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        selectAllImages();
+                      } else {
+                        deselectAllImages();
+                      }
+                    }}
+                    className="w-4 h-4 text-blue-600 rounded"
+                  />
+                  <span className="text-sm font-medium text-slate-700">
+                    Select All
+                  </span>
+                </label>
+                {selectedImages.length > 0 && (
+                  <span className="text-sm text-slate-600">
+                    {selectedImages.length} selected
+                  </span>
+                )}
+              </div>
+
+              {selectedImages.length > 0 && (
+                <button
+                  onClick={handleDeleteSelectedImages}
+                  disabled={isDeletingImages}
+                  className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors disabled:opacity-50"
+                >
+                  {isDeletingImages ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Deleting...
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-4 h-4" />
+                      Delete Selected ({selectedImages.length})
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {/* Image Grid with Assignment & Status Info */}
+            <div
+              ref={scrollContainerRef}
+              className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 max-h-[600px] overflow-y-auto p-1"
+            >
+              {filteredImages.map((image, index) => (
+                <div key={image.id} className="flex flex-col gap-2">
+                  <div className="relative">
+                    {/* Checkbox - Top Left */}
+                    <div className="absolute top-2 left-2 z-10">
+                      <input
+                        type="checkbox"
+                        checked={selectedImages.includes(image.id)}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          toggleImageSelection(image.id);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-5 h-5 text-blue-600 rounded border-2 border-white shadow-lg cursor-pointer"
+                      />
+                    </div>
+
                     <Link
                       to={`/annotate/${batch.id}/${image.id}`}
-                      className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-transparent hover:border-blue-400 transition-all shadow-sm hover:shadow-lg"
+                      className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-transparent hover:border-blue-400 transition-all shadow-sm hover:shadow-lg block"
                       ref={
                         index === filteredImages.length - 5 && hasNextPage
                           ? lastImageElementRef
@@ -765,17 +1133,6 @@ export default function BatchDetail() {
                             Annotate
                           </span>
                         </div>
-                        <button
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            handleDeleteImage(image.id);
-                          }}
-                          className="p-2 bg-red-600/95 backdrop-blur-sm text-white rounded-lg hover:bg-red-700 transition-colors shadow-lg"
-                          title="Delete Image"
-                        >
-                          <Trash2 className="w-5 h-5" />
-                        </button>
                       </div>
 
                       {/* Status Badge - Top Right */}
@@ -790,9 +1147,9 @@ export default function BatchDetail() {
                         </span>
                       </div>
 
-                      {/* Assignment Badge - Top Left */}
+                      {/* Assignment Badge - Bottom Left */}
                       {image.assigned_to && (
-                        <div className="absolute top-2 left-2">
+                        <div className="absolute bottom-2 left-2">
                           <div className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-blue-600 text-white">
                             <User className="w-3 h-3" />
                             {image.assigned_to_name}
@@ -800,72 +1157,70 @@ export default function BatchDetail() {
                         </div>
                       )}
                     </Link>
-
-                    {/* Metadata - Below Image */}
-                    <div className="px-1">
-                      <p
-                        className="text-slate-800 text-xs truncate font-medium mb-1"
-                        title={image.filename}
-                      >
-                        {image.filename}
-                      </p>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-slate-400">
-                          {image.width && image.height
-                            ? `${image.width}×${image.height}`
-                            : "---"}
-                        </span>
-                        {image.annotation_count > 0 ? (
-                          <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[10px] font-bold">
-                            <Box className="w-2.5 h-2.5" />
-                            {image.annotation_count}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-slate-300 italic">
-                            Empty
-                          </span>
-                        )}
-                      </div>
-                    </div>
                   </div>
-                ))}
 
-                {/* Loader for loading more images */}
-                {isLoadingMore && (
-                  <div className="col-span-full flex items-center justify-center py-8">
-                    <div className="flex items-center gap-3 text-slate-500">
-                      <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-                      <span className="text-sm font-medium">
-                        Loading more images...
+                  {/* Metadata - Below Image */}
+                  <div className="px-1">
+                    <p
+                      className="text-slate-800 text-xs truncate font-medium mb-1"
+                      title={image.filename}
+                    >
+                      {image.filename}
+                    </p>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-slate-400">
+                        {image.width && image.height
+                          ? `${image.width}×${image.height}`
+                          : "---"}
                       </span>
+                      {image.annotation_count > 0 ? (
+                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[10px] font-bold">
+                          <Box className="w-2.5 h-2.5" />
+                          {image.annotation_count}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-300 italic">
+                          Empty
+                        </span>
+                      )}
                     </div>
                   </div>
-                )}
+                </div>
+              ))}
 
-                {/* End of list message */}
-                {!hasNextPage && filteredImages.length > 0 && (
-                  <div className="col-span-full flex items-center justify-center py-6">
-                    <p className="text-sm text-slate-400">All images loaded</p>
+              {/* Loader for loading more images */}
+              {isLoadingMore && (
+                <div className="col-span-full flex items-center justify-center py-8">
+                  <div className="flex items-center gap-3 text-slate-500">
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                    <span className="text-sm font-medium">
+                      Loading more images...
+                    </span>
                   </div>
-                )}
+                </div>
+              )}
 
-                {/* Empty state */}
-                {filteredImages.length === 0 && !isLoading && (
-                  <div className="col-span-full flex flex-col items-center justify-center py-12 text-center">
-                    <Image className="w-16 h-16 text-slate-300 mb-4" />
-                    <p className="text-slate-500 text-lg mb-2">
-                      No images found
-                    </p>
-                    <p className="text-slate-400 text-sm">
-                      Try adjusting your filters
-                    </p>
-                  </div>
-                )}
-              </div>
+              {/* End of list message */}
+              {!hasNextPage && filteredImages.length > 0 && (
+                <div className="col-span-full flex items-center justify-center py-6">
+                  <p className="text-sm text-slate-400">All images loaded</p>
+                </div>
+              )}
+
+              {/* Empty state */}
+              {filteredImages.length === 0 && !isLoading && (
+                <div className="col-span-full flex flex-col items-center justify-center py-12 text-center">
+                  <Image className="w-16 h-16 text-slate-300 mb-4" />
+                  <p className="text-slate-500 text-lg mb-2">No images found</p>
+                  <p className="text-slate-400 text-sm">
+                    Try adjusting your filters
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Smart Assign Modal */}
       {showAssignModal && (
@@ -1127,9 +1482,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
         distribution_mode: distributionMode,
         annotator_allocations: allocations,
         count_per_annotator: fixedCount,
-        image_ids: assignOnlyUnassigned
-          ? images.filter((i) => !i.assigned_to).map((i) => i.id)
-          : undefined,
+        assign_only_unassigned: assignOnlyUnassigned,
       });
 
       onSuccess();
@@ -1701,6 +2054,216 @@ function LabelsModal({ batch, onClose, onSuccess }) {
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+// Class Distribution Chart Component - Histogram with Percentages
+function ClassDistributionChart({ classDistribution }) {
+  if (!classDistribution || classDistribution.length === 0) {
+    return (
+      <div className="text-center py-12">
+        <BarChart3 className="w-16 h-16 text-slate-300 mx-auto mb-4" />
+        <p className="text-slate-500 text-lg">
+          No class distribution data available
+        </p>
+        <p className="text-slate-400 text-sm mt-2">
+          Start annotating images to see statistics
+        </p>
+      </div>
+    );
+  }
+
+  // Calculate totals
+  const totalInstances = classDistribution.reduce(
+    (sum, cls) => sum + cls.instance_count,
+    0
+  );
+
+  // Sort by instance count descending
+  const sortedDistribution = [...classDistribution].sort(
+    (a, b) => b.instance_count - a.instance_count
+  );
+
+  // Prepare data for Plotly
+  const classNames = sortedDistribution.map((cls) => cls.class_name);
+  const instanceCounts = sortedDistribution.map((cls) => cls.instance_count);
+  const percentages = sortedDistribution.map((cls) =>
+    totalInstances > 0
+      ? ((cls.instance_count / totalInstances) * 100).toFixed(1)
+      : 0
+  );
+  const colors = sortedDistribution.map((cls) => cls.color);
+
+  // Create hover text with detailed information
+  const hoverText = sortedDistribution.map(
+    (cls, idx) =>
+      `<b>${cls.class_name}</b><br>` +
+      `Instances: ${cls.instance_count.toLocaleString()}<br>` +
+      `Percentage: ${percentages[idx]}%<br>` +
+      `Images: ${cls.image_count.toLocaleString()}<br>` +
+      `Avg per image: ${(cls.instance_count / cls.image_count).toFixed(1)}`
+  );
+
+  const plotData = [
+    {
+      type: "bar",
+      x: classNames,
+      y: instanceCounts,
+      text: percentages.map((p) => `${p}%`),
+      textposition: "outside",
+      textfont: {
+        size: 12,
+        color: "#1e293b",
+        family: "Inter, sans-serif",
+        weight: 600,
+      },
+      hovertext: hoverText,
+      hoverinfo: "text",
+      marker: {
+        color: colors,
+        line: {
+          color: colors.map((c) => {
+            // Darken the color for border
+            const r = parseInt(c.slice(1, 3), 16);
+            const g = parseInt(c.slice(3, 5), 16);
+            const b = parseInt(c.slice(5, 7), 16);
+            return `rgb(${Math.max(0, r - 30)}, ${Math.max(
+              0,
+              g - 30
+            )}, ${Math.max(0, b - 30)})`;
+          }),
+          width: 2,
+        },
+        opacity: 0.85,
+      },
+    },
+  ];
+
+  const layout = {
+    title: {
+      text: "<b>Instance Distribution by Class</b>",
+      font: {
+        size: 20,
+        color: "#1e293b",
+        family: "Inter, sans-serif",
+      },
+      x: 0.05,
+      xanchor: "left",
+    },
+    xaxis: {
+      title: {
+        text: "<b>Class Name</b>",
+        font: {
+          size: 14,
+          color: "#475569",
+          family: "Inter, sans-serif",
+        },
+      },
+      tickangle: -45,
+      tickfont: {
+        size: 11,
+        color: "#64748b",
+        family: "Inter, sans-serif",
+      },
+      gridcolor: "#e2e8f0",
+      showgrid: false,
+    },
+    yaxis: {
+      title: {
+        text: "<b>Number of Instances</b>",
+        font: {
+          size: 14,
+          color: "#475569",
+          family: "Inter, sans-serif",
+        },
+      },
+      tickfont: {
+        size: 11,
+        color: "#64748b",
+        family: "Inter, sans-serif",
+      },
+      gridcolor: "#e2e8f0",
+      showgrid: true,
+      zeroline: true,
+      zerolinecolor: "#cbd5e1",
+    },
+    plot_bgcolor: "#ffffff",
+    paper_bgcolor: "#ffffff",
+    margin: {
+      l: 60,
+      r: 40,
+      t: 80,
+      b: 120,
+    },
+    hovermode: "closest",
+    hoverlabel: {
+      bgcolor: "#1e293b",
+      bordercolor: "#475569",
+      font: {
+        family: "Inter, sans-serif",
+        size: 13,
+        color: "#ffffff",
+      },
+    },
+    bargap: 0.2,
+    autosize: true,
+  };
+
+  const config = {
+    responsive: true,
+    displayModeBar: true,
+    displaylogo: false,
+    modeBarButtonsToRemove: ["pan2d", "lasso2d", "select2d", "autoScale2d"],
+    toImageButtonOptions: {
+      format: "png",
+      filename: "class_distribution",
+      height: 800,
+      width: 1200,
+      scale: 2,
+    },
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header with Summary */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-4 border-b border-slate-200">
+        <div>
+          <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+            <BarChart3 className="w-6 h-6 text-blue-600" />
+            Instance Distribution Histogram
+          </h3>
+          <p className="text-sm text-slate-500 mt-1">
+            {totalInstances.toLocaleString()} total instances across{" "}
+            {classDistribution.length} classes
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="bg-blue-50 rounded-lg px-4 py-2 text-center">
+            <div className="text-2xl font-bold text-blue-600">
+              {totalInstances.toLocaleString()}
+            </div>
+            <div className="text-xs text-slate-600">Total Boxes</div>
+          </div>
+          <div className="bg-violet-50 rounded-lg px-4 py-2 text-center">
+            <div className="text-2xl font-bold text-violet-600">
+              {classDistribution.length}
+            </div>
+            <div className="text-xs text-slate-600">Classes</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Plotly Histogram */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <Plot
+          data={plotData}
+          layout={layout}
+          config={config}
+          style={{ width: "100%", height: "500px" }}
+          useResizeHandler={true}
+        />
       </div>
     </div>
   );
