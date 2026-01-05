@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAnnotationStore } from "../stores/annotationStore";
 import { useAuthImage } from "../hooks/useAuthImage";
@@ -811,7 +811,7 @@ export default function Annotate() {
   );
 }
 
-// Annotation Canvas Component
+// Annotation Canvas Component - Complete rewrite with CSS transform-based zoom
 function AnnotationCanvas({
   image,
   annotations,
@@ -822,488 +822,444 @@ function AnnotationCanvas({
   onBoxUpdated,
 }) {
   const containerRef = useRef(null);
-  const [imgLoaded, setImgLoaded] = useState(false);
-  const [imgSize, setImgSize] = useState({ width: 0, height: 0 });
-  const [baseScale, setBaseScale] = useState(1);
-  const [zoomLevel, setZoomLevel] = useState(1);
-  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [drawStart, setDrawStart] = useState(null);
-  const [drawEnd, setDrawEnd] = useState(null);
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragTarget, setDragTarget] = useState(null);
-  const [isResizing, setIsResizing] = useState(false);
-  const [resizeTarget, setResizeTarget] = useState(null);
-  const [isPanning, setIsPanning] = useState(false);
-  const [panStart, setPanStart] = useState(null);
 
-  const imgRef = useRef(null);
+  // Core state
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [naturalWidth, setNaturalWidth] = useState(0);
+  const [naturalHeight, setNaturalHeight] = useState(0);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [containerHeight, setContainerHeight] = useState(0);
 
-  // Fetch image with authentication
-  const { imageUrl, isLoading: imageLoading } = useAuthImage(image?.id);
+  // Transform state: zoom (1 = 100% = fit to view) and pan (in pixels)
+  const [zoom, setZoom] = useState(1);
+  const [panX, setPanX] = useState(0);
+  const [panY, setPanY] = useState(0);
 
-  // Combined scale
-  const scale = baseScale * zoomLevel;
+  // Interaction state
+  const [mode, setMode] = useState("idle"); // idle, drawing, dragging, resizing, panning
+  const [interactionData, setInteractionData] = useState(null);
 
-  // Calculate displayed dimensions (memoized for consistency)
-  const displayedWidth = imgSize.width * scale;
-  const displayedHeight = imgSize.height * scale;
+  // Fetch image
+  const { imageUrl, isLoading: fetchingImage } = useAuthImage(image?.id);
 
-  // Calculate base offset (centered)
-  const baseOffsetX = containerRef.current
-    ? (containerRef.current.clientWidth - displayedWidth) / 2
-    : 0;
-  const baseOffsetY = containerRef.current
-    ? (containerRef.current.clientHeight - displayedHeight) / 2
-    : 0;
-
-  const offset = {
-    x: baseOffsetX + panOffset.x,
-    y: baseOffsetY + panOffset.y,
-  };
-
-  // Calculate base scale when image loads
-  useEffect(() => {
-    if (
-      imgLoaded &&
-      containerRef.current &&
-      imgSize.width > 0 &&
-      imgSize.height > 0
-    ) {
-      const container = containerRef.current;
-      const containerWidth = container.clientWidth;
-      const containerHeight = container.clientHeight;
-
-      const scaleX = containerWidth / imgSize.width;
-      const scaleY = containerHeight / imgSize.height;
-      const newScale = Math.min(scaleX, scaleY, 1);
-
-      setBaseScale(newScale);
-      setZoomLevel(1);
-      setPanOffset({ x: 0, y: 0 });
-    }
-  }, [imgLoaded, imgSize.width, imgSize.height]);
-
-  // Reset when image changes
-  useEffect(() => {
-    setImgLoaded(false);
-    setZoomLevel(1);
-    setPanOffset({ x: 0, y: 0 });
-  }, [image?.id, imageUrl]);
-
-  const handleImageLoad = (e) => {
-    setImgSize({
-      width: e.target.naturalWidth,
-      height: e.target.naturalHeight,
-    });
-    setImgLoaded(true);
-  };
-
-  // Touch handlers to emulate mouse events
-  const handleTouchStart = (e) => {
-    e.preventDefault(); // Prevent scrolling
-    const touch = e.touches[0];
-    const mouseEvent = new MouseEvent("mousedown", {
-      clientX: touch.clientX,
-      clientY: touch.clientY,
-      button: 0,
-      buttons: 1,
-    });
-    handleMouseDown(mouseEvent);
-  };
-
-  const handleTouchMove = (e) => {
-    e.preventDefault();
-    const touch = e.touches[0];
-    const mouseEvent = new MouseEvent("mousemove", {
-      clientX: touch.clientX,
-      clientY: touch.clientY,
-      button: 0,
-      buttons: 1,
-    });
-    handleMouseMove(mouseEvent);
-  };
-
-  const handleTouchEnd = (e) => {
-    e.preventDefault();
-    const mouseEvent = new MouseEvent("mouseup", {
-      button: 0,
-      buttons: 0,
-    });
-    handleMouseUp(mouseEvent);
-  };
-
-  // Handle zoom with scroll wheel - zoom toward cursor position
-  const handleWheel = useCallback(
-    (e) => {
-      e.preventDefault();
-
-      if (!containerRef.current || !imgSize.width || !imgSize.height) return;
-
-      const rect = containerRef.current.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const mouseY = e.clientY - rect.top;
-
-      const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
-      const newZoomLevel = Math.max(0.5, Math.min(5, zoomLevel * zoomFactor));
-
-      const container = containerRef.current;
-      const containerWidth = container.clientWidth;
-      const containerHeight = container.clientHeight;
-
-      // Current dimensions and offsets
-      const currentScale = baseScale * zoomLevel;
-      const currentDisplayedWidth = imgSize.width * currentScale;
-      const currentDisplayedHeight = imgSize.height * currentScale;
-      const currentBaseOffsetX = (containerWidth - currentDisplayedWidth) / 2;
-      const currentBaseOffsetY = (containerHeight - currentDisplayedHeight) / 2;
-      const currentOffsetX = currentBaseOffsetX + panOffset.x;
-      const currentOffsetY = currentBaseOffsetY + panOffset.y;
-
-      // New dimensions and offsets after zoom
-      const newScale = baseScale * newZoomLevel;
-      const newDisplayedWidth = imgSize.width * newScale;
-      const newDisplayedHeight = imgSize.height * newScale;
-      const newBaseOffsetX = (containerWidth - newDisplayedWidth) / 2;
-      const newBaseOffsetY = (containerHeight - newDisplayedHeight) / 2;
-
-      // Point on image (in normalized 0-1 coordinates) under the cursor
-      const imagePointX = (mouseX - currentOffsetX) / currentDisplayedWidth;
-      const imagePointY = (mouseY - currentOffsetY) / currentDisplayedHeight;
-
-      // Calculate new pan to keep the same image point under the cursor
-      const newOffsetX = mouseX - imagePointX * newDisplayedWidth;
-      const newOffsetY = mouseY - imagePointY * newDisplayedHeight;
-
-      const newPanX = newOffsetX - newBaseOffsetX;
-      const newPanY = newOffsetY - newBaseOffsetY;
-
-      setZoomLevel(newZoomLevel);
-      setPanOffset({ x: newPanX, y: newPanY });
-    },
-    [zoomLevel, baseScale, imgSize.width, imgSize.height, panOffset]
-  );
-
+  // ========== Container size tracking ==========
   useEffect(() => {
     const container = containerRef.current;
-    if (container) {
-      container.addEventListener("wheel", handleWheel, { passive: false });
-      return () => container.removeEventListener("wheel", handleWheel);
+    if (!container) return;
+
+    const measure = () => {
+      setContainerWidth(container.clientWidth);
+      setContainerHeight(container.clientHeight);
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  // ========== All derived calculations in ONE useMemo ==========
+  const layout = useMemo(() => {
+    // Base scale: scales the image to fit within the container (contain mode)
+    let baseScale = 1;
+    if (naturalWidth && naturalHeight && containerWidth && containerHeight) {
+      baseScale = Math.min(containerWidth / naturalWidth, containerHeight / naturalHeight);
     }
-  }, [handleWheel]);
 
-  // Convert screen coordinates to normalized coordinates
-  const screenToNormalized = useCallback(
-    (screenX, screenY) => {
-      const x = (screenX - offset.x) / displayedWidth;
-      const y = (screenY - offset.y) / displayedHeight;
-      return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
-    },
-    [offset, displayedWidth, displayedHeight]
-  );
+    // Fitted dimensions (at zoom=1, image fits in container)
+    const fittedWidth = naturalWidth * baseScale;
+    const fittedHeight = naturalHeight * baseScale;
 
-  // Check if mouse is near a resize handle
-  const getResizeHandle = (x, y, ann) => {
-    const boxX = (ann.x_center - ann.width / 2) * displayedWidth + offset.x;
-    const boxY = (ann.y_center - ann.height / 2) * displayedHeight + offset.y;
-    const boxW = ann.width * displayedWidth;
-    const boxH = ann.height * displayedHeight;
-    const handleSize = 10;
+    // Actual displayed dimensions after zoom
+    const displayWidth = fittedWidth * zoom;
+    const displayHeight = fittedHeight * zoom;
 
-    // Check corners
-    if (Math.abs(x - boxX) < handleSize && Math.abs(y - boxY) < handleSize)
-      return "nw";
-    if (
-      Math.abs(x - (boxX + boxW)) < handleSize &&
-      Math.abs(y - boxY) < handleSize
-    )
-      return "ne";
-    if (
-      Math.abs(x - boxX) < handleSize &&
-      Math.abs(y - (boxY + boxH)) < handleSize
-    )
-      return "sw";
-    if (
-      Math.abs(x - (boxX + boxW)) < handleSize &&
-      Math.abs(y - (boxY + boxH)) < handleSize
-    )
-      return "se";
+    // Image position: centered in container, then offset by pan
+    const imageX = (containerWidth - displayWidth) / 2 + panX;
+    const imageY = (containerHeight - displayHeight) / 2 + panY;
 
-    // Check edges
-    if (Math.abs(x - boxX) < handleSize && y > boxY && y < boxY + boxH)
-      return "w";
-    if (Math.abs(x - (boxX + boxW)) < handleSize && y > boxY && y < boxY + boxH)
-      return "e";
-    if (Math.abs(y - boxY) < handleSize && x > boxX && x < boxX + boxW)
-      return "n";
-    if (Math.abs(y - (boxY + boxH)) < handleSize && x > boxX && x < boxX + boxW)
-      return "s";
+    return {
+      baseScale,
+      fittedWidth,
+      fittedHeight,
+      displayWidth,
+      displayHeight,
+      imageX,
+      imageY,
+    };
+  }, [naturalWidth, naturalHeight, containerWidth, containerHeight, zoom, panX, panY]);
+
+  // Destructure for convenience
+  const { displayWidth, displayHeight, imageX, imageY, fittedWidth, fittedHeight } = layout;
+
+  // ========== Reset on image change ==========
+  useEffect(() => {
+    setImageLoaded(false);
+    setNaturalWidth(0);
+    setNaturalHeight(0);
+    setZoom(1);
+    setPanX(0);
+    setPanY(0);
+    setMode("idle");
+    setInteractionData(null);
+  }, [image?.id, imageUrl]);
+
+  // ========== Image load handler ==========
+  const onImageLoad = (e) => {
+    const img = e.target;
+    setNaturalWidth(img.naturalWidth);
+    setNaturalHeight(img.naturalHeight);
+    setImageLoaded(true);
+  };
+
+  // ========== Helper functions (NOT useCallback - always use fresh values) ==========
+  // Convert screen coordinates (relative to container) to normalized image coordinates (0-1)
+  const screenToNormalized = (screenX, screenY) => {
+    if (displayWidth === 0 || displayHeight === 0) {
+      return { x: 0, y: 0 };
+    }
+    const x = (screenX - imageX) / displayWidth;
+    const y = (screenY - imageY) / displayHeight;
+    return {
+      x: Math.max(0, Math.min(1, x)),
+      y: Math.max(0, Math.min(1, y)),
+    };
+  };
+
+  // Get annotation box in screen coordinates
+  const getBoxScreen = (ann) => {
+    const left = (ann.x_center - ann.width / 2) * displayWidth + imageX;
+    const top = (ann.y_center - ann.height / 2) * displayHeight + imageY;
+    const width = ann.width * displayWidth;
+    const height = ann.height * displayHeight;
+    return { left, top, width, height };
+  };
+
+  // Hit testing for resize handles
+  const getResizeHandle = (screenX, screenY, ann) => {
+    const box = getBoxScreen(ann);
+    const tolerance = 8;
+
+    const nearLeft = Math.abs(screenX - box.left) < tolerance;
+    const nearRight = Math.abs(screenX - (box.left + box.width)) < tolerance;
+    const nearTop = Math.abs(screenY - box.top) < tolerance;
+    const nearBottom = Math.abs(screenY - (box.top + box.height)) < tolerance;
+    const inHorizRange = screenX > box.left - tolerance && screenX < box.left + box.width + tolerance;
+    const inVertRange = screenY > box.top - tolerance && screenY < box.top + box.height + tolerance;
+
+    if (nearLeft && nearTop) return "nw";
+    if (nearRight && nearTop) return "ne";
+    if (nearLeft && nearBottom) return "sw";
+    if (nearRight && nearBottom) return "se";
+    if (nearTop && inHorizRange) return "n";
+    if (nearBottom && inHorizRange) return "s";
+    if (nearLeft && inVertRange) return "w";
+    if (nearRight && inVertRange) return "e";
 
     return null;
   };
 
+  // Hit test for clicking on annotations
+  const hitTestAnnotation = (screenX, screenY) => {
+    // Check in reverse order (top-most first)
+    for (let i = annotations.length - 1; i >= 0; i--) {
+      const ann = annotations[i];
+      const box = getBoxScreen(ann);
+      if (
+        screenX >= box.left &&
+        screenX <= box.left + box.width &&
+        screenY >= box.top &&
+        screenY <= box.top + box.height
+      ) {
+        return ann;
+      }
+    }
+    return null;
+  };
+
+  // ========== Store current values in ref for wheel handler ==========
+  const stateRef = useRef({ zoom, panX, panY, displayWidth, displayHeight, fittedWidth, fittedHeight, containerWidth, containerHeight });
+  stateRef.current = { zoom, panX, panY, displayWidth, displayHeight, fittedWidth, fittedHeight, containerWidth, containerHeight };
+
+  // ========== Mouse wheel zoom (uses ref to avoid stale closures) ==========
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e) => {
+      e.preventDefault();
+      if (!naturalWidth || !naturalHeight) return;
+
+      const { zoom: currentZoom, panX: currentPanX, panY: currentPanY, displayWidth: dw, displayHeight: dh, fittedWidth: fw, fittedHeight: fh, containerWidth: cw, containerHeight: ch } = stateRef.current;
+
+      const rect = container.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      // Zoom factor
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      const newZoom = Math.max(0.25, Math.min(10, currentZoom * factor));
+
+      // Calculate new display dimensions
+      const newDisplayWidth = fw * newZoom;
+      const newDisplayHeight = fh * newZoom;
+
+      // Current image position
+      const currentImageX = (cw - dw) / 2 + currentPanX;
+      const currentImageY = (ch - dh) / 2 + currentPanY;
+
+      // Point on image under cursor (as fraction 0-1)
+      const pointX = dw > 0 ? (mouseX - currentImageX) / dw : 0.5;
+      const pointY = dh > 0 ? (mouseY - currentImageY) / dh : 0.5;
+
+      // New image position to keep point under cursor
+      const newImageX = mouseX - pointX * newDisplayWidth;
+      const newImageY = mouseY - pointY * newDisplayHeight;
+
+      // Calculate new pan offset
+      const newPanX = newImageX - (cw - newDisplayWidth) / 2;
+      const newPanY = newImageY - (ch - newDisplayHeight) / 2;
+
+      setZoom(newZoom);
+      setPanX(newPanX);
+      setPanY(newPanY);
+    };
+
+    container.addEventListener("wheel", handleWheel, { passive: false });
+    return () => container.removeEventListener("wheel", handleWheel);
+  }, [naturalWidth, naturalHeight]);
+
+  // ========== Mouse handlers ==========
+  const getMousePos = (e) => {
+    const rect = containerRef.current.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
+
   const handleMouseDown = (e) => {
     if (e.button !== 0) return;
+    const pos = getMousePos(e);
 
-    const rect = containerRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    // Check if clicking on a resize handle of selected annotation
+    // Check for resize handle on selected annotation
     if (selectedId) {
       const selectedAnn = annotations.find((a) => a.id === selectedId);
       if (selectedAnn) {
-        const handle = getResizeHandle(x, y, selectedAnn);
+        const handle = getResizeHandle(pos.x, pos.y, selectedAnn);
         if (handle) {
-          setIsResizing(true);
-          setResizeTarget({
-            id: selectedId,
+          setMode("resizing");
+          setInteractionData({
             handle,
-            startX: x,
-            startY: y,
-            original: { ...selectedAnn },
+            startPos: pos,
+            originalAnn: { ...selectedAnn },
           });
           return;
         }
       }
     }
 
-    // Check if clicking on an annotation
-    const clickedAnnotation = annotations.find((ann) => {
-      const boxX = (ann.x_center - ann.width / 2) * displayedWidth + offset.x;
-      const boxY = (ann.y_center - ann.height / 2) * displayedHeight + offset.y;
-      const boxW = ann.width * displayedWidth;
-      const boxH = ann.height * displayedHeight;
-      return x >= boxX && x <= boxX + boxW && y >= boxY && y <= boxY + boxH;
-    });
-
-    if (clickedAnnotation) {
-      onSelect(clickedAnnotation.id);
-      // Start dragging on single click if already selected
-      if (clickedAnnotation.id === selectedId) {
-        setIsDragging(true);
-        setDragTarget({ id: clickedAnnotation.id, startX: x, startY: y });
+    // Check for annotation hit
+    const hitAnn = hitTestAnnotation(pos.x, pos.y);
+    if (hitAnn) {
+      onSelect(hitAnn.id);
+      if (hitAnn.id === selectedId) {
+        setMode("dragging");
+        setInteractionData({
+          annId: hitAnn.id,
+          startPos: pos,
+          originalAnn: { ...hitAnn },
+        });
       }
-    } else if (e.shiftKey || e.button === 1) {
-      // Shift+click or middle mouse to pan
-      setIsPanning(true);
-      setPanStart({ x, y, offsetX: panOffset.x, offsetY: panOffset.y });
-    } else {
-      onSelect(null);
-      setIsDrawing(true);
-      setDrawStart({ x, y });
-      setDrawEnd({ x, y });
+      return;
     }
+
+    // Shift+click to pan
+    if (e.shiftKey) {
+      setMode("panning");
+      setInteractionData({
+        startPos: pos,
+        startPan: { x: panX, y: panY },
+      });
+      return;
+    }
+
+    // Start drawing
+    onSelect(null);
+    setMode("drawing");
+    setInteractionData({
+      startPos: pos,
+      currentPos: pos,
+    });
   };
 
   const handleMouseMove = (e) => {
     if (!containerRef.current) return;
+    const pos = getMousePos(e);
 
-    const rect = containerRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    if (mode === "panning" && interactionData) {
+      setPanX(interactionData.startPan.x + (pos.x - interactionData.startPos.x));
+      setPanY(interactionData.startPan.y + (pos.y - interactionData.startPos.y));
+      return;
+    }
 
-    // Handle panning
-    if (isPanning && panStart) {
-      setPanOffset({
-        x: panStart.offsetX + (x - panStart.x),
-        y: panStart.offsetY + (y - panStart.y),
+    if (mode === "drawing" && interactionData) {
+      setInteractionData({ ...interactionData, currentPos: pos });
+      return;
+    }
+
+    if (mode === "dragging" && interactionData) {
+      const dx = (pos.x - interactionData.startPos.x) / displayWidth;
+      const dy = (pos.y - interactionData.startPos.y) / displayHeight;
+      const orig = interactionData.originalAnn;
+
+      const newCenterX = Math.max(orig.width / 2, Math.min(1 - orig.width / 2, orig.x_center + dx));
+      const newCenterY = Math.max(orig.height / 2, Math.min(1 - orig.height / 2, orig.y_center + dy));
+
+      onBoxUpdated(interactionData.annId, {
+        x_center: newCenterX,
+        y_center: newCenterY,
       });
       return;
     }
 
-    // Handle resizing
-    if (isResizing && resizeTarget) {
-      const ann = resizeTarget.original;
-      const dx = (x - resizeTarget.startX) / displayedWidth;
-      const dy = (y - resizeTarget.startY) / displayedHeight;
+    if (mode === "resizing" && interactionData) {
+      const { handle, startPos, originalAnn } = interactionData;
+      const dx = (pos.x - startPos.x) / displayWidth;
+      const dy = (pos.y - startPos.y) / displayHeight;
 
-      let newX = ann.x_center;
-      let newY = ann.y_center;
-      let newW = ann.width;
-      let newH = ann.height;
-
-      const handle = resizeTarget.handle;
+      let { x_center, y_center, width, height } = originalAnn;
 
       if (handle.includes("e")) {
-        newW = Math.max(0.02, ann.width + dx);
-        newX = ann.x_center + dx / 2;
+        width = Math.max(0.02, originalAnn.width + dx);
+        x_center = originalAnn.x_center + dx / 2;
       }
       if (handle.includes("w")) {
-        newW = Math.max(0.02, ann.width - dx);
-        newX = ann.x_center + dx / 2;
+        width = Math.max(0.02, originalAnn.width - dx);
+        x_center = originalAnn.x_center + dx / 2;
       }
       if (handle.includes("s")) {
-        newH = Math.max(0.02, ann.height + dy);
-        newY = ann.y_center + dy / 2;
+        height = Math.max(0.02, originalAnn.height + dy);
+        y_center = originalAnn.y_center + dy / 2;
       }
       if (handle.includes("n")) {
-        newH = Math.max(0.02, ann.height - dy);
-        newY = ann.y_center + dy / 2;
+        height = Math.max(0.02, originalAnn.height - dy);
+        y_center = originalAnn.y_center + dy / 2;
       }
 
-      // Clamp values
-      newX = Math.max(newW / 2, Math.min(1 - newW / 2, newX));
-      newY = Math.max(newH / 2, Math.min(1 - newH / 2, newY));
+      // Clamp
+      x_center = Math.max(width / 2, Math.min(1 - width / 2, x_center));
+      y_center = Math.max(height / 2, Math.min(1 - height / 2, y_center));
 
-      onBoxUpdated(resizeTarget.id, {
-        x_center: newX,
-        y_center: newY,
-        width: newW,
-        height: newH,
-      });
+      onBoxUpdated(selectedId, { x_center, y_center, width, height });
       return;
     }
 
-    if (isDrawing && drawStart) {
-      setDrawEnd({ x, y });
-    }
-
-    if (isDragging && dragTarget) {
-      const ann = annotations.find((a) => a.id === dragTarget.id);
-      if (ann) {
-        const dx = (x - dragTarget.startX) / displayedWidth;
-        const dy = (y - dragTarget.startY) / displayedHeight;
-
-        onBoxUpdated(dragTarget.id, {
-          x_center: Math.max(
-            ann.width / 2,
-            Math.min(1 - ann.width / 2, ann.x_center + dx)
-          ),
-          y_center: Math.max(
-            ann.height / 2,
-            Math.min(1 - ann.height / 2, ann.y_center + dy)
-          ),
-        });
-
-        setDragTarget({ ...dragTarget, startX: x, startY: y });
-      }
-    }
-
-    // Update cursor based on hover
-    if (!isDrawing && !isDragging && !isResizing && selectedId) {
-      const selectedAnn = annotations.find((a) => a.id === selectedId);
-      if (selectedAnn) {
-        const handle = getResizeHandle(x, y, selectedAnn);
-        if (handle) {
-          const cursors = {
-            nw: "nw-resize",
-            ne: "ne-resize",
-            sw: "sw-resize",
-            se: "se-resize",
-            n: "n-resize",
-            s: "s-resize",
-            e: "e-resize",
-            w: "w-resize",
-          };
-          containerRef.current.style.cursor = cursors[handle];
-          return;
+    // Update cursor
+    if (mode === "idle") {
+      if (selectedId) {
+        const selectedAnn = annotations.find((a) => a.id === selectedId);
+        if (selectedAnn) {
+          const handle = getResizeHandle(pos.x, pos.y, selectedAnn);
+          if (handle) {
+            const cursors = {
+              nw: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", se: "nwse-resize",
+              n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize",
+            };
+            containerRef.current.style.cursor = cursors[handle];
+            return;
+          }
         }
       }
+      containerRef.current.style.cursor = "crosshair";
     }
-    containerRef.current.style.cursor = "crosshair";
   };
 
   const handleMouseUp = () => {
-    if (isDrawing && drawStart && drawEnd) {
-      const start = screenToNormalized(drawStart.x, drawStart.y);
-      const end = screenToNormalized(drawEnd.x, drawEnd.y);
+    if (mode === "drawing" && interactionData) {
+      const start = screenToNormalized(interactionData.startPos.x, interactionData.startPos.y);
+      const end = screenToNormalized(interactionData.currentPos.x, interactionData.currentPos.y);
 
       const width = Math.abs(end.x - start.x);
       const height = Math.abs(end.y - start.y);
 
       if (width > 0.01 && height > 0.01) {
-        const x_center = (start.x + end.x) / 2;
-        const y_center = (start.y + end.y) / 2;
-        onBoxCreated({ x_center, y_center, width, height });
+        onBoxCreated({
+          x_center: (start.x + end.x) / 2,
+          y_center: (start.y + end.y) / 2,
+          width,
+          height,
+        });
       }
     }
 
-    setIsDrawing(false);
-    setDrawStart(null);
-    setDrawEnd(null);
-    setIsDragging(false);
-    setDragTarget(null);
-    setIsResizing(false);
-    setResizeTarget(null);
-    setIsPanning(false);
-    setPanStart(null);
+    setMode("idle");
+    setInteractionData(null);
   };
 
-  // Zoom controls
-  const handleZoomIn = () => setZoomLevel((prev) => Math.min(5, prev * 1.2));
-  const handleZoomOut = () => setZoomLevel((prev) => Math.max(0.5, prev / 1.2));
+  // ========== Touch handlers ==========
+  const handleTouchStart = (e) => {
+    e.preventDefault();
+    const touch = e.touches[0];
+    handleMouseDown({ button: 0, clientX: touch.clientX, clientY: touch.clientY, shiftKey: false });
+  };
+
+  const handleTouchMove = (e) => {
+    e.preventDefault();
+    const touch = e.touches[0];
+    handleMouseMove({ clientX: touch.clientX, clientY: touch.clientY });
+  };
+
+  const handleTouchEnd = (e) => {
+    e.preventDefault();
+    handleMouseUp();
+  };
+
+  // ========== Zoom controls ==========
+  const handleZoomIn = () => setZoom((z) => Math.min(10, z * 1.25));
+  const handleZoomOut = () => setZoom((z) => Math.max(0.25, z / 1.25));
   const handleZoomReset = () => {
-    setZoomLevel(1);
-    setPanOffset({ x: 0, y: 0 });
+    setZoom(1);
+    setPanX(0);
+    setPanY(0);
   };
 
-  // Render drawing box
+  // ========== Render helpers ==========
   const renderDrawingBox = () => {
-    if (!isDrawing || !drawStart || !drawEnd) return null;
+    if (mode !== "drawing" || !interactionData) return null;
 
-    const x = Math.min(drawStart.x, drawEnd.x);
-    const y = Math.min(drawStart.y, drawEnd.y);
-    const w = Math.abs(drawEnd.x - drawStart.x);
-    const h = Math.abs(drawEnd.y - drawStart.y);
+    const { startPos, currentPos } = interactionData;
+    const left = Math.min(startPos.x, currentPos.x);
+    const top = Math.min(startPos.y, currentPos.y);
+    const width = Math.abs(currentPos.x - startPos.x);
+    const height = Math.abs(currentPos.y - startPos.y);
 
     return (
       <div
         className="absolute border-2 border-dashed border-blue-400 bg-blue-400/20 pointer-events-none"
-        style={{ left: x, top: y, width: w, height: h }}
+        style={{ left, top, width, height }}
       />
     );
   };
 
-  // Render resize handles for selected annotation
   const renderResizeHandles = (ann) => {
-    const boxX = (ann.x_center - ann.width / 2) * displayedWidth + offset.x;
-    const boxY = (ann.y_center - ann.height / 2) * displayedHeight + offset.y;
-    const boxW = ann.width * displayedWidth;
-    const boxH = ann.height * displayedHeight;
+    const box = getBoxScreen(ann);
+    const handleClass = "absolute w-3 h-3 bg-white border-2 border-blue-500 rounded-sm pointer-events-none";
+    const positions = [
+      { left: box.left - 6, top: box.top - 6 },
+      { left: box.left + box.width - 6, top: box.top - 6 },
+      { left: box.left - 6, top: box.top + box.height - 6 },
+      { left: box.left + box.width - 6, top: box.top + box.height - 6 },
+      { left: box.left + box.width / 2 - 6, top: box.top - 6 },
+      { left: box.left + box.width / 2 - 6, top: box.top + box.height - 6 },
+      { left: box.left - 6, top: box.top + box.height / 2 - 6 },
+      { left: box.left + box.width - 6, top: box.top + box.height / 2 - 6 },
+    ];
 
-    const handleStyle =
-      "absolute w-3 h-3 bg-white border-2 border-blue-500 rounded-sm pointer-events-none";
-
-    return (
-      <>
-        {/* Corners */}
-        <div
-          className={handleStyle}
-          style={{ left: boxX - 6, top: boxY - 6 }}
-        />
-        <div
-          className={handleStyle}
-          style={{ left: boxX + boxW - 6, top: boxY - 6 }}
-        />
-        <div
-          className={handleStyle}
-          style={{ left: boxX - 6, top: boxY + boxH - 6 }}
-        />
-        <div
-          className={handleStyle}
-          style={{ left: boxX + boxW - 6, top: boxY + boxH - 6 }}
-        />
-        {/* Edges */}
-        <div
-          className={handleStyle}
-          style={{ left: boxX + boxW / 2 - 6, top: boxY - 6 }}
-        />
-        <div
-          className={handleStyle}
-          style={{ left: boxX + boxW / 2 - 6, top: boxY + boxH - 6 }}
-        />
-        <div
-          className={handleStyle}
-          style={{ left: boxX - 6, top: boxY + boxH / 2 - 6 }}
-        />
-        <div
-          className={handleStyle}
-          style={{ left: boxX + boxW - 6, top: boxY + boxH / 2 - 6 }}
-        />
-      </>
-    );
+    return positions.map((pos, i) => (
+      <div key={i} className={handleClass} style={pos} />
+    ));
   };
+
+  // Display percentage (100% = fit to view)
+  const zoomPercent = Math.round(zoom * 100);
 
   return (
     <div
@@ -1317,115 +1273,134 @@ function AnnotationCanvas({
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Image */}
-      {imageUrl && (
-        <img
-          ref={imgRef}
-          src={imageUrl}
-          alt={image.filename}
-          onLoad={handleImageLoad}
-          className="absolute pointer-events-none"
+      {/* Image + Annotations Wrapper - single container for perfect alignment */}
+      {imageUrl && displayWidth > 0 && displayHeight > 0 && (
+        <div
+          className="absolute"
           style={{
-            left: offset.x,
-            top: offset.y,
-            width: displayedWidth,
-            height: displayedHeight,
+            left: imageX,
+            top: imageY,
+            width: displayWidth,
+            height: displayHeight,
           }}
-          draggable={false}
-        />
-      )}
+        >
+          {/* Image fills the wrapper exactly */}
+          <img
+            src={imageUrl}
+            alt={image.filename}
+            onLoad={onImageLoad}
+            draggable={false}
+            className="absolute inset-0 w-full h-full pointer-events-none select-none"
+          />
 
-      {/* Annotations */}
-      {imgLoaded &&
-        annotations.map((ann) => {
-          const x = (ann.x_center - ann.width / 2) * displayedWidth + offset.x;
-          const y =
-            (ann.y_center - ann.height / 2) * displayedHeight + offset.y;
-          const w = ann.width * displayedWidth;
-          const h = ann.height * displayedHeight;
+          {/* Annotations - positioned with percentages relative to wrapper */}
+          {imageLoaded &&
+            annotations.map((ann) => {
+              const isSelected = ann.id === selectedId;
 
-          const isSelected = ann.id === selectedId;
+              const hasQualityIssue =
+                ann.quality_status && ann.quality_status !== "okay" && ann.quality_status !== "unknown";
 
-          const hasQualityIssue = ann.quality_status && 
-            ann.quality_status !== 'okay' && 
-            ann.quality_status !== 'unknown';
-          
-          // Get quality indicator with proper color
-          const getQualityIndicator = () => {
-            if (!hasQualityIssue) return null;
-            
-            let bgColor, text;
-            if (ann.quality_status === 'blurry') {
-              bgColor = '#f59e0b'; // amber-500
-              text = '⚠';
-            } else if (ann.quality_status === 'pixelated') {
-              bgColor = '#f97316'; // orange-500
-              text = '⚠';
-            } else if (ann.quality_status === 'small_object') {
-              bgColor = '#ef4444'; // red-500
-              text = '⚠';
-            }
-            
-            return { bgColor, text };
-          };
-          
-          const qualityIndicator = getQualityIndicator();
+              const qualityIndicator = hasQualityIssue
+                ? {
+                    bgColor:
+                      ann.quality_status === "blurry"
+                        ? "#f59e0b"
+                        : ann.quality_status === "pixelated"
+                        ? "#f97316"
+                        : "#ef4444",
+                    text: "⚠",
+                  }
+                : null;
 
-          return (
-            <div
-              key={ann.id}
-              className={`absolute border-2 ${
-                isSelected ? "border-4" : ""
-              } pointer-events-none`}
-              style={{
-                left: x,
-                top: y,
-                width: w,
-                height: h,
-                borderColor: ann.class_color,
-                backgroundColor: `${ann.class_color}20`,
-              }}
-            >
-              {showLabels && (
-                <div className="absolute left-0 top-0 flex items-center gap-1" style={{ top: -24 }}>
-                  {/* Class label */}
-                  <div
-                    className="px-1.5 py-0.5 text-xs font-medium text-white whitespace-nowrap"
-                    style={{
-                      backgroundColor: ann.class_color,
-                    }}
-                  >
-                    {ann.class_name}
-                  </div>
-                  {/* Quality warning badge */}
-                  {qualityIndicator && (
-                    <div
-                      className="px-1.5 py-0.5 text-xs font-bold text-white whitespace-nowrap"
-                      style={{
-                        backgroundColor: qualityIndicator.bgColor,
-                      }}
-                      title={`Quality issue: ${ann.quality_status.replace('_', ' ')}`}
-                    >
-                      {qualityIndicator.text}
+              // Use percentages for positioning - guaranteed to match image
+              const leftPercent = (ann.x_center - ann.width / 2) * 100;
+              const topPercent = (ann.y_center - ann.height / 2) * 100;
+              const widthPercent = ann.width * 100;
+              const heightPercent = ann.height * 100;
+
+              return (
+                <div
+                  key={ann.id}
+                  className={`absolute pointer-events-none ${isSelected ? "border-4" : "border-2"}`}
+                  style={{
+                    left: `${leftPercent}%`,
+                    top: `${topPercent}%`,
+                    width: `${widthPercent}%`,
+                    height: `${heightPercent}%`,
+                    borderColor: ann.class_color,
+                    backgroundColor: `${ann.class_color}20`,
+                  }}
+                >
+                  {showLabels && (
+                    <div className="absolute left-0 flex items-center gap-1" style={{ top: -24 }}>
+                      <div
+                        className="px-1.5 py-0.5 text-xs font-medium text-white whitespace-nowrap"
+                        style={{ backgroundColor: ann.class_color }}
+                      >
+                        {ann.class_name}
+                      </div>
+                      {qualityIndicator && (
+                        <div
+                          className="px-1.5 py-0.5 text-xs font-bold text-white whitespace-nowrap"
+                          style={{ backgroundColor: qualityIndicator.bgColor }}
+                          title={`Quality issue: ${ann.quality_status.replace("_", " ")}`}
+                        >
+                          {qualityIndicator.text}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              )}
-            </div>
-          );
-        })}
+              );
+            })}
 
-      {/* Resize handles for selected annotation */}
-      {imgLoaded &&
-        selectedId &&
-        annotations.find((a) => a.id === selectedId) &&
-        renderResizeHandles(annotations.find((a) => a.id === selectedId))}
+          {/* Resize handles - inside the wrapper, using percentages */}
+          {imageLoaded &&
+            selectedId &&
+            (() => {
+              const ann = annotations.find((a) => a.id === selectedId);
+              if (!ann) return null;
 
-      {/* Drawing box */}
+              const boxLeft = (ann.x_center - ann.width / 2) * displayWidth;
+              const boxTop = (ann.y_center - ann.height / 2) * displayHeight;
+              const boxWidth = ann.width * displayWidth;
+              const boxHeight = ann.height * displayHeight;
+
+              const handleClass = "absolute w-3 h-3 bg-white border-2 border-blue-500 rounded-sm pointer-events-none";
+              const positions = [
+                { left: boxLeft - 6, top: boxTop - 6 },
+                { left: boxLeft + boxWidth - 6, top: boxTop - 6 },
+                { left: boxLeft - 6, top: boxTop + boxHeight - 6 },
+                { left: boxLeft + boxWidth - 6, top: boxTop + boxHeight - 6 },
+                { left: boxLeft + boxWidth / 2 - 6, top: boxTop - 6 },
+                { left: boxLeft + boxWidth / 2 - 6, top: boxTop + boxHeight - 6 },
+                { left: boxLeft - 6, top: boxTop + boxHeight / 2 - 6 },
+                { left: boxLeft + boxWidth - 6, top: boxTop + boxHeight / 2 - 6 },
+              ];
+
+              return positions.map((pos, i) => (
+                <div key={i} className={handleClass} style={pos} />
+              ));
+            })()}
+        </div>
+      )}
+
+      {/* Hidden image for loading when displayWidth/Height not ready yet */}
+      {imageUrl && (displayWidth === 0 || displayHeight === 0) && (
+        <img
+          src={imageUrl}
+          alt={image.filename}
+          onLoad={onImageLoad}
+          className="absolute opacity-0 pointer-events-none"
+        />
+      )}
+
+      {/* Drawing box - stays in container coordinate space */}
       {renderDrawingBox()}
 
       {/* Zoom controls */}
-      <div className="absolute bottom-4 right-4 flex items-center gap-2 bg-black/70 rounded-lg p-2">
+      <div className="absolute bottom-4 right-4 flex items-center gap-2 bg-black/70 rounded-lg p-2 z-10">
         <button
           onClick={handleZoomOut}
           className="w-8 h-8 flex items-center justify-center text-white hover:bg-white/20 rounded"
@@ -1433,9 +1408,7 @@ function AnnotationCanvas({
         >
           <span className="text-lg font-bold">−</span>
         </button>
-        <span className="text-white text-sm min-w-[50px] text-center">
-          {Math.round(scale * 100)}%
-        </span>
+        <span className="text-white text-sm min-w-[50px] text-center">{zoomPercent}%</span>
         <button
           onClick={handleZoomIn}
           className="w-8 h-8 flex items-center justify-center text-white hover:bg-white/20 rounded"
@@ -1453,15 +1426,15 @@ function AnnotationCanvas({
       </div>
 
       {/* Pan hint */}
-      {zoomLevel > 1 && (
-        <div className="absolute top-4 left-4 bg-black/50 text-white text-xs px-2 py-1 rounded">
+      {zoom > 1 && (
+        <div className="absolute top-4 left-4 bg-black/50 text-white text-xs px-2 py-1 rounded z-10">
           Hold Shift + Drag to pan
         </div>
       )}
 
       {/* Loading overlay */}
-      {(imageLoading || !imgLoaded) && (
-        <div className="absolute inset-0 flex items-center justify-center">
+      {(fetchingImage || !imageLoaded) && (
+        <div className="absolute inset-0 flex items-center justify-center z-20">
           <Loader2 className="w-8 h-8 text-white animate-spin" />
         </div>
       )}
