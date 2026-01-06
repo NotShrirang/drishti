@@ -46,6 +46,8 @@ import {
   ShieldAlert,
   Scan,
   ShieldAlertIcon,
+  UserCog,
+  ArrowLeftRight,
 } from "lucide-react";
 
 export default function BatchDetail() {
@@ -60,6 +62,7 @@ export default function BatchDetail() {
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [showLabelsModal, setShowLabelsModal] = useState(false);
   const [showReallocationModal, setShowReallocationModal] = useState(false);
+  const [showReassignModal, setShowReassignModal] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [imageFilter, setImageFilter] = useState("all"); // all, assigned, unassigned
   const [statusFilter, setStatusFilter] = useState("all");
@@ -71,6 +74,8 @@ export default function BatchDetail() {
   const [annotators, setAnnotators] = useState([]); // list of annotators
   const [selectedImages, setSelectedImages] = useState([]); // array of selected image IDs
   const [isDeletingImages, setIsDeletingImages] = useState(false);
+  const [showAssignSelectedDropdown, setShowAssignSelectedDropdown] = useState(false);
+  const [isAssigningSelected, setIsAssigningSelected] = useState(false);
   const [flaggedImages, setFlaggedImages] = useState([]);
   const [isLoadingFlagged, setIsLoadingFlagged] = useState(false);
 
@@ -533,6 +538,46 @@ export default function BatchDetail() {
     }
   };
 
+  const handleAssignSelectedImages = async (annotatorId) => {
+    if (selectedImages.length === 0 || !annotatorId) return;
+
+    setIsAssigningSelected(true);
+    try {
+      await assignmentsAPI.create({
+        batch_id: parseInt(id),
+        annotator_id: parseInt(annotatorId),
+        image_ids: selectedImages,
+      });
+
+      // Update local state to reflect new assignments
+      const annotator = annotators.find((a) => a.id === parseInt(annotatorId));
+      setImages((prev) =>
+        prev.map((img) =>
+          selectedImages.includes(img.id)
+            ? {
+                ...img,
+                assigned_to: parseInt(annotatorId),
+                assigned_to_name: annotator?.username,
+              }
+            : img
+        )
+      );
+
+      // Clear selection and close dropdown
+      setSelectedImages([]);
+      setShowAssignSelectedDropdown(false);
+
+      // Reload stats
+      const statsRes = await batchesAPI.getStats(id);
+      setStats(statsRes.data);
+    } catch (error) {
+      console.error("Failed to assign images:", error);
+      alert("Failed to assign selected images");
+    } finally {
+      setIsAssigningSelected(false);
+    }
+  };
+
   const formatSpeed = (seconds) => {
     if (!seconds || seconds === 0) return "N/A";
     if (seconds < 60) return `${seconds.toFixed(1)}s`;
@@ -721,6 +766,14 @@ export default function BatchDetail() {
                     Assign
                   </button>
                   <button
+                    onClick={() => setShowReassignModal(true)}
+                    className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg font-medium transition-colors"
+                    title="Reassign images between annotators"
+                  >
+                    <ArrowLeftRight className="w-4 h-4" />
+                    Reassign
+                  </button>
+                  <button
                     onClick={() => setShowLabelsModal(true)}
                     className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg font-medium transition-colors"
                   >
@@ -779,7 +832,14 @@ export default function BatchDetail() {
                     className="flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-700 px-2 py-3 rounded-xl text-xs font-medium"
                   >
                     <UserPlus className="w-5 h-5 mb-0.5" />
-                    Assign Work
+                    Assign
+                  </button>
+                  <button
+                    onClick={() => setShowReassignModal(true)}
+                    className="flex flex-col items-center justify-center gap-1 bg-amber-50 text-amber-700 px-2 py-3 rounded-xl text-xs font-medium border border-amber-100"
+                  >
+                    <ArrowLeftRight className="w-5 h-5 mb-0.5" />
+                    Reassign
                   </button>
                   <button
                     onClick={() => setShowLabelsModal(true)}
@@ -1790,23 +1850,168 @@ export default function BatchDetail() {
               </div>
 
               {selectedImages.length > 0 && (
-                <button
-                  onClick={handleDeleteSelectedImages}
-                  disabled={isDeletingImages}
-                  className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors disabled:opacity-50"
-                >
-                  {isDeletingImages ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Deleting...
-                    </>
-                  ) : (
-                    <>
-                      <Trash2 className="w-4 h-4" />
-                      Delete Selected ({selectedImages.length})
-                    </>
+                <div className="flex items-center gap-2">
+                  {/* Assign Selected Dropdown */}
+                  {hasAdminAccess() && (
+                    <div className="relative">
+                      <button
+                        onClick={() => setShowAssignSelectedDropdown(!showAssignSelectedDropdown)}
+                        disabled={isAssigningSelected}
+                        className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors disabled:opacity-50"
+                      >
+                        {isAssigningSelected ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            Assigning...
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-4 h-4" />
+                            Assign Selected ({selectedImages.length})
+                            <ChevronDown className="w-4 h-4" />
+                          </>
+                        )}
+                      </button>
+                      
+                      {/* Dropdown */}
+                      {showAssignSelectedDropdown && (
+                        <>
+                          {/* Overlay to close on click outside */}
+                          <div 
+                            className="fixed inset-0 z-40" 
+                            onClick={() => setShowAssignSelectedDropdown(false)}
+                          />
+                          <div className="absolute right-0 top-full mt-1 w-80 bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50">
+                          {/* Current Assignment Summary */}
+                          <div className="px-3 py-2 border-b border-slate-100 bg-slate-50">
+                            <p className="text-xs font-semibold text-slate-500 uppercase mb-2">
+                              Currently assigned to
+                            </p>
+                            <div className="flex flex-wrap gap-1">
+                              {(() => {
+                                // Group selected images by current assignee
+                                const assignmentCounts = {};
+                                let unassignedCount = 0;
+                                
+                                selectedImages.forEach((imgId) => {
+                                  const img = images.find((i) => i.id === imgId);
+                                  if (img?.assigned_to_name) {
+                                    assignmentCounts[img.assigned_to_name] = 
+                                      (assignmentCounts[img.assigned_to_name] || 0) + 1;
+                                  } else {
+                                    unassignedCount++;
+                                  }
+                                });
+                                
+                                const badges = [];
+                                Object.entries(assignmentCounts).forEach(([name, count]) => {
+                                  badges.push(
+                                    <span 
+                                      key={name}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full text-xs font-medium"
+                                    >
+                                      <User className="w-3 h-3" />
+                                      {name}: {count}
+                                    </span>
+                                  );
+                                });
+                                
+                                if (unassignedCount > 0) {
+                                  badges.push(
+                                    <span 
+                                      key="unassigned"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-200 text-slate-600 rounded-full text-xs font-medium"
+                                    >
+                                      Unassigned: {unassignedCount}
+                                    </span>
+                                  );
+                                }
+                                
+                                return badges.length > 0 ? badges : (
+                                  <span className="text-xs text-slate-500">None selected</span>
+                                );
+                              })()}
+                            </div>
+                          </div>
+                          
+                          <div className="px-3 py-2 border-b border-slate-100">
+                            <p className="text-xs font-semibold text-slate-500 uppercase">
+                              Reassign to
+                            </p>
+                          </div>
+                          <div className="max-h-60 overflow-y-auto">
+                            {annotators.length === 0 ? (
+                              <div className="px-3 py-4 text-center text-slate-500 text-sm">
+                                No annotators available
+                              </div>
+                            ) : (
+                              annotators.map((annotator) => {
+                                // Count how many selected images are already assigned to this annotator
+                                const alreadyAssigned = selectedImages.filter((imgId) => {
+                                  const img = images.find((i) => i.id === imgId);
+                                  return img?.assigned_to === annotator.id;
+                                }).length;
+                                
+                                return (
+                                  <button
+                                    key={annotator.id}
+                                    onClick={() => handleAssignSelectedImages(annotator.id)}
+                                    className="w-full px-3 py-2 text-left hover:bg-blue-50 transition-colors flex items-center gap-3"
+                                  >
+                                    <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
+                                      <User className="w-4 h-4 text-blue-600" />
+                                    </div>
+                                    <div className="flex-1">
+                                      <p className="font-medium text-slate-800">
+                                        {annotator.first_name && annotator.last_name
+                                          ? `${annotator.first_name} ${annotator.last_name}`
+                                          : annotator.username}
+                                      </p>
+                                      <p className="text-xs text-slate-500">@{annotator.username}</p>
+                                    </div>
+                                    {alreadyAssigned > 0 && (
+                                      <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
+                                        {alreadyAssigned} already
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                          <div className="px-3 py-2 border-t border-slate-100">
+                            <button
+                              onClick={() => setShowAssignSelectedDropdown(false)}
+                              className="w-full text-center text-sm text-slate-500 hover:text-slate-700"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                        </>
+                      )}
+                    </div>
                   )}
-                </button>
+
+                  {/* Delete Selected Button */}
+                  <button
+                    onClick={handleDeleteSelectedImages}
+                    disabled={isDeletingImages}
+                    className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors disabled:opacity-50"
+                  >
+                    {isDeletingImages ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Deleting...
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="w-4 h-4" />
+                        Delete ({selectedImages.length})
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1978,6 +2183,18 @@ export default function BatchDetail() {
           onClose={() => setShowReallocationModal(false)}
           onSuccess={() => {
             setShowReallocationModal(false);
+            loadBatchData();
+          }}
+        />
+      )}
+
+      {/* Reassign Images Modal */}
+      {showReassignModal && (
+        <ReassignImagesModal
+          batchId={batch.id}
+          onClose={() => setShowReassignModal(false)}
+          onSuccess={() => {
+            setShowReassignModal(false);
             loadBatchData();
           }}
         />
@@ -2636,6 +2853,595 @@ function WorkReallocationModal({
             className="w-full px-4 py-2 border border-slate-300 rounded-lg hover:bg-white font-medium transition-colors"
           >
             Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Reassign Images Modal - User-friendly interface for reassigning images between annotators
+function ReassignImagesModal({ batchId, onClose, onSuccess }) {
+  const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingSummary, setIsLoadingSummary] = useState(true);
+  const [summary, setSummary] = useState(null);
+  const [allAnnotators, setAllAnnotators] = useState([]); // All available data annotators
+  const [error, setError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+
+  // Form state
+  const [fromAnnotator, setFromAnnotator] = useState("");
+  const [imageCount, setImageCount] = useState(10);
+  const [mode, setMode] = useState("single"); // 'single' or 'distribute'
+  const [toAnnotator, setToAnnotator] = useState("");
+  const [targetAnnotators, setTargetAnnotators] = useState([]);
+  const [distributionMethod, setDistributionMethod] = useState("equal");
+  const [percentages, setPercentages] = useState({});
+  const [onlyPending, setOnlyPending] = useState(true);
+
+  useEffect(() => {
+    loadSummary();
+    loadAllAnnotators();
+  }, [batchId]);
+
+  const loadSummary = async () => {
+    try {
+      setIsLoadingSummary(true);
+      const response = await assignmentsAPI.getBatchAnnotatorSummary(batchId);
+      setSummary(response.data);
+    } catch (error) {
+      console.error("Failed to load summary:", error);
+      setError("Failed to load annotator data");
+    } finally {
+      setIsLoadingSummary(false);
+    }
+  };
+
+  const loadAllAnnotators = async () => {
+    try {
+      const response = await usersAPI.getAll({ role: "data_annotator" });
+      setAllAnnotators(response.data);
+    } catch (error) {
+      console.error("Failed to load annotators:", error);
+    }
+  };
+
+  // Get available images count from selected source annotator
+  const selectedSourceAnnotator = summary?.annotators?.find(
+    (a) => a.id === parseInt(fromAnnotator)
+  );
+  const availableImages = onlyPending
+    ? selectedSourceAnnotator?.pending || 0
+    : selectedSourceAnnotator?.total_assigned || 0;
+
+  // Filter out the source annotator from target options
+  const availableTargets = allAnnotators.filter(
+    (a) => a.id !== parseInt(fromAnnotator)
+  );
+
+  // Toggle annotator selection for distribution
+  const toggleTargetAnnotator = (annotatorId) => {
+    if (targetAnnotators.includes(annotatorId)) {
+      setTargetAnnotators(targetAnnotators.filter((id) => id !== annotatorId));
+      const newPercentages = { ...percentages };
+      delete newPercentages[annotatorId];
+      setPercentages(newPercentages);
+    } else {
+      setTargetAnnotators([...targetAnnotators, annotatorId]);
+      // Set default equal percentage
+      const newCount = targetAnnotators.length + 1;
+      const equalPct = Math.floor(100 / newCount);
+      const newPercentages = {};
+      [...targetAnnotators, annotatorId].forEach((id) => {
+        newPercentages[id] = equalPct;
+      });
+      setPercentages(newPercentages);
+    }
+  };
+
+  // Calculate preview based on mode and selection
+  const getPreview = () => {
+    const count = Math.min(imageCount, availableImages);
+    if (mode === "single") {
+      const target = availableTargets.find(
+        (a) => a.id === parseInt(toAnnotator)
+      );
+      if (!target) return [];
+      return [{ name: target.full_name || target.username, count }];
+    } else {
+      if (targetAnnotators.length === 0) return [];
+      if (distributionMethod === "equal") {
+        const perPerson = Math.floor(count / targetAnnotators.length);
+        const remainder = count % targetAnnotators.length;
+        return targetAnnotators.map((id, i) => {
+          const annotator = allAnnotators.find((a) => a.id === id);
+          return {
+            name: annotator?.full_name || annotator?.username,
+            count: perPerson + (i < remainder ? 1 : 0),
+          };
+        });
+      } else {
+        let remaining = count;
+        const results = targetAnnotators.map((id, i) => {
+          const annotator = allAnnotators.find((a) => a.id === id);
+          const pct = percentages[id] || 0;
+          let assignCount = Math.floor((count * pct) / 100);
+          if (i === targetAnnotators.length - 1) {
+            assignCount = remaining;
+          }
+          remaining -= assignCount;
+          return {
+            name: annotator?.full_name || annotator?.username,
+            count: Math.max(0, assignCount),
+          };
+        });
+        return results;
+      }
+    }
+  };
+
+  const preview = getPreview();
+  const totalPreview = preview.reduce((sum, p) => sum + p.count, 0);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSuccessMessage("");
+    setIsLoading(true);
+
+    try {
+      const requestData = {
+        batch_id: batchId,
+        from_annotator_id: parseInt(fromAnnotator),
+        image_count: Math.min(imageCount, availableImages),
+        mode,
+        only_pending: onlyPending,
+      };
+
+      if (mode === "single") {
+        requestData.to_annotator_id = parseInt(toAnnotator);
+      } else {
+        requestData.target_annotators = targetAnnotators.map((id) => ({
+          annotator_id: id,
+          percentage: percentages[id] || Math.floor(100 / targetAnnotators.length),
+        }));
+        requestData.distribution_method = distributionMethod;
+      }
+
+      const response = await assignmentsAPI.reassignImages(requestData);
+      
+      if (response.data.success) {
+        setSuccessMessage(
+          `Successfully reassigned ${response.data.total_reassigned} images!`
+        );
+        // Reload summary to reflect changes
+        await loadSummary();
+        // Clear form
+        setFromAnnotator("");
+        setToAnnotator("");
+        setTargetAnnotators([]);
+        setImageCount(10);
+        
+        // Auto-close after delay
+        setTimeout(() => {
+          onSuccess();
+        }, 1500);
+      }
+    } catch (error) {
+      console.error("Failed to reassign images:", error);
+      setError(
+        error.response?.data?.error || "Failed to reassign images. Please try again."
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const canSubmit =
+    fromAnnotator &&
+    availableImages > 0 &&
+    imageCount > 0 &&
+    (mode === "single" ? toAnnotator : targetAnnotators.length >= 2);
+
+  return (
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
+        {/* Header */}
+        <div className="p-6 border-b border-slate-200 bg-gradient-to-r from-amber-50 to-orange-50">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-amber-600 rounded-xl">
+                <ArrowLeftRight className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <h2 className="text-2xl font-bold text-slate-800">
+                  Reassign Images
+                </h2>
+                <p className="text-sm text-slate-500 mt-0.5">
+                  Transfer images from one annotator to others
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              className="p-2 hover:bg-white/80 rounded-lg transition-colors"
+            >
+              <X className="w-5 h-5 text-slate-600" />
+            </button>
+          </div>
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {isLoadingSummary ? (
+            <div className="flex flex-col items-center justify-center py-12">
+              <Loader2 className="w-8 h-8 animate-spin text-amber-600 mb-4" />
+              <p className="text-slate-500">Loading annotator data...</p>
+            </div>
+          ) : summary?.annotators?.length === 0 ? (
+            <div className="text-center py-12">
+              <Users className="w-16 h-16 text-slate-300 mx-auto mb-4" />
+              <p className="text-slate-500 text-lg mb-2">No assigned images yet</p>
+              <p className="text-slate-400 text-sm">
+                Assign images to annotators first before reassigning
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-6">
+              {error && (
+                <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex items-start gap-3">
+                  <AlertCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                  <p className="text-red-700">{error}</p>
+                </div>
+              )}
+
+              {successMessage && (
+                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-3">
+                  <CheckCircle className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
+                  <p className="text-emerald-700">{successMessage}</p>
+                </div>
+              )}
+
+              {/* Current Assignments Overview */}
+              <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                <h3 className="font-semibold text-slate-700 mb-3 flex items-center gap-2">
+                  <Users className="w-4 h-4" />
+                  Current Assignments
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {summary.annotators.map((a) => (
+                    <div
+                      key={a.id}
+                      className="flex items-center justify-between p-3 bg-white rounded-lg border border-slate-100"
+                    >
+                      <div>
+                        <p className="font-medium text-slate-800">
+                          {a.full_name || a.username}
+                        </p>
+                        <p className="text-xs text-slate-500">@{a.username}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-sm font-semibold text-slate-700">
+                          {a.total_assigned} images
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          <span className="text-amber-600">{a.pending} pending</span>
+                          {" · "}
+                          <span className="text-emerald-600">{a.completed} done</span>
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {summary.unassigned_count > 0 && (
+                  <p className="mt-3 text-sm text-slate-500">
+                    + {summary.unassigned_count} unassigned images
+                  </p>
+                )}
+              </div>
+
+              {/* Step 1: Select Source Annotator */}
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-2">
+                  1. Select source annotator (take images from)
+                </label>
+                <select
+                  value={fromAnnotator}
+                  onChange={(e) => {
+                    setFromAnnotator(e.target.value);
+                    setToAnnotator("");
+                    setTargetAnnotators([]);
+                  }}
+                  className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-amber-500"
+                >
+                  <option value="">Select annotator...</option>
+                  {summary.annotators.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.full_name || a.username} - {a.pending} pending / {a.total_assigned} total
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {fromAnnotator && (
+                <>
+                  {/* Step 2: How many images */}
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-2">
+                      2. How many images to reassign?
+                    </label>
+                    <div className="flex items-center gap-4">
+                      <input
+                        type="range"
+                        min={1}
+                        max={Math.max(1, availableImages)}
+                        value={Math.min(imageCount, availableImages)}
+                        onChange={(e) => setImageCount(parseInt(e.target.value))}
+                        className="flex-1 accent-amber-600"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={availableImages}
+                        value={Math.min(imageCount, availableImages)}
+                        onChange={(e) =>
+                          setImageCount(Math.min(parseInt(e.target.value) || 1, availableImages))
+                        }
+                        className="w-24 px-3 py-2 border border-slate-300 rounded-lg text-center focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between mt-2">
+                      <label className="flex items-center gap-2 text-sm text-slate-600">
+                        <input
+                          type="checkbox"
+                          checked={onlyPending}
+                          onChange={(e) => setOnlyPending(e.target.checked)}
+                          className="w-4 h-4 text-amber-600 rounded"
+                        />
+                        Only pending images (not yet annotated)
+                      </label>
+                      <span className="text-sm text-slate-500">
+                        {availableImages} available
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Step 3: Choose mode */}
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-2">
+                      3. Reassign to...
+                    </label>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setMode("single")}
+                        className={`p-4 rounded-xl border-2 transition-all text-left ${
+                          mode === "single"
+                            ? "border-amber-500 bg-amber-50"
+                            : "border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <User className={`w-6 h-6 mb-2 ${mode === "single" ? "text-amber-600" : "text-slate-400"}`} />
+                        <p className={`font-semibold ${mode === "single" ? "text-amber-800" : "text-slate-700"}`}>
+                          Single Annotator
+                        </p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Transfer all to one person
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMode("distribute")}
+                        className={`p-4 rounded-xl border-2 transition-all text-left ${
+                          mode === "distribute"
+                            ? "border-amber-500 bg-amber-50"
+                            : "border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <Users className={`w-6 h-6 mb-2 ${mode === "distribute" ? "text-amber-600" : "text-slate-400"}`} />
+                        <p className={`font-semibold ${mode === "distribute" ? "text-amber-800" : "text-slate-700"}`}>
+                          Multiple Annotators
+                        </p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Split among several people
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Step 4: Select target(s) */}
+                  {mode === "single" ? (
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-2">
+                        4. Select target annotator
+                      </label>
+                      <select
+                        value={toAnnotator}
+                        onChange={(e) => setToAnnotator(e.target.value)}
+                        className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-amber-500"
+                      >
+                        <option value="">Select annotator...</option>
+                        {availableTargets.map((a) => {
+                          const summaryInfo = summary?.annotators?.find((s) => s.id === a.id);
+                          const displayText = a.first_name && a.last_name
+                            ? `${a.first_name} ${a.last_name}`
+                            : a.username;
+                          const assignInfo = summaryInfo
+                            ? ` (currently ${summaryInfo.total_assigned} images)`
+                            : '';
+                          return (
+                            <option key={a.id} value={a.id}>
+                              {displayText}{assignInfo}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-2">
+                        4. Select target annotators (at least 2)
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
+                        {availableTargets.map((a) => {
+                          const summaryInfo = summary?.annotators?.find((s) => s.id === a.id);
+                          const displayName = a.first_name && a.last_name
+                            ? `${a.first_name} ${a.last_name}`
+                            : a.username;
+                          
+                          return (
+                            <label
+                              key={a.id}
+                              className={`flex items-center gap-3 p-3 rounded-lg border-2 cursor-pointer transition-all ${
+                                targetAnnotators.includes(a.id)
+                                  ? "border-amber-500 bg-amber-50"
+                                  : "border-slate-200 hover:border-slate-300"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={targetAnnotators.includes(a.id)}
+                                onChange={() => toggleTargetAnnotator(a.id)}
+                                className="w-5 h-5 text-amber-600 rounded"
+                              />
+                              <div className="flex-1">
+                                <p className="font-medium text-slate-800">
+                                  {displayName}
+                                </p>
+                                <p className="text-xs text-slate-500">
+                                  {summaryInfo 
+                                    ? `${summaryInfo.total_assigned} images assigned`
+                                    : 'No images assigned yet'}
+                                </p>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+
+                      {targetAnnotators.length >= 2 && (
+                        <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                          <label className="block text-sm font-semibold text-slate-700 mb-3">
+                            Distribution method
+                          </label>
+                          <div className="flex gap-4 mb-4">
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="distMethod"
+                                value="equal"
+                                checked={distributionMethod === "equal"}
+                                onChange={() => setDistributionMethod("equal")}
+                                className="w-4 h-4 text-amber-600"
+                              />
+                              <span className="text-sm text-slate-700">Equal split</span>
+                            </label>
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="distMethod"
+                                value="percentage"
+                                checked={distributionMethod === "percentage"}
+                                onChange={() => setDistributionMethod("percentage")}
+                                className="w-4 h-4 text-amber-600"
+                              />
+                              <span className="text-sm text-slate-700">Custom percentages</span>
+                            </label>
+                          </div>
+
+                          {distributionMethod === "percentage" && (
+                            <div className="space-y-2">
+                              {targetAnnotators.map((id) => {
+                                const annotator = allAnnotators.find((a) => a.id === id);
+                                return (
+                                  <div key={id} className="flex items-center gap-3">
+                                    <span className="text-sm text-slate-700 flex-1">
+                                      {annotator?.full_name || annotator?.username}
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      value={percentages[id] || 0}
+                                      onChange={(e) =>
+                                        setPercentages({
+                                          ...percentages,
+                                          [id]: parseInt(e.target.value) || 0,
+                                        })
+                                      }
+                                      className="w-20 px-3 py-1 border border-slate-300 rounded-lg text-center"
+                                    />
+                                    <span className="text-sm text-slate-500">%</span>
+                                  </div>
+                                );
+                              })}
+                              <p className="text-xs text-slate-500 mt-2">
+                                Total: {Object.values(percentages).reduce((a, b) => a + b, 0)}%
+                                {Object.values(percentages).reduce((a, b) => a + b, 0) !== 100 && (
+                                  <span className="text-amber-600 ml-2">(should be 100%)</span>
+                                )}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Preview */}
+                  {preview.length > 0 && (
+                    <div className="bg-amber-50 rounded-xl p-4 border border-amber-200">
+                      <h4 className="font-semibold text-amber-800 mb-3 flex items-center gap-2">
+                        <Target className="w-4 h-4" />
+                        Preview
+                      </h4>
+                      <div className="space-y-2">
+                        {preview.map((p, i) => (
+                          <div
+                            key={i}
+                            className="flex items-center justify-between text-sm"
+                          >
+                            <span className="text-amber-700">{p.name}</span>
+                            <span className="font-semibold text-amber-900">
+                              {p.count} images
+                            </span>
+                          </div>
+                        ))}
+                        <div className="border-t border-amber-200 pt-2 mt-2 flex items-center justify-between text-sm font-bold">
+                          <span className="text-amber-800">Total</span>
+                          <span className="text-amber-900">{totalPreview} images</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </form>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="p-6 border-t border-slate-200 bg-slate-50 flex gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 px-4 py-3 border border-slate-300 rounded-xl hover:bg-white font-medium transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleSubmit}
+            disabled={isLoading || !canSubmit}
+            className="flex-1 flex items-center justify-center gap-2 bg-amber-600 hover:bg-amber-700 text-white px-4 py-3 rounded-xl font-medium disabled:opacity-50 transition-colors"
+          >
+            {isLoading ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <>
+                <ArrowLeftRight className="w-5 h-5" />
+                Reassign Images
+              </>
+            )}
           </button>
         </div>
       </div>

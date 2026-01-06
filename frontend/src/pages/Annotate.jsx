@@ -1658,7 +1658,6 @@ function AnnotationCanvas({
                     width: `${widthPercent}%`,
                     height: `${heightPercent}%`,
                     borderColor: ann.class_color,
-                    backgroundColor: `${ann.class_color}20`,
                   }}
                 >
                   {showLabels && (

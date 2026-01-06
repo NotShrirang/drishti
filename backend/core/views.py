@@ -2746,6 +2746,244 @@ class AssignmentViewSet(viewsets.ModelViewSet):
             'from_annotator': from_annotator.username,
             'to_annotator': to_annotator.username
         })
+    
+    @action(detail=False, methods=['post'])
+    def reassign_images(self, request):
+        """
+        Flexible image reassignment from one annotator to one or more others.
+        Supports:
+        - Reassign n images from X to Y (single mode)
+        - Distribute n images from X among W, Y, Z (distribute mode)
+        """
+        from .serializers import ReassignImagesSerializer
+        
+        serializer = ReassignImagesSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        data = serializer.validated_data
+        
+        try:
+            batch = Batch.objects.get(id=data['batch_id'])
+            from_annotator = User.objects.get(id=data['from_annotator_id'])
+        except (Batch.DoesNotExist, User.DoesNotExist) as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Get images to reassign from source annotator
+        images_query = Image.objects.filter(
+            batch=batch,
+            assigned_to=from_annotator,
+            is_active=True
+        )
+        
+        # Filter by pending status if requested
+        if data.get('only_pending', True):
+            images_query = images_query.filter(status__in=['inferred', 'being_annotated'])
+        
+        # Limit to requested count
+        available_count = images_query.count()
+        requested_count = data['image_count']
+        
+        if available_count == 0:
+            return Response({
+                'error': f'No eligible images found for {from_annotator.username}'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        actual_count = min(requested_count, available_count)
+        images_to_reassign = list(images_query.values_list('id', flat=True)[:actual_count])
+        
+        mode = data['mode']
+        results = []
+        
+        if mode == 'single':
+            # Reassign all to single annotator
+            try:
+                to_annotator = User.objects.get(id=data['to_annotator_id'], role='data_annotator')
+            except User.DoesNotExist:
+                return Response({'error': 'Target annotator not found'}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Update images
+            Image.objects.filter(id__in=images_to_reassign).update(
+                assigned_to=to_annotator,
+                assigned_at=timezone.now()
+            )
+            
+            # Create assignment record
+            Assignment.objects.create(
+                batch=batch,
+                annotator=to_annotator,
+                assigned_by=request.user,
+                image_ids=images_to_reassign,
+                total_assigned=len(images_to_reassign)
+            )
+            
+            results.append({
+                'annotator_id': to_annotator.id,
+                'annotator_name': to_annotator.username,
+                'assigned_count': len(images_to_reassign)
+            })
+        
+        elif mode == 'distribute':
+            # Distribute among multiple annotators
+            target_annotators = data['target_annotators']
+            distribution_method = data.get('distribution_method', 'equal')
+            
+            # Validate target annotators
+            annotator_ids = [ta['annotator_id'] for ta in target_annotators]
+            valid_annotators = list(User.objects.filter(
+                id__in=annotator_ids,
+                role='data_annotator'
+            ))
+            
+            if len(valid_annotators) < 2:
+                return Response({
+                    'error': 'Need at least 2 valid annotators for distribution'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Build distribution plan
+            total_images = len(images_to_reassign)
+            distribution = []
+            
+            if distribution_method == 'equal':
+                # Divide equally among all annotators
+                per_annotator = total_images // len(valid_annotators)
+                remainder = total_images % len(valid_annotators)
+                
+                idx = 0
+                for i, annotator in enumerate(valid_annotators):
+                    count = per_annotator + (1 if i < remainder else 0)
+                    if count > 0:
+                        distribution.append({
+                            'annotator': annotator,
+                            'image_ids': images_to_reassign[idx:idx+count]
+                        })
+                        idx += count
+            
+            elif distribution_method == 'percentage':
+                # By percentage
+                idx = 0
+                for ta in target_annotators:
+                    annotator_id = ta['annotator_id']
+                    percentage = ta.get('percentage', 0)
+                    
+                    try:
+                        annotator = User.objects.get(id=annotator_id, role='data_annotator')
+                    except User.DoesNotExist:
+                        continue
+                    
+                    count = int(total_images * percentage / 100)
+                    if count > 0 and idx < total_images:
+                        end_idx = min(idx + count, total_images)
+                        distribution.append({
+                            'annotator': annotator,
+                            'image_ids': images_to_reassign[idx:end_idx]
+                        })
+                        idx = end_idx
+                
+                # Assign remainder to last annotator
+                if idx < total_images and distribution:
+                    distribution[-1]['image_ids'].extend(images_to_reassign[idx:])
+            
+            # Execute distribution
+            for item in distribution:
+                annotator = item['annotator']
+                assigned_ids = item['image_ids']
+                
+                if not assigned_ids:
+                    continue
+                
+                # Update images
+                Image.objects.filter(id__in=assigned_ids).update(
+                    assigned_to=annotator,
+                    assigned_at=timezone.now()
+                )
+                
+                # Create assignment record
+                Assignment.objects.create(
+                    batch=batch,
+                    annotator=annotator,
+                    assigned_by=request.user,
+                    image_ids=assigned_ids,
+                    total_assigned=len(assigned_ids)
+                )
+                
+                results.append({
+                    'annotator_id': annotator.id,
+                    'annotator_name': annotator.username,
+                    'assigned_count': len(assigned_ids)
+                })
+        
+        return Response({
+            'success': True,
+            'mode': mode,
+            'from_annotator': from_annotator.username,
+            'total_reassigned': sum(r['assigned_count'] for r in results),
+            'requested_count': requested_count,
+            'available_count': available_count,
+            'assignments': results
+        })
+    
+    @action(detail=False, methods=['get'])
+    def batch_annotator_summary(self, request):
+        """
+        Get summary of image assignments per annotator for a batch.
+        Useful for the reassignment UI to show current state.
+        """
+        batch_id = request.query_params.get('batch_id')
+        if not batch_id:
+            return Response({'error': 'batch_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            batch = Batch.objects.get(id=batch_id)
+        except Batch.DoesNotExist:
+            return Response({'error': 'Batch not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        # Get all assigned images grouped by annotator
+        from django.db.models import Count, Q
+        
+        # Get annotator summaries
+        annotator_summary = Image.objects.filter(
+            batch=batch,
+            is_active=True,
+            assigned_to__isnull=False
+        ).values(
+            'assigned_to__id',
+            'assigned_to__username',
+            'assigned_to__first_name',
+            'assigned_to__last_name'
+        ).annotate(
+            total_assigned=Count('id'),
+            pending=Count('id', filter=Q(status__in=['inferred', 'being_annotated'])),
+            completed=Count('id', filter=Q(status__in=['annotated', 'verified', 'completed']))
+        ).order_by('-total_assigned')
+        
+        # Get unassigned count
+        unassigned_count = Image.objects.filter(
+            batch=batch,
+            is_active=True,
+            assigned_to__isnull=True
+        ).count()
+        
+        # Format response
+        annotators = []
+        for item in annotator_summary:
+            full_name = f"{item['assigned_to__first_name'] or ''} {item['assigned_to__last_name'] or ''}".strip()
+            annotators.append({
+                'id': item['assigned_to__id'],
+                'username': item['assigned_to__username'],
+                'full_name': full_name or item['assigned_to__username'],
+                'total_assigned': item['total_assigned'],
+                'pending': item['pending'],
+                'completed': item['completed']
+            })
+        
+        return Response({
+            'batch_id': batch.id,
+            'batch_name': batch.name,
+            'annotators': annotators,
+            'unassigned_count': unassigned_count,
+            'total_images': batch.images.filter(is_active=True).count()
+        })
 
 
 # ============== Annotations ==============

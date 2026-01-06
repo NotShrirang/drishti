@@ -110,6 +110,9 @@ export const assignmentsAPI = {
     api.get('/assignments/by_batch/', { params: { batch_id: batchId } }),
   smartAssign: (data) => api.post('/assignments/smart_assign/', data),
   reallocateWork: (data) => api.post('/assignments/reallocate_work/', data),
+  reassignImages: (data) => api.post('/assignments/reassign_images/', data),
+  getBatchAnnotatorSummary: (batchId) =>
+    api.get('/assignments/batch_annotator_summary/', { params: { batch_id: batchId } }),
 };
 
 // Annotations API

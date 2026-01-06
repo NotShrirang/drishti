@@ -461,3 +461,50 @@ class WorkReallocationSerializer(serializers.Serializer):
     # Only reallocate pending images
     only_pending = serializers.BooleanField(default=True)
 
+
+class ReassignImagesSerializer(serializers.Serializer):
+    """Serializer for flexible image reassignment from one annotator to others"""
+    batch_id = serializers.IntegerField()
+    from_annotator_id = serializers.IntegerField()
+    image_count = serializers.IntegerField(min_value=1)
+    
+    # Distribution mode: 'single' = all to one annotator, 'distribute' = split among multiple
+    mode = serializers.ChoiceField(choices=[
+        ('single', 'Reassign to Single Annotator'),
+        ('distribute', 'Distribute Among Multiple'),
+    ])
+    
+    # For 'single' mode: single target annotator
+    to_annotator_id = serializers.IntegerField(required=False)
+    
+    # For 'distribute' mode: list of annotators with optional percentages
+    target_annotators = serializers.ListField(
+        child=serializers.DictField(),
+        required=False,
+        help_text="List of {annotator_id: int, percentage: float (optional, for percentage distribution)}"
+    )
+    
+    # Distribution method for 'distribute' mode
+    distribution_method = serializers.ChoiceField(
+        choices=[
+            ('equal', 'Divide Equally'),
+            ('percentage', 'By Percentage'),
+        ],
+        required=False,
+        default='equal'
+    )
+    
+    # Only reassign pending images (not already annotated)
+    only_pending = serializers.BooleanField(default=True)
+    
+    def validate(self, data):
+        mode = data.get('mode')
+        if mode == 'single' and not data.get('to_annotator_id'):
+            raise serializers.ValidationError("to_annotator_id is required for single mode")
+        if mode == 'distribute':
+            if not data.get('target_annotators'):
+                raise serializers.ValidationError("target_annotators is required for distribute mode")
+            if len(data['target_annotators']) < 2:
+                raise serializers.ValidationError("Need at least 2 annotators for distribution")
+        return data
+

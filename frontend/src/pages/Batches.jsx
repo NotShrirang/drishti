@@ -166,7 +166,6 @@ export default function Batches() {
                 "processing",
                 "splitting_frames",
                 "inferencing",
-                "in_progress",
               ].includes(batch.status) && (
                 <div className="mb-4 p-3 bg-blue-50 rounded-lg flex items-center justify-between group">
                   <div className="flex items-center gap-2 text-blue-700 overflow-hidden">
