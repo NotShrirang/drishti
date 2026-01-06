@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAnnotationStore } from "../stores/annotationStore";
 import { useAuthImage } from "../hooks/useAuthImage";
+import { useAuthStore } from "../stores/authStore";
+import { imagesAPI } from "../services/api";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -23,11 +25,14 @@ import {
   Settings2,
   AlertTriangle,
   AlertCircle,
+  Shield,
+  Flag,
 } from "lucide-react";
 
 export default function Annotate() {
   const { batchId, imageId } = useParams();
   const navigate = useNavigate();
+  const { hasAdminAccess } = useAuthStore();
 
   const {
     currentBatch,
@@ -67,6 +72,9 @@ export default function Annotate() {
   const [isBoxesPanelExpanded, setIsBoxesPanelExpanded] = useState(true);
   const [isImagesPanelExpanded, setIsImagesPanelExpanded] = useState(true);
   const [showMobileSettings, setShowMobileSettings] = useState(false);
+  const [showFlagModal, setShowFlagModal] = useState(false);
+  const [flagReason, setFlagReason] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
 
   // Find the first unannotated image index
   const getFirstUnannotatedIndex = () => {
@@ -107,6 +115,23 @@ export default function Annotate() {
     loadBatch(batchId, startImageId);
   }, [batchId, imageId]);
 
+  // Handler for verify and next (defined before useEffect that uses it)
+  const handleVerifyAndNext = useCallback(async () => {
+    if (!currentImage) return;
+
+    setIsVerifying(true);
+    try {
+      await imagesAPI.verify(currentImage.id);
+      // Move to next image
+      goToNextImage();
+    } catch (error) {
+      console.error("Failed to verify image:", error);
+      alert("Failed to verify image annotations");
+    } finally {
+      setIsVerifying(false);
+    }
+  }, [currentImage, goToNextImage]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -140,6 +165,12 @@ export default function Annotate() {
       } else if (ctrl && key === "s") {
         e.preventDefault();
         saveAnnotations();
+      } else if (ctrl && key === "e") {
+        e.preventDefault();
+        // Only allow verify if user has admin access
+        if (hasAdminAccess()) {
+          handleVerifyAndNext();
+        }
       } else if (e.key === "Delete" || e.key === "Backspace") {
         if (selectedAnnotationId) {
           e.preventDefault();
@@ -165,6 +196,8 @@ export default function Annotate() {
     saveAnnotations,
     deleteAnnotation,
     selectAnnotation,
+    hasAdminAccess,
+    handleVerifyAndNext,
   ]);
 
   const handleBoxCreated = (box) => {
@@ -197,6 +230,59 @@ export default function Annotate() {
       } catch (error) {
         alert("Failed to delete image");
       }
+    }
+  };
+
+  const handleVerify = async () => {
+    if (!currentImage) return;
+
+    setIsVerifying(true);
+    try {
+      await imagesAPI.verify(currentImage.id);
+      // Reload the image to get updated status
+      await loadImage(currentImage.id);
+      alert("Image annotations verified successfully!");
+    } catch (error) {
+      console.error("Failed to verify image:", error);
+      alert("Failed to verify image annotations");
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleFlag = async () => {
+    if (!currentImage) return;
+
+    setIsVerifying(true);
+    try {
+      await imagesAPI.flag(currentImage.id, flagReason);
+      // Reload the image to get updated status
+      await loadImage(currentImage.id);
+      setShowFlagModal(false);
+      setFlagReason("");
+      alert("Image annotations flagged as wrong!");
+    } catch (error) {
+      console.error("Failed to flag image:", error);
+      alert("Failed to flag image annotations");
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleRectify = async () => {
+    if (!currentImage) return;
+
+    setIsVerifying(true);
+    try {
+      await imagesAPI.rectify(currentImage.id);
+      // Reload the image to get updated status
+      await loadImage(currentImage.id);
+      alert("Image marked as rectified!");
+    } catch (error) {
+      console.error("Failed to rectify image:", error);
+      alert("Failed to mark image as rectified");
+    } finally {
+      setIsVerifying(false);
     }
   };
 
@@ -379,6 +465,33 @@ export default function Annotate() {
           </div>
 
           <div className="flex items-center gap-3">
+            {/* Verification status badge */}
+            {currentImage?.verification_status &&
+              currentImage.verification_status !== "pending" && (
+                <div
+                  className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium ${
+                    currentImage.verification_status === "verified"
+                      ? "bg-green-600/20 text-green-400 border border-green-500/30"
+                      : currentImage.verification_status === "flagged"
+                      ? "bg-red-600/20 text-red-400 border border-red-500/30"
+                      : "bg-amber-600/20 text-amber-400 border border-amber-500/30"
+                  }`}
+                >
+                  {currentImage.verification_status === "verified" && (
+                    <CheckCircle2 className="w-3 h-3" />
+                  )}
+                  {currentImage.verification_status === "flagged" && (
+                    <Flag className="w-3 h-3" />
+                  )}
+                  {currentImage.verification_status === "rectified" && (
+                    <Check className="w-3 h-3" />
+                  )}
+                  <span className="capitalize">
+                    {currentImage.verification_status}
+                  </span>
+                </div>
+              )}
+
             {/* Auto-save toggle */}
             <label className="hidden md:flex items-center gap-2 text-sm text-slate-400">
               <input
@@ -411,6 +524,52 @@ export default function Annotate() {
                 <span className="hidden md:inline">Save (Ctrl+S)</span>
               )}
             </button>
+
+            {/* Verification buttons for admins */}
+            {hasAdminAccess() && (
+              <>
+                <button
+                  onClick={handleVerify}
+                  disabled={isVerifying}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-green-600/10 text-green-500 hover:bg-green-600/20 transition-colors"
+                  title="Verify Annotations"
+                >
+                  {isVerifying ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Shield className="w-4 h-4" />
+                  )}
+                  <span className="hidden md:inline">Verify</span>
+                </button>
+                <button
+                  onClick={() => setShowFlagModal(true)}
+                  disabled={isVerifying}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
+                  title="Flag as Wrong"
+                >
+                  <Flag className="w-4 h-4" />
+                  <span className="hidden md:inline">Flag</span>
+                </button>
+              </>
+            )}
+
+            {/* Rectify button for annotators on flagged images */}
+            {!hasAdminAccess() &&
+              currentImage?.verification_status === "flagged" && (
+                <button
+                  onClick={handleRectify}
+                  disabled={isVerifying}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-600/10 text-amber-500 hover:bg-amber-600/20 transition-colors"
+                  title="Mark as Rectified"
+                >
+                  {isVerifying ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Check className="w-4 h-4" />
+                  )}
+                  <span className="hidden md:inline">Rectify</span>
+                </button>
+              )}
 
             {/* Delete Image button */}
             <button
@@ -793,6 +952,12 @@ export default function Annotate() {
               <span className="text-slate-300">Toggle Hide</span>
               <span className="text-slate-500">Ctrl+S</span>
               <span className="text-slate-300">Save</span>
+              {hasAdminAccess() && (
+                <>
+                  <span className="text-slate-500">Ctrl+E</span>
+                  <span className="text-slate-300">Verify & Next</span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -830,6 +995,58 @@ export default function Annotate() {
             >
               Cancel
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Flag Modal */}
+      {showFlagModal && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
+          <div className="bg-white rounded-xl shadow-2xl p-6 w-96">
+            <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+              <Flag className="w-5 h-5 text-red-500" />
+              Flag Annotation as Wrong
+            </h3>
+            <p className="text-sm text-slate-600 mb-4">
+              Please provide a reason for flagging this annotation. The
+              annotator will see this message.
+            </p>
+            <textarea
+              value={flagReason}
+              onChange={(e) => setFlagReason(e.target.value)}
+              placeholder="Describe what's wrong with the annotation..."
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent resize-none"
+              rows={4}
+            />
+            <div className="flex gap-2 mt-4">
+              <button
+                onClick={handleFlag}
+                disabled={isVerifying}
+                className="flex-1 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isVerifying ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Flagging...
+                  </>
+                ) : (
+                  <>
+                    <Flag className="w-4 h-4" />
+                    Flag as Wrong
+                  </>
+                )}
+              </button>
+              <button
+                onClick={() => {
+                  setShowFlagModal(false);
+                  setFlagReason("");
+                }}
+                disabled={isVerifying}
+                className="px-4 py-2 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         </div>
       )}

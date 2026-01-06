@@ -56,7 +56,7 @@ export default function BatchDetail() {
   const [images, setImages] = useState([]);
   const [stats, setStats] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("images"); // "stats" or "images"
+  const [activeTab, setActiveTab] = useState("images"); // "stats", "images", or "issues"
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [showLabelsModal, setShowLabelsModal] = useState(false);
   const [showReallocationModal, setShowReallocationModal] = useState(false);
@@ -71,6 +71,8 @@ export default function BatchDetail() {
   const [annotators, setAnnotators] = useState([]); // list of annotators
   const [selectedImages, setSelectedImages] = useState([]); // array of selected image IDs
   const [isDeletingImages, setIsDeletingImages] = useState(false);
+  const [flaggedImages, setFlaggedImages] = useState([]);
+  const [isLoadingFlagged, setIsLoadingFlagged] = useState(false);
 
   // Validation state
   const [showValidationModal, setShowValidationModal] = useState(false);
@@ -171,6 +173,25 @@ export default function BatchDetail() {
       setIsLoading(false);
     }
   };
+
+  const loadFlaggedImages = async () => {
+    setIsLoadingFlagged(true);
+    try {
+      const response = await batchesAPI.getFlaggedImages(id);
+      setFlaggedImages(response.data.images || []);
+    } catch (error) {
+      console.error("Failed to load flagged images:", error);
+    } finally {
+      setIsLoadingFlagged(false);
+    }
+  };
+
+  // Load flagged images when Issues tab is selected
+  useEffect(() => {
+    if (activeTab === "issues") {
+      loadFlaggedImages();
+    }
+  }, [activeTab]);
 
   const loadImagesInternal = async (page = 1, reset = false) => {
     if (isLoadingMore && !reset) return;
@@ -1107,6 +1128,24 @@ export default function BatchDetail() {
               </div>
             </button>
           )}
+          <button
+            onClick={() => setActiveTab("issues")}
+            className={`flex-1 md:flex-none md:px-8 py-4 font-semibold text-sm md:text-base transition-all relative ${
+              activeTab === "issues"
+                ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/50"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+            }`}
+          >
+            <div className="flex items-center justify-center gap-2">
+              <AlertTriangle className="w-5 h-5" />
+              <span>Issues</span>
+              {flaggedImages.length > 0 && (
+                <span className="ml-1 px-2 py-0.5 bg-red-100 text-red-700 rounded-full text-xs font-bold">
+                  {flaggedImages.length}
+                </span>
+              )}
+            </div>
+          </button>
         </div>
       </div>
 
@@ -1262,6 +1301,110 @@ export default function BatchDetail() {
 
       {activeTab === "qa-issues" && (
         <QAIssuesTab batchId={batch.id} onIssueUpdated={loadBatchData} />
+      )}
+
+      {activeTab === "issues" && (
+        <div className="bg-white rounded-b-xl border-x border-b border-slate-200 shadow-sm p-4 md:p-6">
+          <div className="mb-6">
+            <h3 className="text-lg font-semibold text-slate-900 mb-2 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-red-500" />
+              Flagged Annotations
+            </h3>
+            <p className="text-sm text-slate-600">
+              Images that have been flagged by data admins or ML engineers as having incorrect annotations.
+            </p>
+          </div>
+
+          {isLoadingFlagged ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+            </div>
+          ) : flaggedImages.length === 0 ? (
+            <div className="text-center py-12">
+              <CheckCircle className="w-16 h-16 text-green-500 mx-auto mb-4" />
+              <p className="text-lg font-medium text-slate-700 mb-2">
+                No Issues Found
+              </p>
+              <p className="text-sm text-slate-500">
+                All annotations look good! No images have been flagged.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+              {flaggedImages.map((image) => (
+                <div key={image.id} className="flex flex-col gap-2">
+                  <div className="relative">
+                    <Link
+                      to={`/annotate/${batch.id}/${image.id}`}
+                      className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-red-300 hover:border-red-500 transition-all shadow-sm hover:shadow-lg block"
+                    >
+                      <AuthImage
+                        imageId={image.id}
+                        alt={image.filename}
+                        className="w-full h-full object-cover"
+                      />
+
+                      {/* Hover overlay */}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                        <div className="bg-white/95 backdrop-blur-sm rounded-lg px-3 py-2 flex items-center gap-2 shadow-lg">
+                          <Play className="w-4 h-4 text-blue-600" />
+                          <span className="text-sm font-medium text-slate-700">
+                            Fix Annotation
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Verification Status Badge */}
+                      <div className="absolute top-2 right-2">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border backdrop-blur-sm ${
+                            image.verification_status === 'flagged'
+                              ? 'bg-red-500/90 text-white border-red-600'
+                              : 'bg-amber-500/90 text-white border-amber-600'
+                          }`}
+                        >
+                          {image.verification_status === 'flagged' && <AlertTriangle className="w-3 h-3" />}
+                          {image.verification_status === 'rectified' && <CheckCircle className="w-3 h-3" />}
+                          {image.verification_status.charAt(0).toUpperCase() + image.verification_status.slice(1)}
+                        </span>
+                      </div>
+
+                      {/* Assigned To Badge */}
+                      {image.assigned_to_name && (
+                        <div className="absolute bottom-2 left-2">
+                          <div className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-blue-600 text-white">
+                            <User className="w-3 h-3" />
+                            {image.assigned_to_name}
+                          </div>
+                        </div>
+                      )}
+                    </Link>
+                  </div>
+
+                  {/* Metadata */}
+                  <div className="px-1">
+                    <p
+                      className="text-slate-800 text-xs truncate font-medium mb-1"
+                      title={image.filename}
+                    >
+                      {image.filename}
+                    </p>
+                    {image.flag_reason && (
+                      <p className="text-[10px] text-red-600 line-clamp-2" title={image.flag_reason}>
+                        <strong>Issue:</strong> {image.flag_reason}
+                      </p>
+                    )}
+                    {image.flagged_by_name && (
+                      <p className="text-[10px] text-slate-500 mt-1">
+                        Flagged by {image.flagged_by_name}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {activeTab === "images" && (
@@ -1722,7 +1865,7 @@ export default function BatchDetail() {
                           )}`}
                         >
                           {getStatusIcon(image.status)}
-                          {image.status.replace("_", " ")}
+                          {image.status.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')}
                         </span>
                       </div>
 

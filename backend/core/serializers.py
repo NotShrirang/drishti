@@ -98,13 +98,17 @@ class AnnotationCreateSerializer(serializers.ModelSerializer):
 class ImageListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for image lists"""
     assigned_to_name = serializers.CharField(source='assigned_to.username', read_only=True)
+    annotated_by_name = serializers.CharField(source='annotated_by.username', read_only=True)
+    flagged_by_name = serializers.CharField(source='flagged_by.username', read_only=True)
     annotation_count = serializers.SerializerMethodField()
     class_ids = serializers.SerializerMethodField()
     quality_issues = serializers.SerializerMethodField()
     
     class Meta:
         model = Image
-        fields = ['id', 'filename', 'status', 'assigned_to', 'assigned_to_name', 
+        fields = ['id', 'filename', 'status', 'verification_status', 'assigned_to', 'assigned_to_name', 
+                  'annotated_by', 'annotated_by_name', 'flagged_by', 'flagged_by_name', 
+                  'flagged_at', 'flag_reason', 'rectified_at',
                   'annotation_count', 'width', 'height', 'class_ids', 'quality_issues']
     
     def get_annotation_count(self, obj):
@@ -125,15 +129,20 @@ class ImageDetailSerializer(serializers.ModelSerializer):
     annotations = AnnotationSerializer(many=True, read_only=True)
     assigned_to_name = serializers.CharField(source='assigned_to.username', read_only=True)
     annotated_by_name = serializers.CharField(source='annotated_by.username', read_only=True)
+    verified_by_name = serializers.CharField(source='verified_by.username', read_only=True)
+    flagged_by_name = serializers.CharField(source='flagged_by.username', read_only=True)
+    rectified_by_name = serializers.CharField(source='rectified_by.username', read_only=True)
     batch_name = serializers.CharField(source='batch.name', read_only=True)
     class_labels = serializers.SerializerMethodField()
     
     class Meta:
         model = Image
-        fields = ['id', 'filename', 'file_path', 'width', 'height', 'status',
+        fields = ['id', 'filename', 'file_path', 'width', 'height', 'status', 'verification_status',
                   'assigned_to', 'assigned_to_name', 'annotated_by', 'annotated_by_name',
+                  'verified_by', 'verified_by_name', 'flagged_by', 'flagged_by_name',
+                  'rectified_by', 'rectified_by_name', 'flag_reason',
                   'batch', 'batch_name', 'annotations', 'class_labels',
-                  'annotated_at', 'verified_at', 'created_at']
+                  'annotated_at', 'verified_at', 'flagged_at', 'rectified_at', 'created_at']
     
     def get_class_labels(self, obj):
         labels = ClassLabel.objects.filter(batch=obj.batch)

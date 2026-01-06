@@ -2023,6 +2023,34 @@ class BatchViewSet(viewsets.ModelViewSet):
             'count': annotations.count(),
             'annotations': serializer.data
         })
+    
+    @action(detail=True, methods=['get'])
+    def flagged_images(self, request, pk=None):
+        """Get all flagged images for the batch"""
+        batch = self.get_object()
+        user = request.user
+        user_role = getattr(user, 'role', None)
+        
+        # Base query: flagged or rectified images
+        images = Image.objects.filter(
+            batch=batch,
+            is_active=True,
+            verification_status__in=['flagged', 'rectified']
+        ).select_related(
+            'assigned_to', 'annotated_by', 'flagged_by', 'rectified_by'
+        ).order_by('-flagged_at')
+        
+        # For data annotators, only show their assigned images
+        if user_role == 'data_annotator':
+            images = images.filter(assigned_to=user)
+        
+        # Serialize and return
+        serializer = ImageListSerializer(images, many=True)
+        
+        return Response({
+            'count': images.count(),
+            'images': serializer.data
+        })
 
 
 # ============== Images ==============
@@ -2252,6 +2280,97 @@ class ImageViewSet(viewsets.ModelViewSet):
         
         # Update batch stats
         self._update_batch_stats(image.batch)
+        
+        return Response(ImageDetailSerializer(image).data)
+    
+    @action(detail=True, methods=['post'])
+    def verify(self, request, pk=None):
+        """Verify image annotations (for data admins and ML engineers)"""
+        image = self.get_object()
+        
+        # Check permissions - only data admins and ML engineers can verify
+        user_role = getattr(request.user, 'role', None)
+        if user_role not in ['data_admin', 'ml_engineer', 'super_admin']:
+            return Response(
+                {'error': 'Only data admins and ML engineers can verify annotations'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        # Update verification status
+        image.verification_status = 'verified'
+        image.status = 'verified'
+        image.verified_by = request.user
+        image.verified_at = timezone.now()
+        
+        # Clear any previous flag information
+        image.flagged_by = None
+        image.flagged_at = None
+        image.flag_reason = ''
+        
+        image.save()
+        
+        # Update batch stats
+        self._update_batch_stats(image.batch)
+        
+        return Response(ImageDetailSerializer(image).data)
+    
+    @action(detail=True, methods=['post'])
+    def flag(self, request, pk=None):
+        """Flag image annotations as wrong (for data admins and ML engineers)"""
+        image = self.get_object()
+        
+        # Check permissions - only data admins and ML engineers can flag
+        user_role = getattr(request.user, 'role', None)
+        if user_role not in ['data_admin', 'ml_engineer', 'super_admin']:
+            return Response(
+                {'error': 'Only data admins and ML engineers can flag annotations'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        flag_reason = request.data.get('reason', '')
+        
+        # Update verification status
+        image.verification_status = 'flagged'
+        image.flagged_by = request.user
+        image.flagged_at = timezone.now()
+        image.flag_reason = flag_reason
+        
+        # Clear rectified status if it was previously rectified
+        image.rectified_by = None
+        image.rectified_at = None
+        
+        image.save()
+        
+        return Response(ImageDetailSerializer(image).data)
+    
+    @action(detail=True, methods=['post'])
+    def rectify(self, request, pk=None):
+        """Mark flagged image as rectified (for data annotators)"""
+        image = self.get_object()
+        
+        # Check if image is flagged
+        if image.verification_status != 'flagged':
+            return Response(
+                {'error': 'Only flagged images can be marked as rectified'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Check if user is the assigned annotator
+        if image.assigned_to != request.user:
+            user_role = getattr(request.user, 'role', None)
+            # Allow admins to rectify any image
+            if user_role not in ['data_admin', 'ml_engineer', 'super_admin']:
+                return Response(
+                    {'error': 'You can only rectify images assigned to you'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        
+        # Update verification status
+        image.verification_status = 'rectified'
+        image.rectified_by = request.user
+        image.rectified_at = timezone.now()
+        
+        image.save()
         
         return Response(ImageDetailSerializer(image).data)
     

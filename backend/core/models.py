@@ -146,6 +146,13 @@ class Image(models.Model):
         ('completed', 'Completed'),
     ]
     
+    VERIFICATION_STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('verified', 'Verified'),
+        ('flagged', 'Flagged as Wrong'),
+        ('rectified', 'Rectified'),
+    ]
+    
     batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='images')
     filename = models.CharField(max_length=255)
     file_path = models.CharField(max_length=500)
@@ -156,6 +163,25 @@ class Image(models.Model):
     height = models.IntegerField(default=0)
     
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='inferred')
+    
+    # Verification tracking
+    verification_status = models.CharField(
+        max_length=20, 
+        choices=VERIFICATION_STATUS_CHOICES, 
+        default='pending'
+    )
+    flagged_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='flagged_images'
+    )
+    flagged_at = models.DateTimeField(null=True, blank=True)
+    flag_reason = models.TextField(blank=True, default='')
+    
+    rectified_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='rectified_images'
+    )
+    rectified_at = models.DateTimeField(null=True, blank=True)
     
     # Assignment
     assigned_to = models.ForeignKey(

@@ -82,6 +82,7 @@ export const batchesAPI = {
   getAllImageIds: (id) => api.get(`/batches/${id}/all_image_ids/`),
   getQualityIssues: (id, params = {}) =>
     api.get(`/batches/${id}/quality_issues/`, { params }),
+  getFlaggedImages: (id) => api.get(`/batches/${id}/flagged_images/`),
 };
 
 // Images API
@@ -93,6 +94,9 @@ export const imagesAPI = {
     api.post(`/images/${id}/save_annotations/`, data),
   updateStatus: (id, status) =>
     api.post(`/images/${id}/update_status/`, { status }),
+  verify: (id) => api.post(`/images/${id}/verify/`),
+  flag: (id, reason) => api.post(`/images/${id}/flag/`, { reason }),
+  rectify: (id) => api.post(`/images/${id}/rectify/`),
   delete: (id) => api.delete(`/images/${id}/`),
   bulkDelete: (data) => api.post('/images/bulk_delete/', data),
   getMyWork: () => api.get('/images/my_work/'),
