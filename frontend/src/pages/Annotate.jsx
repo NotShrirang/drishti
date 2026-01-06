@@ -27,6 +27,7 @@ import {
   AlertCircle,
   Shield,
   Flag,
+  Edit2,
 } from "lucide-react";
 
 export default function Annotate() {
@@ -68,6 +69,7 @@ export default function Annotate() {
 
   const [showLabelPicker, setShowLabelPicker] = useState(false);
   const [pendingBox, setPendingBox] = useState(null);
+  const [editingAnnotationId, setEditingAnnotationId] = useState(null);
   const [filterClass, setFilterClass] = useState("all");
   const [isBoxesPanelExpanded, setIsBoxesPanelExpanded] = useState(true);
   const [isImagesPanelExpanded, setIsImagesPanelExpanded] = useState(true);
@@ -180,6 +182,7 @@ export default function Annotate() {
         selectAnnotation(null);
         setShowLabelPicker(false);
         setPendingBox(null);
+        setEditingAnnotationId(null);
       }
     };
 
@@ -206,7 +209,17 @@ export default function Annotate() {
   };
 
   const handleLabelSelect = (classLabel) => {
-    if (pendingBox) {
+    if (editingAnnotationId) {
+      // Update existing annotation with new class
+      updateAnnotation(editingAnnotationId, {
+        class_label: classLabel.id,
+        class_name: classLabel.name,
+        class_color: classLabel.color,
+        class_id: classLabel.class_id,
+      });
+      setEditingAnnotationId(null);
+    } else if (pendingBox) {
+      // Create new annotation
       addAnnotation({
         ...pendingBox,
         class_label: classLabel.id,
@@ -214,9 +227,14 @@ export default function Annotate() {
         class_color: classLabel.color,
         class_id: classLabel.class_id,
       });
+      setPendingBox(null);
     }
     setShowLabelPicker(false);
-    setPendingBox(null);
+  };
+
+  const handleEditAnnotationClass = (annId) => {
+    setEditingAnnotationId(annId);
+    setShowLabelPicker(true);
   };
 
   const handleDeleteImage = async (imgId) => {
@@ -835,9 +853,20 @@ export default function Annotate() {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
+                            handleEditAnnotationClass(ann.id);
+                          }}
+                          className="p-0.5 hover:bg-blue-600/30 rounded text-slate-400 hover:text-blue-400"
+                          title="Edit class"
+                        >
+                          <Edit2 className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
                             deleteAnnotation(ann.id);
                           }}
                           className="p-0.5 hover:bg-red-600/30 rounded text-slate-400 hover:text-red-400"
+                          title="Delete annotation"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -967,7 +996,9 @@ export default function Annotate() {
       {showLabelPicker && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl shadow-2xl p-6 w-80">
-            <h3 className="text-lg font-semibold mb-4">Select Class</h3>
+            <h3 className="text-lg font-semibold mb-4">
+              {editingAnnotationId ? "Edit Class" : "Select Class"}
+            </h3>
             <div className="space-y-2 max-h-64 overflow-y-auto">
               {classLabels.map((label) => (
                 <button
@@ -990,6 +1021,7 @@ export default function Annotate() {
               onClick={() => {
                 setShowLabelPicker(false);
                 setPendingBox(null);
+                setEditingAnnotationId(null);
               }}
               className="w-full mt-4 px-4 py-2 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
             >
