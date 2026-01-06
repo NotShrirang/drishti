@@ -30,13 +30,17 @@ export const useAnnotationStore = create((set, get) => ({
   totalTimeSpent: 0,    // Accumulated time spent on current image (in seconds)
   lastActivityAt: null, // Last activity timestamp (for pause detection)
 
+  // Undo/Redo history (per image, 5-minute timeout)
+  history: {}, // { [imageId]: { past: [], future: [], timestamp: Date.now() } }
+  HISTORY_TIMEOUT: 5 * 60 * 1000, // 5 minutes in milliseconds
+
   // Load batch with images
   loadBatch: async (batchId, startImageId = null) => {
     set({ isLoading: true });
-    
+
     // Clear prefetch cache when loading a new batch
     imagePrefetchCache.clearAll();
-    
+
     try {
       // Fetch batch info
       const batchRes = await batchesAPI.getById(batchId);
@@ -82,7 +86,7 @@ export const useAnnotationStore = create((set, get) => ({
       // Check if metadata is already prefetched
       const cachedMetadata = imagePrefetchCache.getCachedMetadata(imageId);
       let image;
-      
+
       if (cachedMetadata) {
         // Use cached metadata - faster!
         image = cachedMetadata;
@@ -99,10 +103,12 @@ export const useAnnotationStore = create((set, get) => ({
       // Reset time tracking for new image
       const now = Date.now();
 
+      const annotations = image.annotations || [];
+
       set({
         currentImage: image,
         currentImageIndex: index >= 0 ? index : 0,
-        annotations: image.annotations || [],
+        annotations: annotations,
         classLabels: image.class_labels || get().classLabels,
         selectedAnnotationId: null,
         hasUnsavedChanges: false,
@@ -113,6 +119,22 @@ export const useAnnotationStore = create((set, get) => ({
         lastActivityAt: now,
         totalTimeSpent: 0,
       });
+
+      // Initialize history for this image with the current state
+      // This allows users to undo back to the initial state
+      const { history } = get();
+      if (!history[image.id] || history[image.id].past.length === 0) {
+        set({
+          history: {
+            ...history,
+            [image.id]: {
+              past: [],
+              future: [],
+              timestamp: now,
+            }
+          }
+        });
+      }
 
       // Update status to being_annotated if it's inferred
       if (image.status === 'inferred') {
@@ -153,6 +175,134 @@ export const useAnnotationStore = create((set, get) => ({
       }
     } else {
       set({ lastActivityAt: now });
+    }
+  },
+
+  // History management helpers
+  cleanupOldHistory: () => {
+    const { history, HISTORY_TIMEOUT } = get();
+    const now = Date.now();
+    const cleanedHistory = {};
+
+    Object.keys(history).forEach(imageId => {
+      const imageHistory = history[imageId];
+      if (imageHistory && imageHistory.timestamp && (now - imageHistory.timestamp < HISTORY_TIMEOUT)) {
+        cleanedHistory[imageId] = imageHistory;
+      }
+    });
+
+    if (Object.keys(cleanedHistory).length !== Object.keys(history).length) {
+      set({ history: cleanedHistory });
+    }
+  },
+
+  pushHistory: (imageId, annotations) => {
+    const { history } = get();
+    const now = Date.now();
+
+    // Clean up old history first
+    get().cleanupOldHistory();
+
+    const imageHistory = history[imageId] || { past: [], future: [], timestamp: now };
+
+    // Deep clone annotations to preserve state
+    const clonedAnnotations = JSON.parse(JSON.stringify(annotations));
+
+    set({
+      history: {
+        ...history,
+        [imageId]: {
+          past: [...imageHistory.past, clonedAnnotations],
+          future: [], // Clear future when new action is taken
+          timestamp: now,
+        }
+      }
+    });
+  },
+
+  canUndo: () => {
+    const { currentImage, history } = get();
+    if (!currentImage) return false;
+    const imageHistory = history[currentImage.id];
+    return imageHistory && imageHistory.past && imageHistory.past.length > 0;
+  },
+
+  canRedo: () => {
+    const { currentImage, history } = get();
+    if (!currentImage) return false;
+    const imageHistory = history[currentImage.id];
+    return imageHistory && imageHistory.future && imageHistory.future.length > 0;
+  },
+
+  undo: () => {
+    const { currentImage, annotations, history } = get();
+    if (!currentImage || !get().canUndo()) return;
+
+    const imageId = currentImage.id;
+    const imageHistory = history[imageId];
+    const past = [...imageHistory.past];
+    const future = [...(imageHistory.future || [])];
+
+    // Get the last state from history
+    const previousState = past.pop();
+
+    // Push current state to future
+    future.unshift(JSON.parse(JSON.stringify(annotations)));
+
+    set({
+      annotations: previousState,
+      history: {
+        ...history,
+        [imageId]: {
+          past,
+          future,
+          timestamp: Date.now(),
+        }
+      },
+      hasUnsavedChanges: true,
+      imageModified: true,
+      selectedAnnotationId: null,
+    });
+
+    // Auto-save if enabled
+    if (get().autoSave) {
+      get().saveAnnotations(false);
+    }
+  },
+
+  redo: () => {
+    const { currentImage, annotations, history } = get();
+    if (!currentImage || !get().canRedo()) return;
+
+    const imageId = currentImage.id;
+    const imageHistory = history[imageId];
+    const past = [...imageHistory.past];
+    const future = [...imageHistory.future];
+
+    // Get the next state from future
+    const nextState = future.shift();
+
+    // Push current state to past
+    past.push(JSON.parse(JSON.stringify(annotations)));
+
+    set({
+      annotations: nextState,
+      history: {
+        ...history,
+        [imageId]: {
+          past,
+          future,
+          timestamp: Date.now(),
+        }
+      },
+      hasUnsavedChanges: true,
+      imageModified: true,
+      selectedAnnotationId: null,
+    });
+
+    // Auto-save if enabled
+    if (get().autoSave) {
+      get().saveAnnotations(false);
     }
   },
 
@@ -225,6 +375,12 @@ export const useAnnotationStore = create((set, get) => ({
     // Track activity
     get().trackActivity();
 
+    // Save current state to history before making changes
+    const { currentImage, annotations } = get();
+    if (currentImage) {
+      get().pushHistory(currentImage.id, annotations);
+    }
+
     const newAnnotation = {
       ...annotation,
       id: `temp_${Date.now()}`,
@@ -248,6 +404,12 @@ export const useAnnotationStore = create((set, get) => ({
     // Track activity
     get().trackActivity();
 
+    // Save current state to history before making changes
+    const { currentImage, annotations } = get();
+    if (currentImage) {
+      get().pushHistory(currentImage.id, annotations);
+    }
+
     set((state) => ({
       annotations: state.annotations.map((ann) =>
         ann.id === id ? { ...ann, ...updates } : ann
@@ -264,6 +426,12 @@ export const useAnnotationStore = create((set, get) => ({
   deleteAnnotation: (id) => {
     // Track activity
     get().trackActivity();
+
+    // Save current state to history before making changes
+    const { currentImage, annotations } = get();
+    if (currentImage) {
+      get().pushHistory(currentImage.id, annotations);
+    }
 
     set((state) => ({
       annotations: state.annotations.filter((ann) => ann.id !== id),
@@ -284,6 +452,12 @@ export const useAnnotationStore = create((set, get) => ({
   clearAnnotations: () => {
     // Track activity
     get().trackActivity();
+
+    // Save current state to history before making changes
+    const { currentImage, annotations } = get();
+    if (currentImage) {
+      get().pushHistory(currentImage.id, annotations);
+    }
 
     set({
       annotations: [],

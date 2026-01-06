@@ -28,6 +28,8 @@ import {
   Shield,
   Flag,
   Edit2,
+  Undo,
+  Redo,
 } from "lucide-react";
 
 export default function Annotate() {
@@ -65,6 +67,10 @@ export default function Annotate() {
     hideAll,
     showAll,
     setAutoSave,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
   } = useAnnotationStore();
 
   const [showLabelPicker, setShowLabelPicker] = useState(false);
@@ -154,6 +160,16 @@ export default function Annotate() {
       } else if (!ctrl && (key === "a" || e.key === "ArrowLeft")) {
         e.preventDefault();
         goToPreviousImage();
+      } else if (ctrl && key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        if (canUndo()) {
+          undo();
+        }
+      } else if (ctrl && (key === "y" || (key === "z" && e.shiftKey))) {
+        e.preventDefault();
+        if (canRedo()) {
+          redo();
+        }
       } else if (ctrl && key === "h") {
         e.preventDefault();
         if (showBoxes || showLabels) {
@@ -201,6 +217,10 @@ export default function Annotate() {
     selectAnnotation,
     hasAdminAccess,
     handleVerifyAndNext,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
   ]);
 
   const handleBoxCreated = (box) => {
@@ -359,22 +379,48 @@ export default function Annotate() {
               </p>
             </div>
 
-            {/* Right: Save Action */}
-            <button
-              onClick={saveAnnotations}
-              disabled={isSaving || !hasUnsavedChanges}
-              className={`p-2 rounded-lg transition-colors flex-shrink-0 ${
-                hasUnsavedChanges
-                  ? "bg-blue-600 text-white shadow-lg shadow-blue-900/20"
-                  : "bg-slate-700/50 text-slate-500"
-              }`}
-            >
-              {isSaving ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              ) : (
-                <Save className="w-5 h-5" />
-              )}
-            </button>
+            {/* Right: Undo/Redo + Save Actions */}
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                onClick={undo}
+                disabled={!canUndo()}
+                className={`p-2 rounded-lg transition-colors ${
+                  canUndo()
+                    ? "bg-slate-700 text-white"
+                    : "bg-slate-700/50 text-slate-600"
+                }`}
+                title="Undo"
+              >
+                <Undo className="w-4 h-4" />
+              </button>
+              <button
+                onClick={redo}
+                disabled={!canRedo()}
+                className={`p-2 rounded-lg transition-colors ${
+                  canRedo()
+                    ? "bg-slate-700 text-white"
+                    : "bg-slate-700/50 text-slate-600"
+                }`}
+                title="Redo"
+              >
+                <Redo className="w-4 h-4" />
+              </button>
+              <button
+                onClick={saveAnnotations}
+                disabled={isSaving || !hasUnsavedChanges}
+                className={`p-2 rounded-lg transition-colors ${
+                  hasUnsavedChanges
+                    ? "bg-blue-600 text-white shadow-lg shadow-blue-900/20"
+                    : "bg-slate-700/50 text-slate-500"
+                }`}
+              >
+                {isSaving ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <Save className="w-5 h-5" />
+                )}
+              </button>
+            </div>
           </div>
 
           {/* Row 2: Secondary Toolbar (Stats & Tools) */}
@@ -509,6 +555,34 @@ export default function Annotate() {
                   </span>
                 </div>
               )}
+
+            {/* Undo/Redo buttons */}
+            <div className="hidden md:flex items-center gap-1">
+              <button
+                onClick={undo}
+                disabled={!canUndo()}
+                className={`p-2 rounded-lg transition-colors ${
+                  canUndo()
+                    ? "bg-slate-700 hover:bg-slate-600 text-white"
+                    : "bg-slate-800 text-slate-600 cursor-not-allowed"
+                }`}
+                title="Undo (Ctrl+Z)"
+              >
+                <Undo className="w-4 h-4" />
+              </button>
+              <button
+                onClick={redo}
+                disabled={!canRedo()}
+                className={`p-2 rounded-lg transition-colors ${
+                  canRedo()
+                    ? "bg-slate-700 hover:bg-slate-600 text-white"
+                    : "bg-slate-800 text-slate-600 cursor-not-allowed"
+                }`}
+                title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
+              >
+                <Redo className="w-4 h-4" />
+              </button>
+            </div>
 
             {/* Auto-save toggle */}
             <label className="hidden md:flex items-center gap-2 text-sm text-slate-400">
@@ -972,11 +1046,15 @@ export default function Annotate() {
             <h4 className="text-slate-400 text-xs uppercase tracking-wide mb-2">
               Shortcuts
             </h4>
-            <div className="grid grid-cols-2 gap-1 text-xs">
+            <div className="grid grid-cols-2 gap-1 text-xs mb-3">
               <span className="text-slate-500">A / ←</span>
               <span className="text-slate-300">Previous</span>
               <span className="text-slate-500">D / →</span>
               <span className="text-slate-300">Next</span>
+              <span className="text-slate-500">Ctrl+Z</span>
+              <span className="text-slate-300">Undo</span>
+              <span className="text-slate-500">Ctrl+Y</span>
+              <span className="text-slate-300">Redo</span>
               <span className="text-slate-500">Ctrl+H</span>
               <span className="text-slate-300">Toggle Hide</span>
               <span className="text-slate-500">Ctrl+S</span>
@@ -987,6 +1065,17 @@ export default function Annotate() {
                   <span className="text-slate-300">Verify & Next</span>
                 </>
               )}
+            </div>
+            <h4 className="text-slate-400 text-xs uppercase tracking-wide mb-2 mt-3 border-t border-slate-700 pt-3">
+              Mouse Controls
+            </h4>
+            <div className="text-xs space-y-1">
+              <div className="text-slate-300">• Drag: Draw new box</div>
+              <div className="text-slate-300">• Click: Select box</div>
+              <div className="text-slate-300">
+                • Double-click + Drag: Move box
+              </div>
+              <div className="text-slate-300">• Shift + Drag: Pan image</div>
             </div>
           </div>
         </div>
@@ -1114,6 +1203,12 @@ function AnnotationCanvas({
   const [mode, setMode] = useState("idle"); // idle, drawing, dragging, resizing, panning
   const [interactionData, setInteractionData] = useState(null);
 
+  // Click/drag detection
+  const [clickStartPos, setClickStartPos] = useState(null);
+  const [lastClickTime, setLastClickTime] = useState(0);
+  const DRAG_THRESHOLD = 5; // pixels to move before considering it a drag
+  const DOUBLE_CLICK_TIME = 300; // ms for double click detection
+
   // Fetch image
   const { imageUrl, isLoading: fetchingImage } = useAuthImage(image?.id);
 
@@ -1195,6 +1290,8 @@ function AnnotationCanvas({
     setPanY(0);
     setMode("idle");
     setInteractionData(null);
+    setClickStartPos(null);
+    setLastClickTime(0);
   }, [image?.id, imageUrl]);
 
   // ========== Image load handler ==========
@@ -1378,24 +1475,10 @@ function AnnotationCanvas({
             startPos: pos,
             originalAnn: { ...selectedAnn },
           });
+          setClickStartPos(null);
           return;
         }
       }
-    }
-
-    // Check for annotation hit
-    const hitAnn = hitTestAnnotation(pos.x, pos.y);
-    if (hitAnn) {
-      onSelect(hitAnn.id);
-      if (hitAnn.id === selectedId) {
-        setMode("dragging");
-        setInteractionData({
-          annId: hitAnn.id,
-          startPos: pos,
-          originalAnn: { ...hitAnn },
-        });
-      }
-      return;
     }
 
     // Shift+click to pan
@@ -1405,21 +1488,59 @@ function AnnotationCanvas({
         startPos: pos,
         startPan: { x: panX, y: panY },
       });
+      setClickStartPos(null);
       return;
     }
 
-    // Start drawing
-    onSelect(null);
-    setMode("drawing");
-    setInteractionData({
-      startPos: pos,
-      currentPos: pos,
+    // Record click position and wait to see if user drags
+    const now = Date.now();
+    const isDoubleClick = now - lastClickTime < DOUBLE_CLICK_TIME;
+    setLastClickTime(now);
+
+    // Check if clicking on an annotation for potential double-click drag
+    const hitAnn = hitTestAnnotation(pos.x, pos.y);
+
+    setClickStartPos({
+      pos,
+      hitAnn,
+      isDoubleClick,
     });
   };
 
   const handleMouseMove = (e) => {
     if (!containerRef.current) return;
     const pos = getMousePos(e);
+
+    // Check if we should transition from waiting to a specific mode
+    if (clickStartPos && mode === "idle") {
+      const dx = pos.x - clickStartPos.pos.x;
+      const dy = pos.y - clickStartPos.pos.y;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+
+      if (distance > DRAG_THRESHOLD) {
+        // User is dragging - decide what to do
+        if (clickStartPos.isDoubleClick && clickStartPos.hitAnn) {
+          // Double-click + drag on annotation = move it
+          setMode("dragging");
+          setInteractionData({
+            annId: clickStartPos.hitAnn.id,
+            startPos: clickStartPos.pos,
+            originalAnn: { ...clickStartPos.hitAnn },
+          });
+          onSelect(clickStartPos.hitAnn.id);
+        } else {
+          // Single click + drag = draw new box
+          onSelect(null);
+          setMode("drawing");
+          setInteractionData({
+            startPos: clickStartPos.pos,
+            currentPos: pos,
+          });
+        }
+        setClickStartPos(null);
+      }
+      return;
+    }
 
     if (mode === "panning" && interactionData) {
       setPanX(
@@ -1517,6 +1638,18 @@ function AnnotationCanvas({
   };
 
   const handleMouseUp = () => {
+    // If we have a clickStartPos and didn't enter any mode, it's a click without drag
+    if (clickStartPos && mode === "idle") {
+      if (clickStartPos.hitAnn) {
+        // Clicked on an annotation without dragging - select it
+        onSelect(clickStartPos.hitAnn.id);
+      } else {
+        // Clicked on empty space - deselect
+        onSelect(null);
+      }
+      setClickStartPos(null);
+    }
+
     if (mode === "drawing" && interactionData) {
       const start = screenToNormalized(
         interactionData.startPos.x,
@@ -1543,6 +1676,7 @@ function AnnotationCanvas({
 
     setMode("idle");
     setInteractionData(null);
+    setClickStartPos(null);
   };
 
   // ========== Touch handlers ==========
