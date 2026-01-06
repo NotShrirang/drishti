@@ -56,6 +56,7 @@ export const batchesAPI = {
   getAll: () => api.get('/batches/'),
   getById: (id) => api.get(`/batches/${id}/`),
   create: (data) => api.post('/batches/', data),
+  update: (id, data) => api.patch(`/batches/${id}/`, data),
   createFromVideos: (data) => api.post('/batches/create_from_videos/', data),
   createFromFile: (formData) =>
     api.post('/batches/create_from_file/', formData, {
@@ -132,6 +133,7 @@ export const yoloModelsAPI = {
     api.post('/yolo-models/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     }),
+  update: (id, data) => api.patch(`/yolo-models/${id}/`, data),
   delete: (id) => api.delete(`/yolo-models/${id}/`),
   toggleActive: (id) => api.post(`/yolo-models/${id}/toggle_active/`),
   updateClassNames: (id, classNames) =>

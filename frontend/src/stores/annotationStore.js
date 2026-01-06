@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { imagesAPI, batchesAPI } from '../services/api';
+import { imagePrefetchCache } from '../services/imagePrefetchCache';
 
 export const useAnnotationStore = create((set, get) => ({
   // Current batch and images
@@ -32,6 +33,10 @@ export const useAnnotationStore = create((set, get) => ({
   // Load batch with images
   loadBatch: async (batchId, startImageId = null) => {
     set({ isLoading: true });
+    
+    // Clear prefetch cache when loading a new batch
+    imagePrefetchCache.clearAll();
+    
     try {
       // Fetch batch info
       const batchRes = await batchesAPI.getById(batchId);
@@ -74,11 +79,22 @@ export const useAnnotationStore = create((set, get) => ({
   loadImage: async (imageId) => {
     set({ isLoading: true });
     try {
-      const response = await imagesAPI.getById(imageId);
-      const image = response.data;
+      // Check if metadata is already prefetched
+      const cachedMetadata = imagePrefetchCache.getCachedMetadata(imageId);
+      let image;
+      
+      if (cachedMetadata) {
+        // Use cached metadata - faster!
+        image = cachedMetadata;
+      } else {
+        // Fetch from server
+        const response = await imagesAPI.getById(imageId);
+        image = response.data;
+      }
 
       // Find index in images array
-      const index = get().images.findIndex(img => img.id === imageId);
+      const { images } = get();
+      const index = images.findIndex(img => img.id === imageId);
 
       // Reset time tracking for new image
       const now = Date.now();
@@ -102,6 +118,14 @@ export const useAnnotationStore = create((set, get) => ({
       if (image.status === 'inferred') {
         await imagesAPI.updateStatus(imageId, 'being_annotated');
       }
+
+      // Trigger prefetching of surrounding images in background
+      // This happens after the current image is loaded, so it doesn't block
+      setTimeout(() => {
+        const currentIndex = index >= 0 ? index : 0;
+        imagePrefetchCache.prefetchAroundIndex(images, currentIndex);
+      }, 100);
+
     } catch (error) {
       console.error('Failed to load image:', error);
       set({ isLoading: false });
@@ -310,6 +334,9 @@ export const useAnnotationStore = create((set, get) => ({
 
       await imagesAPI.saveAnnotations(currentImage.id, requestData);
 
+      // Invalidate prefetch cache for this image since annotations changed
+      imagePrefetchCache.invalidate(currentImage.id);
+
       set({
         hasUnsavedChanges: false,
         isSaving: false,
@@ -335,6 +362,9 @@ export const useAnnotationStore = create((set, get) => ({
   deleteImage: async (imageId) => {
     try {
       await imagesAPI.delete(imageId);
+
+      // Invalidate prefetch cache for deleted image
+      imagePrefetchCache.invalidate(imageId);
 
       const { images, currentImageIndex } = get();
       const newImages = images.filter(img => img.id !== imageId);

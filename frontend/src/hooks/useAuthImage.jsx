@@ -1,13 +1,16 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import api from "../services/api";
+import { imagePrefetchCache } from "../services/imagePrefetchCache";
 
 /**
  * Hook to fetch an image with authentication and return a blob URL
+ * Now integrated with prefetch cache for faster loading
  */
 export function useAuthImage(imageId) {
   const [imageUrl, setImageUrl] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
+  const objectUrlRef = useRef(null);
 
   useEffect(() => {
     if (!imageId) {
@@ -16,21 +19,34 @@ export function useAuthImage(imageId) {
     }
 
     let isMounted = true;
-    let objectUrl = null;
 
     const fetchImage = async () => {
       try {
         setIsLoading(true);
         setError(null);
 
+        // Check if image is already in prefetch cache
+        const cachedUrl = imagePrefetchCache.getCachedImageUrl(imageId);
+        
+        if (cachedUrl) {
+          // Use cached image - instant loading!
+          if (isMounted) {
+            setImageUrl(cachedUrl);
+            setIsLoading(false);
+          }
+          return;
+        }
+
+        // Not in cache, fetch normally
         const response = await api.get(`/images/${imageId}/serve/`, {
           responseType: "blob",
         });
 
         if (isMounted) {
           // Create a blob URL from the response
-          objectUrl = URL.createObjectURL(response.data);
-          setImageUrl(objectUrl);
+          const newUrl = URL.createObjectURL(response.data);
+          objectUrlRef.current = newUrl;
+          setImageUrl(newUrl);
         }
       } catch (err) {
         if (isMounted) {
@@ -46,11 +62,13 @@ export function useAuthImage(imageId) {
 
     fetchImage();
 
-    // Cleanup function to revoke the object URL
+    // Cleanup function to revoke the object URL (only for non-cached URLs)
     return () => {
       isMounted = false;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
+      // Only revoke URLs we created ourselves (not from cache)
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
       }
     };
   }, [imageId]);

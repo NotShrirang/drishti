@@ -23,14 +23,18 @@ import {
   Scissors,
   Play,
   ShieldAlert,
+  Edit2,
+  Save,
 } from "lucide-react";
 
 export default function Batches() {
-  const { hasAdminAccess } = useAuthStore();
+  const { hasAdminAccess, isMLEngineer, isDataAdmin } = useAuthStore();
   const [batches, setBatches] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [downloadingBatch, setDownloadingBatch] = useState(null);
+  const [editingBatchId, setEditingBatchId] = useState(null);
+  const [editingBatchName, setEditingBatchName] = useState("");
 
   useEffect(() => {
     loadBatches();
@@ -69,6 +73,35 @@ export default function Batches() {
   const handleDownloadComplete = () => {
     setDownloadingBatch(null);
     loadBatches();
+  };
+
+  const canEdit = isMLEngineer() || isDataAdmin();
+
+  const handleStartEdit = (batch) => {
+    if (!canEdit) return;
+    setEditingBatchId(batch.id);
+    setEditingBatchName(batch.name);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingBatchId(null);
+    setEditingBatchName("");
+  };
+
+  const handleSaveEdit = async (batchId) => {
+    if (!editingBatchName.trim()) {
+      alert("Batch name cannot be empty");
+      return;
+    }
+    try {
+      await batchesAPI.update(batchId, { name: editingBatchName.trim() });
+      setEditingBatchId(null);
+      setEditingBatchName("");
+      loadBatches();
+    } catch (error) {
+      console.error("Failed to update batch name:", error);
+      alert(error.response?.data?.error || "Failed to update batch name");
+    }
   };
 
   if (isLoading) {
@@ -136,21 +169,69 @@ export default function Batches() {
                 )}
 
               <div className="flex items-start justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 bg-blue-100 rounded-lg">
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <div className="p-2 bg-blue-100 rounded-lg flex-shrink-0">
                     <FolderOpen className="w-5 h-5 text-blue-600" />
                   </div>
-                  <div>
-                    <h3 className="font-semibold text-slate-800">
-                      {batch.name}
-                    </h3>
+                  <div className="flex-1 min-w-0">
+                    {editingBatchId === batch.id ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={editingBatchName}
+                          onChange={(e) => setEditingBatchName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              handleSaveEdit(batch.id);
+                            } else if (e.key === "Escape") {
+                              handleCancelEdit();
+                            }
+                          }}
+                          className="flex-1 px-2 py-1 text-sm font-semibold text-slate-800 border border-blue-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          autoFocus
+                        />
+                        <button
+                          onClick={() => handleSaveEdit(batch.id)}
+                          className="p-1 text-green-600 hover:bg-green-50 rounded transition-colors"
+                          title="Save"
+                        >
+                          <Save className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={handleCancelEdit}
+                          className="p-1 text-red-600 hover:bg-red-50 rounded transition-colors"
+                          title="Cancel"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 group">
+                        <h3 className="font-semibold text-slate-800 truncate">
+                          {batch.name}
+                        </h3>
+                        {canEdit && (
+                          <button
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleStartEdit(batch);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-blue-600 rounded transition-all"
+                            title="Edit batch name"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <p className="text-xs text-slate-500">
                       by {batch.downloaded_by_name || "Unknown"}
                     </p>
                   </div>
                 </div>
                 <span
-                  className={`px-2.5 py-1 rounded-full text-xs font-medium ${getStatusColor(
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium flex-shrink-0 ${getStatusColor(
                     batch.status
                   )}`}
                 >

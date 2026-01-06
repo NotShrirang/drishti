@@ -201,6 +201,38 @@ class UserViewSet(viewsets.ModelViewSet):
             })
         
         return Response(stats)
+    
+    def update(self, request, *args, **kwargs):
+        """Update user - ML Engineers and Data Admins only"""
+        if not request.user.is_authenticated:
+            return Response(
+                {'error': 'Authentication required'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return Response(
+                {'error': 'Only ML Engineers, Data Admins, and Super Admins can update users'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        return super().update(request, *args, **kwargs)
+    
+    def partial_update(self, request, *args, **kwargs):
+        """Partial update user - ML Engineers and Data Admins only"""
+        if not request.user.is_authenticated:
+            return Response(
+                {'error': 'Authentication required'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return Response(
+                {'error': 'Only ML Engineers, Data Admins, and Super Admins can update users'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        return super().partial_update(request, *args, **kwargs)
 
 
 # ============== Batches ==============
@@ -261,6 +293,38 @@ class BatchViewSet(viewsets.ModelViewSet):
         batch.delete()
         
         return Response(status=status.HTTP_204_NO_CONTENT)
+    
+    def update(self, request, *args, **kwargs):
+        """Update batch - ML Engineers and Data Admins only"""
+        if not request.user.is_authenticated:
+            return Response(
+                {'error': 'Authentication required'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return Response(
+                {'error': 'Only ML Engineers, Data Admins, and Super Admins can update batches'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        return super().update(request, *args, **kwargs)
+    
+    def partial_update(self, request, *args, **kwargs):
+        """Partial update batch - ML Engineers and Data Admins only"""
+        if not request.user.is_authenticated:
+            return Response(
+                {'error': 'Authentication required'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return Response(
+                {'error': 'Only ML Engineers, Data Admins, and Super Admins can update batches'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        return super().partial_update(request, *args, **kwargs)
     
     def create(self, request):
         """Create a new batch from GDrive link"""
@@ -1487,8 +1551,12 @@ class BatchViewSet(viewsets.ModelViewSet):
     def images(self, request, pk=None):
         """Get images in a batch with pagination"""
         batch = self.get_object()
-        # Only show active images
-        images = batch.images.filter(is_active=True).order_by('id')
+        # Only show active images with optimized query using select_related
+        images = batch.images.filter(is_active=True).select_related(
+            'assigned_to',
+            'annotated_by',
+            'verified_by'
+        ).order_by('id')
         
         # Data annotators can only see their assigned images
         if request.user.role == 'data_annotator':
@@ -2066,7 +2134,18 @@ class ImageViewSet(viewsets.ModelViewSet):
     
     def get_queryset(self):
         # Only show active images by default
-        queryset = Image.objects.filter(is_active=True)
+        # Use select_related and prefetch_related for optimized queries
+        queryset = Image.objects.filter(is_active=True).select_related(
+            'batch',
+            'assigned_to',
+            'annotated_by',
+            'verified_by',
+            'flagged_by',
+            'rectified_by'
+        ).prefetch_related(
+            'annotations__class_label',
+            'annotations__created_by'
+        )
         
         # Data annotators can only see their assigned images
         if hasattr(self.request, 'user') and self.request.user.is_authenticated:
@@ -2119,7 +2198,7 @@ class ImageViewSet(viewsets.ModelViewSet):
     
     @action(detail=True, methods=['get'])
     def serve(self, request, pk=None):
-        """Serve the actual image file"""
+        """Serve the actual image file with HTTP caching headers for performance"""
         image = self.get_object()
         
         # Check if user has access - data annotators can only view assigned images
@@ -2132,7 +2211,30 @@ class ImageViewSet(viewsets.ModelViewSet):
             )
         
         from django.http import FileResponse
-        return FileResponse(open(image.file_path, 'rb'))
+        import hashlib
+        
+        # Generate ETag based on image ID and last modification time
+        etag_source = f"{image.id}-{image.updated_at.timestamp()}"
+        etag = hashlib.md5(etag_source.encode()).hexdigest()
+        
+        # Check If-None-Match header for conditional request
+        if_none_match = request.META.get('HTTP_IF_NONE_MATCH', '')
+        if if_none_match and if_none_match.strip('"') == etag:
+            # Image hasn't changed, return 304 Not Modified
+            from django.http import HttpResponse
+            response = HttpResponse(status=304)
+            response['ETag'] = f'"{etag}"'
+            return response
+        
+        # Serve the file with caching headers
+        response = FileResponse(open(image.file_path, 'rb'))
+        
+        # Cache for 1 hour (images rarely change once uploaded)
+        # private = only browser cache, not shared caches (for auth images)
+        response['Cache-Control'] = 'private, max-age=3600'
+        response['ETag'] = f'"{etag}"'
+        
+        return response
     
     @action(detail=True, methods=['post'])
     def save_annotations(self, request, pk=None):
@@ -3124,6 +3226,38 @@ class YOLOModelViewSet(viewsets.ModelViewSet):
             YOLOModelSerializer(yolo_model).data,
             status=status.HTTP_201_CREATED
         )
+    
+    def update(self, request, *args, **kwargs):
+        """Update model - ML Engineers and Data Admins only"""
+        if not request.user.is_authenticated:
+            return Response(
+                {'error': 'Authentication required'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return Response(
+                {'error': 'Only ML Engineers, Data Admins, and Super Admins can update models'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        return super().update(request, *args, **kwargs)
+    
+    def partial_update(self, request, *args, **kwargs):
+        """Partial update model - ML Engineers and Data Admins only"""
+        if not request.user.is_authenticated:
+            return Response(
+                {'error': 'Authentication required'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return Response(
+                {'error': 'Only ML Engineers, Data Admins, and Super Admins can update models'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        return super().partial_update(request, *args, **kwargs)
     
     @action(detail=True, methods=['post'])
     def toggle_active(self, request, pk=None):

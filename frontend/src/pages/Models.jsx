@@ -16,14 +16,18 @@ import {
   Tag,
   Calendar,
   HardDrive,
+  Edit2,
+  Save,
 } from "lucide-react";
 
 export default function Models() {
-  const { hasAdminAccess } = useAuthStore();
+  const { hasAdminAccess, isMLEngineer, isDataAdmin } = useAuthStore();
   const [models, setModels] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [selectedModel, setSelectedModel] = useState(null);
+  const [editingModelId, setEditingModelId] = useState(null);
+  const [editingModelName, setEditingModelName] = useState("");
 
   useEffect(() => {
     loadModels();
@@ -62,6 +66,35 @@ export default function Models() {
       loadModels();
     } catch (error) {
       console.error("Failed to delete model:", error);
+    }
+  };
+
+  const canEdit = isMLEngineer() || isDataAdmin();
+
+  const handleStartEdit = (model) => {
+    if (!canEdit) return;
+    setEditingModelId(model.id);
+    setEditingModelName(model.name);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingModelId(null);
+    setEditingModelName("");
+  };
+
+  const handleSaveEdit = async (modelId) => {
+    if (!editingModelName.trim()) {
+      alert("Model name cannot be empty");
+      return;
+    }
+    try {
+      await yoloModelsAPI.update(modelId, { name: editingModelName.trim() });
+      setEditingModelId(null);
+      setEditingModelName("");
+      loadModels();
+    } catch (error) {
+      console.error("Failed to update model name:", error);
+      alert(error.response?.data?.error || "Failed to update model name");
     }
   };
 
@@ -138,10 +171,58 @@ export default function Models() {
                       }`}
                     />
                   </div>
-                  <div>
-                    <h3 className="font-semibold text-slate-800">
-                      {model.name}
-                    </h3>
+                  <div className="flex-1 min-w-0">
+                    {editingModelId === model.id ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={editingModelName}
+                          onChange={(e) => setEditingModelName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              handleSaveEdit(model.id);
+                            } else if (e.key === "Escape") {
+                              handleCancelEdit();
+                            }
+                          }}
+                          className="flex-1 px-2 py-1 text-sm font-semibold text-slate-800 border border-violet-300 rounded focus:outline-none focus:ring-2 focus:ring-violet-500"
+                          autoFocus
+                        />
+                        <button
+                          onClick={() => handleSaveEdit(model.id)}
+                          className="p-1 text-green-600 hover:bg-green-50 rounded transition-colors"
+                          title="Save"
+                        >
+                          <Save className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={handleCancelEdit}
+                          className="p-1 text-red-600 hover:bg-red-50 rounded transition-colors"
+                          title="Cancel"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 group">
+                        <h3 className="font-semibold text-slate-800 truncate">
+                          {model.name}
+                        </h3>
+                        {canEdit && (
+                          <button
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleStartEdit(model);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-violet-600 rounded transition-all"
+                            title="Edit model name"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <div className="flex items-center gap-2 mt-0.5">
                       <span className="text-xs font-mono bg-slate-100 px-1.5 py-0.5 rounded">
                         v{model.version}

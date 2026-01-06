@@ -22,16 +22,20 @@ import {
   PencilLine,
   ShieldAlert,
   AlertTriangle,
+  Edit2,
+  Save,
 } from "lucide-react";
 
 export default function Users() {
-  const { isMLEngineer, isSuperAdmin, hasAdminAccess } = useAuthStore();
+  const { isMLEngineer, isSuperAdmin, hasAdminAccess, isDataAdmin } = useAuthStore();
   const [users, setUsers] = useState([]);
   const [annotatorStats, setAnnotatorStats] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [activeTab, setActiveTab] = useState("all");
   const [showPerformanceStats, setShowPerformanceStats] = useState(false);
+  const [editingUserId, setEditingUserId] = useState(null);
+  const [editingUsername, setEditingUsername] = useState("");
 
   useEffect(() => {
     loadUsers();
@@ -93,6 +97,35 @@ export default function Users() {
 
   const filteredUsers =
     activeTab === "all" ? users : users.filter((u) => u.role === activeTab);
+
+  const canEdit = isMLEngineer() || isDataAdmin();
+
+  const handleStartEdit = (user) => {
+    if (!canEdit) return;
+    setEditingUserId(user.id);
+    setEditingUsername(user.username);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingUserId(null);
+    setEditingUsername("");
+  };
+
+  const handleSaveEdit = async (userId) => {
+    if (!editingUsername.trim()) {
+      alert("Username cannot be empty");
+      return;
+    }
+    try {
+      await usersAPI.update(userId, { username: editingUsername.trim() });
+      setEditingUserId(null);
+      setEditingUsername("");
+      loadUsers();
+    } catch (error) {
+      console.error("Failed to update username:", error);
+      alert(error.response?.data?.error || "Failed to update username");
+    }
+  };
 
   if (isLoading) {
     return (
@@ -532,13 +565,59 @@ export default function Users() {
                 >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm font-bold">
-                        {user.username.charAt(0).toUpperCase()}
+                      <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm font-bold flex-shrink-0">
+                        {editingUserId === user.id 
+                          ? editingUsername.charAt(0).toUpperCase() 
+                          : user.username.charAt(0).toUpperCase()}
                       </div>
-                      <div>
-                        <p className="font-medium text-slate-800">
-                          {user.username}
-                        </p>
+                      <div className="flex-1 min-w-0">
+                        {editingUserId === user.id ? (
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={editingUsername}
+                              onChange={(e) => setEditingUsername(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  handleSaveEdit(user.id);
+                                } else if (e.key === "Escape") {
+                                  handleCancelEdit();
+                                }
+                              }}
+                              className="px-2 py-1 text-sm font-medium text-slate-800 border border-blue-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              autoFocus
+                            />
+                            <button
+                              onClick={() => handleSaveEdit(user.id)}
+                              className="p-1 text-green-600 hover:bg-green-50 rounded transition-colors"
+                              title="Save"
+                            >
+                              <Save className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={handleCancelEdit}
+                              className="p-1 text-red-600 hover:bg-red-50 rounded transition-colors"
+                              title="Cancel"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 group">
+                            <p className="font-medium text-slate-800">
+                              {user.username}
+                            </p>
+                            {canEdit && (
+                              <button
+                                onClick={() => handleStartEdit(user)}
+                                className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-blue-600 rounded transition-all"
+                                title="Edit username"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                         <p className="text-sm text-slate-500">
                           {user.first_name} {user.last_name}
                         </p>
