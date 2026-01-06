@@ -78,7 +78,8 @@ export default function Annotate() {
   const [editingAnnotationId, setEditingAnnotationId] = useState(null);
   const [filterClass, setFilterClass] = useState("all");
   const [isBoxesPanelExpanded, setIsBoxesPanelExpanded] = useState(true);
-  const [isImagesPanelExpanded, setIsImagesPanelExpanded] = useState(true);
+  const [isShortcutsPanelExpanded, setIsShortcutsPanelExpanded] =
+    useState(false);
   const [showMobileSettings, setShowMobileSettings] = useState(false);
   const [showFlagModal, setShowFlagModal] = useState(false);
   const [flagReason, setFlagReason] = useState("");
@@ -494,41 +495,34 @@ export default function Annotate() {
         </div>
 
         {/* Desktop Header Layout */}
-        <div className="hidden md:flex items-center justify-between px-4 py-2">
-          <div className="flex items-center gap-4">
+        <div className="hidden md:flex items-center justify-between px-4 py-2.5">
+          {/* Left: Navigation & Context */}
+          <div className="flex items-center gap-3">
             <Link
               to={`/batches/${batchId}`}
-              className="flex items-center gap-2 text-slate-400 hover:text-white transition-colors"
+              className="text-slate-400 hover:text-white transition-colors p-1"
+              title="Back to Batch"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span className="hidden md:inline">Back</span>
+              <ArrowLeft className="w-5 h-5" />
             </Link>
-            <div className="hidden md:block h-6 w-px bg-slate-700" />
-            <div>
-              <h1 className="hidden lg:block text-white font-medium">
+            <div className="h-6 w-px bg-slate-700" />
+            <div className="flex flex-col">
+              <h1 className="text-white font-medium text-sm leading-tight">
                 {currentBatch?.name}
               </h1>
-              <div className="flex items-center gap-3 text-sm">
-                <span className="text-slate-400 bg-slate-700/50 px-2 py-0.5 rounded">
-                  {currentImageIndex + 1} / {images.length}
+              <div className="flex items-center gap-2 text-xs">
+                <span className="text-slate-400 font-mono">
+                  {currentImageIndex + 1}/{images.length}
                 </span>
+                <span className="text-slate-500">•</span>
                 <span
-                  className="text-slate-300 truncate max-w-[150px] md:max-w-[300px]"
-                  title={currentImage?.filename}
+                  className="text-slate-400 truncate max-w-[200px]"
+                  title={`${currentImage?.filename} (${currentImage?.width} × ${currentImage?.height})`}
                 >
                   {currentImage?.filename}
                 </span>
-                <span className="hidden md:inline text-slate-500 text-xs">
-                  ({currentImage?.width} × {currentImage?.height})
-                </span>
-                <span className="bg-blue-600/20 text-blue-400 px-2 py-0.5 rounded-full text-xs font-semibold border border-blue-500/30">
-                  {annotations.length} Objects
-                </span>
               </div>
             </div>
-          </div>
-
-          <div className="flex items-center gap-3">
             {/* Verification status badge */}
             {currentImage?.verification_status &&
               currentImage.verification_status !== "pending" && (
@@ -555,140 +549,32 @@ export default function Annotate() {
                   </span>
                 </div>
               )}
+          </div>
 
-            {/* Undo/Redo buttons */}
-            <div className="hidden md:flex items-center gap-1">
-              <button
-                onClick={undo}
-                disabled={!canUndo()}
-                className={`p-2 rounded-lg transition-colors ${
-                  canUndo()
-                    ? "bg-slate-700 hover:bg-slate-600 text-white"
-                    : "bg-slate-800 text-slate-600 cursor-not-allowed"
-                }`}
-                title="Undo (Ctrl+Z)"
-              >
-                <Undo className="w-4 h-4" />
-              </button>
-              <button
-                onClick={redo}
-                disabled={!canRedo()}
-                className={`p-2 rounded-lg transition-colors ${
-                  canRedo()
-                    ? "bg-slate-700 hover:bg-slate-600 text-white"
-                    : "bg-slate-800 text-slate-600 cursor-not-allowed"
-                }`}
-                title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
-              >
-                <Redo className="w-4 h-4" />
-              </button>
+          {/* Right: Actions */}
+          <div className="flex items-center gap-2">
+            {/* Objects count badge */}
+            <div
+              className="bg-slate-700/50 text-slate-300 px-2 py-1 rounded text-xs font-medium"
+              title="Total annotations"
+            >
+              {annotations.length} {annotations.length === 1 ? "Box" : "Boxes"}
             </div>
 
-            {/* Auto-save toggle */}
-            <label className="hidden md:flex items-center gap-2 text-sm text-slate-400">
-              <input
-                type="checkbox"
-                checked={autoSave}
-                onChange={(e) => setAutoSave(e.target.checked)}
-                className="w-4 h-4 rounded text-blue-600"
-              />
-              Auto Save
-            </label>
+            <div className="h-6 w-px bg-slate-700" />
 
-            {/* Save button */}
-            <button
-              onClick={saveAnnotations}
-              disabled={isSaving || !hasUnsavedChanges}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg transition-colors ${
-                hasUnsavedChanges
-                  ? "bg-blue-600 hover:bg-blue-700 text-white"
-                  : "bg-slate-700 text-slate-400"
-              }`}
-            >
-              {isSaving ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Save className="w-4 h-4" />
-              )}
-              {isSaving ? (
-                "Saving..."
-              ) : (
-                <span className="hidden md:inline">Save (Ctrl+S)</span>
-              )}
-            </button>
-
-            {/* Verification buttons for admins */}
-            {hasAdminAccess() && (
-              <>
-                <button
-                  onClick={handleVerify}
-                  disabled={isVerifying}
-                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-green-600/10 text-green-500 hover:bg-green-600/20 transition-colors"
-                  title="Verify Annotations"
-                >
-                  {isVerifying ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Shield className="w-4 h-4" />
-                  )}
-                  <span className="hidden md:inline">Verify</span>
-                </button>
-                <button
-                  onClick={() => setShowFlagModal(true)}
-                  disabled={isVerifying}
-                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
-                  title="Flag as Wrong"
-                >
-                  <Flag className="w-4 h-4" />
-                  <span className="hidden md:inline">Flag</span>
-                </button>
-              </>
-            )}
-
-            {/* Rectify button for annotators on flagged images */}
-            {!hasAdminAccess() &&
-              currentImage?.verification_status === "flagged" && (
-                <button
-                  onClick={handleRectify}
-                  disabled={isVerifying}
-                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-600/10 text-amber-500 hover:bg-amber-600/20 transition-colors"
-                  title="Mark as Rectified"
-                >
-                  {isVerifying ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Check className="w-4 h-4" />
-                  )}
-                  <span className="hidden md:inline">Rectify</span>
-                </button>
-              )}
-
-            {/* Delete Image button */}
-            <button
-              onClick={() => handleDeleteImage()}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
-              title="Delete Current Image"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span className="hidden md:inline">Delete Image</span>
-            </button>
-
-            {/* Visibility toggles */}
+            {/* View controls */}
             <div className="flex items-center gap-1">
               <button
                 onClick={() =>
                   showBoxes || showLabels ? hideAll() : showAll()
                 }
-                className={`hidden md:block p-2 rounded-lg transition-colors ${
+                className={`p-2 rounded transition-colors ${
                   showBoxes || showLabels
-                    ? "bg-blue-600 text-white"
-                    : "bg-slate-700 text-slate-400"
+                    ? "bg-blue-600/20 text-blue-400"
+                    : "text-slate-400 hover:text-white hover:bg-slate-700"
                 }`}
-                title={
-                  showBoxes || showLabels
-                    ? "Hide Annotations (Ctrl+H)"
-                    : "Show Annotations (Ctrl+H)"
-                }
+                title="Toggle Annotations (Ctrl+H)"
               >
                 {showBoxes || showLabels ? (
                   <Eye className="w-4 h-4" />
@@ -698,16 +584,137 @@ export default function Annotate() {
               </button>
               <button
                 onClick={toggleLabels}
-                className={`hidden md:block p-2 rounded-lg transition-colors ${
+                className={`p-2 rounded transition-colors ${
                   showLabels
-                    ? "bg-emerald-600 text-white"
-                    : "bg-slate-700 text-slate-400"
+                    ? "bg-emerald-600/20 text-emerald-400"
+                    : "text-slate-400 hover:text-white hover:bg-slate-700"
                 }`}
-                title={showLabels ? "Hide Labels" : "Show Labels"}
+                title="Toggle Labels"
               >
                 <Tag className="w-4 h-4" />
               </button>
             </div>
+
+            <div className="h-6 w-px bg-slate-700" />
+
+            {/* Edit controls */}
+            <div className="flex items-center gap-1">
+              <button
+                onClick={undo}
+                disabled={!canUndo()}
+                className={`p-2 rounded transition-colors ${
+                  canUndo()
+                    ? "text-white hover:bg-slate-700"
+                    : "text-slate-600 cursor-not-allowed"
+                }`}
+                title="Undo (Ctrl+Z)"
+              >
+                <Undo className="w-4 h-4" />
+              </button>
+              <button
+                onClick={redo}
+                disabled={!canRedo()}
+                className={`p-2 rounded transition-colors ${
+                  canRedo()
+                    ? "text-white hover:bg-slate-700"
+                    : "text-slate-600 cursor-not-allowed"
+                }`}
+                title="Redo (Ctrl+Y)"
+              >
+                <Redo className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="h-6 w-px bg-slate-700" />
+
+            {/* Save controls */}
+            <label
+              className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-300 cursor-pointer"
+              title="Automatically save changes"
+            >
+              <input
+                type="checkbox"
+                checked={autoSave}
+                onChange={(e) => setAutoSave(e.target.checked)}
+                className="w-3.5 h-3.5 rounded text-blue-600"
+              />
+              Auto
+            </label>
+            <button
+              onClick={saveAnnotations}
+              disabled={isSaving || !hasUnsavedChanges}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded transition-colors text-sm ${
+                hasUnsavedChanges
+                  ? "bg-blue-600 hover:bg-blue-700 text-white"
+                  : "bg-slate-700/50 text-slate-500 cursor-not-allowed"
+              }`}
+              title="Save (Ctrl+S)"
+            >
+              {isSaving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
+              Save
+            </button>
+
+            {/* Admin/QA actions */}
+            {hasAdminAccess() && (
+              <>
+                <div className="h-6 w-px bg-slate-700" />
+                <button
+                  onClick={handleVerify}
+                  disabled={isVerifying}
+                  className="p-2 rounded bg-green-600/10 text-green-500 hover:bg-green-600/20 transition-colors"
+                  title="Verify Annotations"
+                >
+                  {isVerifying ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Shield className="w-4 h-4" />
+                  )}
+                </button>
+                <button
+                  onClick={() => setShowFlagModal(true)}
+                  disabled={isVerifying}
+                  className="p-2 rounded bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
+                  title="Flag as Wrong"
+                >
+                  <Flag className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
+            {/* Rectify button for annotators on flagged images */}
+            {!hasAdminAccess() &&
+              currentImage?.verification_status === "flagged" && (
+                <>
+                  <div className="h-6 w-px bg-slate-700" />
+                  <button
+                    onClick={handleRectify}
+                    disabled={isVerifying}
+                    className="flex items-center gap-1.5 px-2 py-1.5 rounded bg-amber-600/10 text-amber-500 hover:bg-amber-600/20 transition-colors text-xs"
+                    title="Mark as Rectified"
+                  >
+                    {isVerifying ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
+                    Rectify
+                  </button>
+                </>
+              )}
+
+            {/* Delete action */}
+            <div className="h-6 w-px bg-slate-700" />
+            <button
+              onClick={() => handleDeleteImage()}
+              className="p-2 rounded text-red-400 hover:bg-red-600/20 transition-colors"
+              title="Delete Image"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </div>
@@ -816,55 +823,89 @@ export default function Annotate() {
             </button>
           </div>
 
-          {/* Tools - Desktop Only */}
-          <div className="hidden md:block p-4 border-b border-slate-700">
-            <h3 className="text-white font-medium mb-3">Annotations</h3>
-            <div className="flex gap-2">
+          {/* Image List - Primary Focus */}
+          <div className="flex-1 overflow-hidden flex flex-col border-b border-slate-700">
+            <div className="p-3 bg-slate-700/30 flex items-center justify-between flex-shrink-0">
+              <h3 className="text-white font-semibold text-sm">
+                Images (
+                {
+                  images.filter(
+                    (img) =>
+                      img.status === "annotated" ||
+                      img.status === "verified" ||
+                      img.status === "completed"
+                  ).length
+                }
+                /{images.length})
+              </h3>
               <button
-                onClick={clearAnnotations}
-                className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-red-600/20 hover:bg-red-600/30 text-red-400 rounded-lg transition-colors text-sm"
+                onClick={handleContinueAnnotations}
+                className="flex items-center gap-1 px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 rounded text-xs transition-colors"
+                title="Jump to first unannotated image"
               >
-                <Trash2 className="w-4 h-4" />
-                Clear All
+                <PlayCircle className="w-3.5 h-3.5" />
+                Continue
               </button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-3 py-2">
+              <div className="space-y-1">
+                {images.map((img, index) => {
+                  const isAnnotated =
+                    img.status === "annotated" ||
+                    img.status === "verified" ||
+                    img.status === "completed";
+                  const isBeingAnnotated = img.status === "being_annotated";
+                  return (
+                    <div
+                      key={img.id}
+                      className={`group w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs transition-colors ${
+                        index === currentImageIndex
+                          ? "bg-blue-600 text-white"
+                          : "text-slate-300 hover:bg-slate-700"
+                      }`}
+                    >
+                      <button
+                        onClick={() => goToImage(index)}
+                        className="flex-1 flex items-center gap-2 overflow-hidden"
+                      >
+                        {/* Status indicator */}
+                        {isAnnotated ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                        ) : isBeingAnnotated ? (
+                          <Circle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                        ) : (
+                          <Circle className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
+                        )}
+                        <span className="truncate flex-1 text-left">
+                          {img.filename}
+                        </span>
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteImage(img.id);
+                        }}
+                        className={`p-1 rounded hover:bg-red-600/30 text-slate-400 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity ${
+                          index === currentImageIndex
+                            ? "text-white/70 hover:text-white"
+                            : ""
+                        }`}
+                        title="Delete Image"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* Filter & Mobile Settings */}
-          <div className="p-4 border-b border-slate-700">
-            {/* Auto Save (Mobile Only) */}
-            <label className="md:hidden flex items-center gap-2 text-sm text-slate-400 mb-4 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoSave}
-                onChange={(e) => setAutoSave(e.target.checked)}
-                className="w-4 h-4 rounded text-blue-600 bg-slate-700 border-slate-600 focus:ring-blue-600 focus:ring-offset-slate-800"
-              />
-              Auto Save Changes
-            </label>
-
-            <label className="text-sm text-slate-400 block mb-2">
-              Filter by Class
-            </label>
-            <select
-              value={filterClass}
-              onChange={(e) => setFilterClass(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-700 border border-slate-600 rounded-lg text-white text-sm"
-            >
-              <option value="all">All Classes</option>
-              {classLabels.map((label) => (
-                <option key={label.id} value={label.id}>
-                  {label.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Annotations List - Collapsible on Desktop, Fixed height on Mobile */}
-          <div className="md:border-b md:border-slate-700 flex flex-col h-[25%] md:h-auto border-b border-slate-700 md:border-none">
+          {/* Annotations List - Collapsible */}
+          <div className="border-b border-slate-700">
             <button
               onClick={() => setIsBoxesPanelExpanded(!isBoxesPanelExpanded)}
-              className="w-full flex items-center justify-between p-3 hover:bg-slate-700/50 transition-colors flex-shrink-0"
+              className="w-full flex items-center justify-between p-3 hover:bg-slate-700/50 transition-colors"
             >
               <h4 className="text-slate-400 text-xs uppercase tracking-wide">
                 Bounding Boxes ({annotations.length})
@@ -876,7 +917,7 @@ export default function Annotate() {
               )}
             </button>
             {isBoxesPanelExpanded && (
-              <div className="px-3 pb-3 overflow-y-auto space-y-1.5 flex-1 md:max-h-48">
+              <div className="px-3 pb-3 overflow-y-auto max-h-48 space-y-1.5">
                 {annotations.length === 0 ? (
                   <p className="text-slate-500 text-sm py-2 text-center">
                     No annotations
@@ -952,131 +993,112 @@ export default function Annotate() {
             )}
           </div>
 
-          {/* Image List - Collapsible */}
-          <div className="flex-1 overflow-hidden flex flex-col h-[75%] md:h-auto">
+          {/* Tools & Filters - Compact */}
+          <div className="border-b border-slate-700">
+            <div className="p-3 space-y-3">
+              {/* Auto Save (Mobile Only) */}
+              <label className="md:hidden flex items-center gap-2 text-sm text-slate-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSave}
+                  onChange={(e) => setAutoSave(e.target.checked)}
+                  className="w-4 h-4 rounded text-blue-600 bg-slate-700 border-slate-600 focus:ring-blue-600 focus:ring-offset-slate-800"
+                />
+                Auto Save
+              </label>
+
+              {/* Filter by Class */}
+              <div>
+                <label className="text-xs text-slate-500 block mb-1">
+                  Filter
+                </label>
+                <select
+                  value={filterClass}
+                  onChange={(e) => setFilterClass(e.target.value)}
+                  className="w-full px-2 py-1.5 bg-slate-700 border border-slate-600 rounded text-white text-xs"
+                >
+                  <option value="all">All Classes</option>
+                  {classLabels.map((label) => (
+                    <option key={label.id} value={label.id}>
+                      {label.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Clear All - Desktop Only */}
+              <button
+                onClick={clearAnnotations}
+                className="hidden md:flex w-full items-center justify-center gap-2 px-3 py-2 bg-red-600/20 hover:bg-red-600/30 text-red-400 rounded-lg transition-colors text-xs"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Clear All
+              </button>
+            </div>
+          </div>
+
+          {/* Keyboard Shortcuts - Desktop Only, Collapsible */}
+          <div className="hidden md:block">
             <button
-              onClick={() => setIsImagesPanelExpanded(!isImagesPanelExpanded)}
+              onClick={() =>
+                setIsShortcutsPanelExpanded(!isShortcutsPanelExpanded)
+              }
               className="w-full flex items-center justify-between p-3 hover:bg-slate-700/50 transition-colors"
             >
               <h4 className="text-slate-400 text-xs uppercase tracking-wide">
-                Images (
-                {
-                  images.filter(
-                    (img) =>
-                      img.status === "annotated" ||
-                      img.status === "verified" ||
-                      img.status === "completed"
-                  ).length
-                }
-                /{images.length})
+                Shortcuts & Controls
               </h4>
-              {isImagesPanelExpanded ? (
+              {isShortcutsPanelExpanded ? (
                 <ChevronUp className="w-4 h-4 text-slate-400" />
               ) : (
                 <ChevronDown className="w-4 h-4 text-slate-400" />
               )}
             </button>
-            {isImagesPanelExpanded && (
-              <div className="flex-1 overflow-y-auto px-3 pb-3">
-                {/* Continue button */}
-                <button
-                  onClick={handleContinueAnnotations}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2 mb-2 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 rounded-lg transition-colors text-sm"
-                  title="Jump to first unannotated image"
-                >
-                  <PlayCircle className="w-4 h-4" />
-                  Continue
-                </button>
-                <div className="space-y-1">
-                  {images.map((img, index) => {
-                    const isAnnotated =
-                      img.status === "annotated" ||
-                      img.status === "verified" ||
-                      img.status === "completed";
-                    const isBeingAnnotated = img.status === "being_annotated";
-                    return (
-                      <div
-                        key={img.id}
-                        className={`group w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs transition-colors ${
-                          index === currentImageIndex
-                            ? "bg-blue-600 text-white"
-                            : "text-slate-300 hover:bg-slate-700"
-                        }`}
-                      >
-                        <button
-                          onClick={() => goToImage(index)}
-                          className="flex-1 flex items-center gap-2 overflow-hidden"
-                        >
-                          {/* Status indicator */}
-                          {isAnnotated ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-                          ) : isBeingAnnotated ? (
-                            <Circle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                          ) : (
-                            <Circle className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
-                          )}
-                          <span className="truncate flex-1 text-left">
-                            {img.filename}
-                          </span>
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteImage(img.id);
-                          }}
-                          className={`p-1 rounded hover:bg-red-600/30 text-slate-400 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity ${
-                            index === currentImageIndex
-                              ? "text-white/70 hover:text-white"
-                              : ""
-                          }`}
-                          title="Delete Image"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
+            {isShortcutsPanelExpanded && (
+              <div className="px-3 pb-3">
+                <div className="text-xs space-y-1.5 text-slate-400">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">A / ←</span>
+                    <span>Previous</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">D / →</span>
+                    <span>Next</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Ctrl+Z</span>
+                    <span>Undo</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Ctrl+Y</span>
+                    <span>Redo</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Ctrl+H</span>
+                    <span>Toggle Hide</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Ctrl+S</span>
+                    <span>Save</span>
+                  </div>
+                  {hasAdminAccess() && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Ctrl+E</span>
+                      <span>Verify & Next</span>
+                    </div>
+                  )}
+                  <div className="border-t border-slate-700 my-2 pt-2 space-y-1">
+                    <div className="text-slate-400 text-[10px] uppercase tracking-wide mb-1">
+                      Mouse
+                    </div>
+                    <div>• Drag: Draw box</div>
+                    <div>• Click: Select</div>
+                    <div>• Dbl-click+Drag: Move</div>
+                    <div>• Shift+Drag: Pan</div>
+                  </div>
                 </div>
               </div>
             )}
-          </div>
-
-          {/* Keyboard Shortcuts - Desktop Only */}
-          <div className="hidden md:block border-t border-slate-700 p-4">
-            <h4 className="text-slate-400 text-xs uppercase tracking-wide mb-2">
-              Shortcuts
-            </h4>
-            <div className="grid grid-cols-2 gap-1 text-xs mb-3">
-              <span className="text-slate-500">A / ←</span>
-              <span className="text-slate-300">Previous</span>
-              <span className="text-slate-500">D / →</span>
-              <span className="text-slate-300">Next</span>
-              <span className="text-slate-500">Ctrl+Z</span>
-              <span className="text-slate-300">Undo</span>
-              <span className="text-slate-500">Ctrl+Y</span>
-              <span className="text-slate-300">Redo</span>
-              <span className="text-slate-500">Ctrl+H</span>
-              <span className="text-slate-300">Toggle Hide</span>
-              <span className="text-slate-500">Ctrl+S</span>
-              <span className="text-slate-300">Save</span>
-              {hasAdminAccess() && (
-                <>
-                  <span className="text-slate-500">Ctrl+E</span>
-                  <span className="text-slate-300">Verify & Next</span>
-                </>
-              )}
-            </div>
-            <h4 className="text-slate-400 text-xs uppercase tracking-wide mb-2 mt-3 border-t border-slate-700 pt-3">
-              Mouse Controls
-            </h4>
-            <div className="text-xs space-y-1">
-              <div className="text-slate-300">• Drag: Draw new box</div>
-              <div className="text-slate-300">• Click: Select box</div>
-              <div className="text-slate-300">
-                • Double-click + Drag: Move box
-              </div>
-              <div className="text-slate-300">• Shift + Drag: Pan image</div>
-            </div>
           </div>
         </div>
       </div>

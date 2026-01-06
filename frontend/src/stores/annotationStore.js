@@ -22,6 +22,7 @@ export const useAnnotationStore = create((set, get) => ({
   autoSave: true,
   isLoading: false,
   isSaving: false,
+  isNavigating: false, // Prevents concurrent navigation
   hasUnsavedChanges: false,
   imageModified: false, // Tracks if any edits were made during this session
 
@@ -36,6 +37,15 @@ export const useAnnotationStore = create((set, get) => ({
 
   // Load batch with images
   loadBatch: async (batchId, startImageId = null) => {
+    // Prevent concurrent batch loads
+    const { isLoading, currentBatch } = get();
+
+    // If already loading or if the same batch is already loaded, skip
+    if (isLoading || (currentBatch && currentBatch.id === parseInt(batchId))) {
+      console.log('Batch load skipped: already loading or loaded');
+      return;
+    }
+
     set({ isLoading: true });
 
     // Clear prefetch cache when loading a new batch
@@ -81,7 +91,22 @@ export const useAnnotationStore = create((set, get) => ({
 
   // Load single image with annotations
   loadImage: async (imageId) => {
+    // Prevent loading the same image that's already loaded
+    const { currentImage, isLoading } = get();
+
+    if (currentImage && currentImage.id === imageId) {
+      console.log('Image already loaded, skipping');
+      return;
+    }
+
+    // If already loading, don't start another load (unless it's from navigation which uses isNavigating)
+    if (isLoading) {
+      console.log('Image load blocked: already loading');
+      return;
+    }
+
     set({ isLoading: true });
+
     try {
       // Check if metadata is already prefetched
       const cachedMetadata = imagePrefetchCache.getCachedMetadata(imageId);
@@ -329,44 +354,91 @@ export const useAnnotationStore = create((set, get) => ({
 
   // Navigate to next/previous image
   goToNextImage: async () => {
-    const { images, currentImageIndex, hasUnsavedChanges, autoSave } = get();
+    const { images, currentImageIndex, hasUnsavedChanges, autoSave, isNavigating } = get();
 
-    // Save with time tracking when navigating away (even if no unsaved changes,
-    // we want to record the time spent on this image)
-    if (hasUnsavedChanges || autoSave) {
-      await get().saveAnnotations(true); // true = include time tracking
+    // Prevent concurrent navigation
+    if (isNavigating) {
+      console.log('Navigation blocked: already navigating');
+      return;
     }
 
-    if (currentImageIndex < images.length - 1) {
+    if (currentImageIndex >= images.length - 1) return;
+
+    // Set flag to prevent concurrent navigation
+    set({ isNavigating: true });
+
+    try {
+      // Save with time tracking when navigating away
+      if (hasUnsavedChanges || autoSave) {
+        await get().saveAnnotations(true); // true = include time tracking
+      }
+
       const nextImage = images[currentImageIndex + 1];
       await get().loadImage(nextImage.id);
+    } catch (error) {
+      console.error('Navigation error:', error);
+      set({ isLoading: false });
+    } finally {
+      set({ isNavigating: false });
     }
   },
 
   goToPreviousImage: async () => {
-    const { images, currentImageIndex, hasUnsavedChanges, autoSave } = get();
+    const { images, currentImageIndex, hasUnsavedChanges, autoSave, isNavigating } = get();
 
-    // Save with time tracking when navigating away
-    if (hasUnsavedChanges || autoSave) {
-      await get().saveAnnotations(true); // true = include time tracking
+    // Prevent concurrent navigation
+    if (isNavigating) {
+      console.log('Navigation blocked: already navigating');
+      return;
     }
 
-    if (currentImageIndex > 0) {
+    if (currentImageIndex <= 0) return;
+
+    // Set flag to prevent concurrent navigation
+    set({ isNavigating: true });
+
+    try {
+      // Save with time tracking when navigating away
+      if (hasUnsavedChanges || autoSave) {
+        await get().saveAnnotations(true); // true = include time tracking
+      }
+
       const prevImage = images[currentImageIndex - 1];
       await get().loadImage(prevImage.id);
+    } catch (error) {
+      console.error('Navigation error:', error);
+      set({ isLoading: false });
+    } finally {
+      set({ isNavigating: false });
     }
   },
 
   goToImage: async (index) => {
-    const { images, hasUnsavedChanges, autoSave } = get();
+    const { images, hasUnsavedChanges, autoSave, isNavigating } = get();
 
-    // Save with time tracking when navigating away
-    if (hasUnsavedChanges || autoSave) {
-      await get().saveAnnotations(true); // true = include time tracking
+    // Prevent concurrent navigation
+    if (isNavigating) {
+      console.log('Navigation blocked: already navigating');
+      return;
     }
 
-    if (index >= 0 && index < images.length) {
+    if (index < 0 || index >= images.length) return;
+
+    // Set flag to prevent concurrent navigation
+    set({ isNavigating: true });
+
+    try {
+      // Save with time tracking when navigating away
+      if (hasUnsavedChanges || autoSave) {
+        await get().saveAnnotations(true); // true = include time tracking
+      }
+
       await get().loadImage(images[index].id);
+    } catch (error) {
+      console.error('Navigation error:', error);
+      set({ isLoading: false });
+    } finally {
+      set({ isNavigating: false });
     }
   },
 
