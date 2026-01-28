@@ -65,9 +65,13 @@ WSGI_APPLICATION = 'drishti.wsgi.application'
 
 # Database - SQLite3
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.getenv("DB_NAME"),
+        "USER": os.getenv("DB_USER"),
+        "PASSWORD": os.getenv("DB_PASS"),
+        "HOST": os.getenv("DB_HOST"),
+        "PORT": os.getenv("DB_PORT"),
     }
 }
 
@@ -89,6 +93,8 @@ LANGUAGE_CODE = 'en-us'
 TIME_ZONE = 'UTC'
 USE_I18N = True
 USE_TZ = True
+
+CELERY_BROKER_URL = 'amqp://admin:admin@drishti-rabbitmq'
 
 # Static files (CSS, JavaScript, Images)
 STATIC_URL = 'static/'
