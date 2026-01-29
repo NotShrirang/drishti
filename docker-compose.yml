@@ -1,0 +1,128 @@
+name: drishti-dev
+
+services:
+  # ============== Frontend (Dev with Hot Reload) ==============
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: "drishti-frontend"
+    volumes:
+      - ./frontend:/app # Sync source code
+      - /app/node_modules # Preserve container's node_modules
+    ports:
+      - "3000:3000"
+    environment:
+      - VITE_API_URL=http://backend:8000
+      - CHOKIDAR_USEPOLLING=true # Enable file watching in Docker
+    depends_on:
+      - backend
+
+  # ============== Backend ==============
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    container_name: "drishti-backend"
+    env_file:
+      - ./backend/.env
+    environment:
+      ENV: dev
+      HOME: /opt
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - ./backend:/opt/:Z
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # ============== Database ==============
+  db:
+    image: postgres:14
+    container_name: "drishti-db"
+    restart: always
+    user: postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "5432:5432"
+    expose:
+      - 5432
+    volumes:
+      - drishti-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ============== pgAdmin ==============
+  pgadmin:
+    container_name: "drishti-pgadmin"
+    image: dpage/pgadmin4
+    restart: always
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: root
+    ports:
+      - "5050:80"
+    volumes:
+      - drishti-pgadmin:/var/lib/pgadmin
+
+  # ============== RabbitMQ ==============
+  rabbit-mq:
+    image: rabbitmq:3.7-management
+    restart: always
+    container_name: "drishti-rabbitmq"
+    environment:
+      - RABBITMQ_DEFAULT_USER=admin
+      - RABBITMQ_DEFAULT_PASS=admin
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  # ============== Celery Worker ==============
+  celery:
+    container_name: "drishti-celery"
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    env_file:
+      - ./backend/.env
+    command: celery -A drishti worker -l INFO -E -f /opt/logs/celery/celery.logs
+    volumes:
+      - ./backend:/opt/
+    depends_on:
+      - rabbit-mq
+      - backend
+    environment:
+      - DJANGO_SETTINGS_MODULE=drishti.settings
+      - HOME=/opt
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  drishti-backend:
+  drishti-pgadmin:
+  drishti-db:
+
+networks:
+  default:
+    name: drishti-network

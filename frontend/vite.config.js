@@ -8,6 +8,9 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      devOptions: {
+        enabled: true,  // Enable PWA in dev mode
+      },
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
       manifest: {
         name: 'Drishti - YOLO Annotation Tool',
@@ -29,6 +32,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,  // 10 MB limit for large bundles
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api') || url.pathname.startsWith('/media'),
@@ -50,13 +54,17 @@ export default defineConfig({
   ],
   server: {
     port: 3000,
+    host: true,  // Required for Docker
+    watch: {
+      usePolling: true,  // Required for Docker volume mounts
+    },
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        target: process.env.VITE_API_URL || 'http://localhost:8000',
         changeOrigin: true,
       },
       '/media': {
-        target: 'http://localhost:8000',
+        target: process.env.VITE_API_URL || 'http://localhost:8000',
         changeOrigin: true,
       }
     }

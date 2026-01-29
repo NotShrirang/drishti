@@ -14,4 +14,4 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 WORKDIR /opt
-CMD ["gunicorn", "drishti.wsgi:application", "--bind", "0.0.0.0:8000", "--reload", "--workers", "4"]
+CMD ["gunicorn", "drishti.wsgi:application", "--bind", "0.0.0.0:8000", "--reload", "--workers", "8", "--threads", "8", "--timeout", "120"]
