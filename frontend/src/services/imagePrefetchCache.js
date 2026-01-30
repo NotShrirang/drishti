@@ -27,13 +27,13 @@ class ImagePrefetchCache {
     // Configuration
     this.config = {
       // Number of images to prefetch ahead
-      prefetchCount: 3,
+      prefetchCount: 5,
       // Number of images to prefetch behind (for back navigation)
-      prefetchBehindCount: 1,
+      prefetchBehindCount: 5,
       // Cache expiry time in milliseconds (3.5 hours - less than R2 presigned URL expiry of 4 hours)
       cacheExpiry: 3.5 * 60 * 60 * 1000,
       // Maximum cache size (number of images)
-      maxCacheSize: 20,
+      maxCacheSize: 30,
     };
 
     // Cleanup old cache entries periodically
@@ -76,6 +76,32 @@ class ImagePrefetchCache {
   }
 
   /**
+   * Check if an image is pre-decoded and ready for instant display
+   * @param {number} imageId 
+   * @returns {boolean}
+   */
+  isDecoded(imageId) {
+    const cached = this.imageCache.get(imageId);
+    if (cached && Date.now() - cached.timestamp < this.config.cacheExpiry) {
+      return cached.decoded === true;
+    }
+    return false;
+  }
+
+  /**
+   * Get cached image dimensions if available (for layout optimization)
+   * @param {number} imageId 
+   * @returns {{width: number, height: number}|null}
+   */
+  getCachedDimensions(imageId) {
+    const cached = this.imageCache.get(imageId);
+    if (cached && cached.dimensions && Date.now() - cached.timestamp < this.config.cacheExpiry) {
+      return cached.dimensions;
+    }
+    return null;
+  }
+
+  /**
    * Prefetch a single image using presigned URL (preferred) or blob fetch (fallback)
    * @param {number} imageId 
    * @param {string} presignedUrl - Optional presigned URL from image metadata
@@ -94,14 +120,16 @@ class ImagePrefetchCache {
 
       // If we have a presigned URL, use it directly (triggers browser cache)
       if (presignedUrl) {
-        // Preload image into browser cache
-        await this._preloadImage(presignedUrl);
+        // Preload and pre-decode image for instant rendering
+        const dimensions = await this._preloadImage(presignedUrl);
 
-        // Cache the URL reference
+        // Cache the URL reference with decoded flag
         this.imageCache.set(imageId, {
           url: presignedUrl,
           isBlob: false,
-          timestamp
+          timestamp,
+          decoded: true,
+          dimensions
         });
 
         this.enforceMaxSize();
@@ -120,12 +148,14 @@ class ImagePrefetchCache {
 
       // If metadata has image_url (R2 presigned URL), use it
       if (metadata.image_url) {
-        await this._preloadImage(metadata.image_url);
+        const dimensions = await this._preloadImage(metadata.image_url);
 
         this.imageCache.set(imageId, {
           url: metadata.image_url,
           isBlob: false,
-          timestamp
+          timestamp,
+          decoded: true,
+          dimensions
         });
 
         this.enforceMaxSize();
@@ -137,10 +167,15 @@ class ImagePrefetchCache {
       const blob = blobResponse.data;
       const url = URL.createObjectURL(blob);
 
+      // Pre-decode the blob URL as well
+      const dimensions = await this._preloadImage(url);
+
       this.imageCache.set(imageId, {
         url,
         isBlob: true,
-        timestamp
+        timestamp,
+        decoded: true,
+        dimensions
       });
 
       this.enforceMaxSize();
@@ -154,17 +189,23 @@ class ImagePrefetchCache {
   }
 
   /**
-   * Preload an image URL into browser cache
+   * Preload and pre-decode an image URL for instant rendering
+   * Uses the modern decode() API to fully decode the image in memory
    * @param {string} url 
-   * @returns {Promise<void>}
+   * @returns {Promise<{width: number, height: number}>} Image dimensions
    */
-  _preloadImage(url) {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = resolve;
-      img.onerror = reject;
-      img.src = url;
-    });
+  async _preloadImage(url) {
+    const img = new Image();
+    img.src = url;
+
+    // Use decode() API for pre-decoding - this ensures the image is fully
+    // decoded in memory and will render instantly when displayed
+    await img.decode();
+
+    return {
+      width: img.naturalWidth,
+      height: img.naturalHeight
+    };
   }
 
   /**
@@ -306,8 +347,14 @@ class ImagePrefetchCache {
    * Get cache statistics for debugging
    */
   getStats() {
+    let decodedCount = 0;
+    this.imageCache.forEach(cached => {
+      if (cached.decoded) decodedCount++;
+    });
+
     return {
       cachedImages: this.imageCache.size,
+      decodedImages: decodedCount,
       cachedMetadata: this.metadataCache.size,
       pendingRequests: this.pendingRequests.size,
       config: this.config

@@ -87,6 +87,7 @@ def upload_image_to_r2(image, delete_local=True):
         logger.info(f"Uploaded image {image.id} to R2: {s3_key}")
         
         if delete_local:
+            # Delete local image file
             try:
                 os.remove(image.file_path)
                 logger.debug(f"Deleted local file: {image.file_path}")
@@ -95,6 +96,17 @@ def upload_image_to_r2(image, delete_local=True):
                 image.save(update_fields=['file_path'])
             except Exception as e:
                 logger.warning(f"Failed to delete local file {image.file_path}: {e}")
+            
+            # Delete local annotation file if exists
+            if image.annotation_path and os.path.exists(image.annotation_path):
+                try:
+                    os.remove(image.annotation_path)
+                    logger.debug(f"Deleted local annotation file: {image.annotation_path}")
+                    # Clear annotation_path since annotations are stored in DB
+                    image.annotation_path = ''
+                    image.save(update_fields=['annotation_path'])
+                except Exception as e:
+                    logger.warning(f"Failed to delete local annotation file {image.annotation_path}: {e}")
         
         return True
     
@@ -335,12 +347,22 @@ class BatchViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN
             )
         
+        # Delete all images from R2 storage
+        if r2_storage.is_configured():
+            s3_keys = list(batch.images.exclude(s3_key='').values_list('s3_key', flat=True))
+            if s3_keys:
+                try:
+                    r2_storage.delete_files(s3_keys)
+                    logger.info(f"Deleted {len(s3_keys)} images from R2 for batch {batch.id}")
+                except Exception as e:
+                    logger.warning(f"Failed to delete R2 files for batch {batch.id}: {e}")
+        
         # Delete the local files
         if batch.local_path and os.path.exists(batch.local_path):
             try:
                 shutil.rmtree(batch.local_path)
             except Exception as e:
-                print(f"Warning: Failed to delete batch files at {batch.local_path}: {e}")
+                logger.warning(f"Failed to delete batch files at {batch.local_path}: {e}")
         
         # Also try to delete the batch folder in media/batches/{batch_id}
         batch_media_path = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch.id))
@@ -348,7 +370,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             try:
                 shutil.rmtree(batch_media_path)
             except Exception as e:
-                print(f"Warning: Failed to delete batch media at {batch_media_path}: {e}")
+                logger.warning(f"Failed to delete batch media at {batch_media_path}: {e}")
         
         # Delete the batch (cascade will handle images, annotations, etc.)
         batch.delete()
@@ -2250,14 +2272,14 @@ class ImageViewSet(viewsets.ModelViewSet):
             except Exception as e:
                 logger.warning(f"Failed to delete image from R2 at {image.s3_key}: {e}")
         
-        # Delete local image file
+        # Delete local image file (legacy/fallback)
         if image.file_path and os.path.exists(image.file_path):
             try:
                 os.remove(image.file_path)
             except Exception as e:
                 logger.warning(f"Failed to delete image file at {image.file_path}: {e}")
                 
-        # Delete annotation file
+        # Delete local annotation file (legacy/fallback)
         if image.annotation_path and os.path.exists(image.annotation_path):
             try:
                 os.remove(image.annotation_path)
@@ -2438,20 +2460,7 @@ class ImageViewSet(viewsets.ModelViewSet):
             overall_stats.last_annotation_at = timezone.now()
             overall_stats.save()
         
-        # Save to txt file
-        self._save_to_txt(image)
-        
         return Response(ImageDetailSerializer(image).data)
-    
-    def _save_to_txt(self, image):
-        """Save annotations to YOLO format txt file"""
-        if not image.annotation_path:
-            image.annotation_path = image.file_path.rsplit('.', 1)[0] + '.txt'
-            image.save()
-        
-        with open(image.annotation_path, 'w') as f:
-            for ann in image.annotations.all():
-                f.write(f"{ann.class_label.class_id} {ann.x_center} {ann.y_center} {ann.width} {ann.height}\n")
     
     @action(detail=True, methods=['post'])
     def update_status(self, request, pk=None):

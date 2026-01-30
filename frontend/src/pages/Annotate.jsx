@@ -4,6 +4,7 @@ import { useAnnotationStore } from "../stores/annotationStore";
 import { useAuthImage } from "../hooks/useAuthImage";
 import { useAuthStore } from "../stores/authStore";
 import { imagesAPI } from "../services/api";
+import { imagePrefetchCache } from "../services/imagePrefetchCache";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -1237,6 +1238,12 @@ function AnnotationCanvas({
     image?.image_url,
   );
 
+  // Check if image is pre-decoded in cache for instant display
+  const isPreDecoded = imagePrefetchCache.isDecoded(image?.id);
+
+  // Get cached dimensions for pre-decoded images (for faster layout)
+  const cachedDimensions = imagePrefetchCache.getCachedDimensions(image?.id);
+
   // ========== Container size tracking ==========
   useEffect(() => {
     const container = containerRef.current;
@@ -1307,9 +1314,19 @@ function AnnotationCanvas({
 
   // ========== Reset on image change ==========
   useEffect(() => {
-    setImageLoaded(false);
-    setNaturalWidth(0);
-    setNaturalHeight(0);
+    // For pre-decoded images, use cached dimensions for instant display
+    if (isPreDecoded && cachedDimensions) {
+      setNaturalWidth(cachedDimensions.width);
+      setNaturalHeight(cachedDimensions.height);
+      setImageLoaded(true); // Mark as loaded immediately
+    } else {
+      // Not pre-decoded - reset and wait for onLoad
+      setImageLoaded(false);
+      setNaturalWidth(0);
+      setNaturalHeight(0);
+    }
+
+    // Always reset zoom/pan/interaction state on image change
     setZoom(1);
     setPanX(0);
     setPanY(0);
@@ -1317,7 +1334,7 @@ function AnnotationCanvas({
     setInteractionData(null);
     setClickStartPos(null);
     setLastClickTime(0);
-  }, [image?.id, imageUrl]);
+  }, [image?.id, imageUrl, isPreDecoded, cachedDimensions]);
 
   // ========== Image load handler ==========
   const onImageLoad = (e) => {
@@ -1966,10 +1983,12 @@ function AnnotationCanvas({
         </div>
       )}
 
-      {/* Loading overlay */}
-      {(fetchingImage || !imageLoaded) && (
-        <div className="absolute inset-0 flex items-center justify-center z-20">
-          <Loader2 className="w-8 h-8 text-white animate-spin" />
+      {/* Loading overlay - skip for pre-decoded images, show skeleton for others */}
+      {(fetchingImage || (!imageLoaded && !isPreDecoded)) && (
+        <div className="absolute inset-0 z-20 bg-slate-800 animate-pulse">
+          <div className="absolute inset-0 flex items-center justify-center">
+            <Loader2 className="w-6 h-6 text-white/50 animate-spin" />
+          </div>
         </div>
       )}
     </div>

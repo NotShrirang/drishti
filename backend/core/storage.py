@@ -120,6 +120,38 @@ class R2Storage:
             logger.error(f"Failed to upload file object to R2: {e}")
             return False
     
+    def upload_content(self, key: str, content: str, content_type: str = 'text/plain') -> bool:
+        """
+        Upload string content directly to R2.
+        
+        Useful for uploading text files like annotation .txt files
+        without needing to write to disk first.
+        
+        Args:
+            key: S3 key (path in bucket)
+            content: String content to upload
+            content_type: MIME type (default: text/plain)
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        if not self.client:
+            logger.error("R2 client not configured")
+            return False
+            
+        try:
+            self.client.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=content.encode('utf-8'),
+                ContentType=content_type
+            )
+            logger.debug(f"Uploaded content to R2 as {key}")
+            return True
+        except ClientError as e:
+            logger.error(f"Failed to upload content to R2: {e}")
+            return False
+    
     def delete_file(self, key: str) -> bool:
         """
         Delete a file from R2.
