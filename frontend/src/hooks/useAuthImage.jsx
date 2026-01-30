@@ -3,16 +3,31 @@ import api from "../services/api";
 import { imagePrefetchCache } from "../services/imagePrefetchCache";
 
 /**
- * Hook to fetch an image with authentication and return a blob URL
- * Now integrated with prefetch cache for faster loading
+ * Hook to fetch an image with authentication and return a URL
+ *
+ * @param {number} imageId - The image ID to fetch
+ * @param {string} directUrl - Optional direct URL (presigned R2 URL) to use instead of fetching
+ *
+ * When directUrl is provided (from image_url in API response), it will be used directly
+ * without any fetch. This is the optimized path for R2 storage.
+ *
+ * Falls back to blob fetch via /serve/ endpoint for legacy images without R2 URL.
  */
-export function useAuthImage(imageId) {
-  const [imageUrl, setImageUrl] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+export function useAuthImage(imageId, directUrl = null) {
+  const [imageUrl, setImageUrl] = useState(directUrl);
+  const [isLoading, setIsLoading] = useState(!directUrl);
   const [error, setError] = useState(null);
   const objectUrlRef = useRef(null);
 
   useEffect(() => {
+    // If we have a direct URL (presigned R2 URL), use it immediately
+    if (directUrl) {
+      setImageUrl(directUrl);
+      setIsLoading(false);
+      setError(null);
+      return;
+    }
+
     if (!imageId) {
       setIsLoading(false);
       return;
@@ -27,7 +42,7 @@ export function useAuthImage(imageId) {
 
         // Check if image is already in prefetch cache
         const cachedUrl = imagePrefetchCache.getCachedImageUrl(imageId);
-        
+
         if (cachedUrl) {
           // Use cached image - instant loading!
           if (isMounted) {
@@ -37,7 +52,7 @@ export function useAuthImage(imageId) {
           return;
         }
 
-        // Not in cache, fetch normally
+        // Not in cache, fetch normally via /serve/ endpoint (fallback for legacy images)
         const response = await api.get(`/images/${imageId}/serve/`, {
           responseType: "blob",
         });
@@ -65,22 +80,34 @@ export function useAuthImage(imageId) {
     // Cleanup function to revoke the object URL (only for non-cached URLs)
     return () => {
       isMounted = false;
-      // Only revoke URLs we created ourselves (not from cache)
+      // Only revoke URLs we created ourselves (not from cache or direct URLs)
       if (objectUrlRef.current) {
         URL.revokeObjectURL(objectUrlRef.current);
         objectUrlRef.current = null;
       }
     };
-  }, [imageId]);
+  }, [imageId, directUrl]);
 
   return { imageUrl, isLoading, error };
 }
 
 /**
  * Component wrapper for authenticated images
+ *
+ * @param {number} imageId - The image ID
+ * @param {string} directUrl - Optional direct URL (presigned R2 URL) to use instead of fetching
+ * @param {string} alt - Alt text for the image
+ * @param {string} className - CSS classes
  */
-export function AuthImage({ imageId, alt, className, ...props }) {
-  const { imageUrl, isLoading, error } = useAuthImage(imageId);
+export function AuthImage({
+  imageId,
+  directUrl,
+  alt,
+  className,
+  loading,
+  ...props
+}) {
+  const { imageUrl, isLoading, error } = useAuthImage(imageId, directUrl);
 
   if (isLoading) {
     return (
@@ -104,5 +131,13 @@ export function AuthImage({ imageId, alt, className, ...props }) {
     );
   }
 
-  return <img src={imageUrl} alt={alt} className={className} {...props} />;
+  return (
+    <img
+      src={imageUrl}
+      alt={alt}
+      className={className}
+      loading={loading}
+      {...props}
+    />
+  );
 }

@@ -36,8 +36,69 @@ from .utils import (
     get_video_files, extract_frames_from_video, 
     run_yolo_inference_batch, get_video_info, count_frames_to_extract
 )
+from .storage import r2_storage
 import time
 import json
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+def upload_image_to_r2(image, delete_local=True):
+    """
+    Upload an image file to R2 storage and update the image model.
+    
+    Args:
+        image: Image model instance with file_path set
+        delete_local: If True, delete local file after successful upload
+        
+    Returns:
+        True if successful, False otherwise
+    """
+    if not r2_storage.is_configured():
+        logger.debug("R2 storage not configured, skipping upload")
+        return False
+    
+    if not image.file_path or not os.path.exists(image.file_path):
+        logger.warning(f"Image file not found: {image.file_path}")
+        return False
+    
+    # Generate S3 key based on batch and filename
+    s3_key = f"batches/{image.batch_id}/images/{image.filename}"
+    
+    # Determine content type
+    ext = os.path.splitext(image.filename)[1].lower()
+    content_type_map = {
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.png': 'image/png',
+        '.webp': 'image/webp',
+        '.bmp': 'image/bmp',
+        '.gif': 'image/gif',
+    }
+    content_type = content_type_map.get(ext, 'application/octet-stream')
+    
+    # Upload to R2
+    success = r2_storage.upload_file(image.file_path, s3_key, content_type=content_type)
+    
+    if success:
+        image.s3_key = s3_key
+        image.save(update_fields=['s3_key'])
+        logger.info(f"Uploaded image {image.id} to R2: {s3_key}")
+        
+        if delete_local:
+            try:
+                os.remove(image.file_path)
+                logger.debug(f"Deleted local file: {image.file_path}")
+                # Clear file_path since local file no longer exists
+                image.file_path = ''
+                image.save(update_fields=['file_path'])
+            except Exception as e:
+                logger.warning(f"Failed to delete local file {image.file_path}: {e}")
+        
+        return True
+    
+    return False
 
 
 # ============== Authentication ==============
@@ -587,6 +648,9 @@ class BatchViewSet(viewsets.ModelViewSet):
                     status='inferred'
                 )
                 
+                # Upload to R2 storage (non-blocking, keeps local copy for now)
+                upload_image_to_r2(image, delete_local=True)
+                
                 # Create annotations
                 for det in result['detections']:
                     class_id = det['class_id']
@@ -1004,6 +1068,9 @@ class BatchViewSet(viewsets.ModelViewSet):
                     status='inferred'
                 )
                 
+                # Upload to R2 storage (non-blocking, keeps local copy for now)
+                upload_image_to_r2(image, delete_local=True)
+                
                 for det in result['detections']:
                     class_id = det['class_id']
                     if class_id not in class_label_map:
@@ -1413,6 +1480,9 @@ class BatchViewSet(viewsets.ModelViewSet):
                 height=height,
                 status='inferred'
             )
+            
+            # Upload to R2 storage (non-blocking, keeps local copy for now)
+            upload_image_to_r2(image, delete_local=True)
             
             # Look for annotation file
             annotation_file = img_file.with_suffix('.txt')
@@ -2173,19 +2243,26 @@ class ImageViewSet(viewsets.ModelViewSet):
         image = self.get_object()
         batch = image.batch
         
-        # Delete image file
+        # Delete from R2 storage if stored there
+        if image.s3_key:
+            try:
+                r2_storage.delete_file(image.s3_key)
+            except Exception as e:
+                logger.warning(f"Failed to delete image from R2 at {image.s3_key}: {e}")
+        
+        # Delete local image file
         if image.file_path and os.path.exists(image.file_path):
             try:
                 os.remove(image.file_path)
             except Exception as e:
-                print(f"Warning: Failed to delete image file at {image.file_path}: {e}")
+                logger.warning(f"Failed to delete image file at {image.file_path}: {e}")
                 
         # Delete annotation file
         if image.annotation_path and os.path.exists(image.annotation_path):
             try:
                 os.remove(image.annotation_path)
             except Exception as e:
-                print(f"Warning: Failed to delete annotation file at {image.annotation_path}: {e}")
+                logger.warning(f"Failed to delete annotation file at {image.annotation_path}: {e}")
         
         # Delete the image record
         image.delete()
@@ -2210,8 +2287,25 @@ class ImageViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN
             )
         
-        from django.http import FileResponse
+        from django.http import FileResponse, HttpResponseRedirect
         import hashlib
+        
+        # If image is stored in R2, always redirect to presigned URL (R2 is primary storage)
+        if image.s3_key:
+            presigned_url = r2_storage.generate_presigned_url(image.s3_key)
+            if presigned_url:
+                return HttpResponseRedirect(presigned_url)
+            return Response(
+                {'error': 'Failed to generate presigned URL'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+        # Check if local file exists
+        if not image.file_path or not os.path.exists(image.file_path):
+            return Response(
+                {'error': 'Image file not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
         
         # Generate ETag based on image ID and last modification time
         etag_source = f"{image.id}-{image.updated_at.timestamp()}"

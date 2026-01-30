@@ -232,7 +232,7 @@ export default function Batches() {
                 </div>
                 <span
                   className={`px-2.5 py-1 rounded-full text-xs font-medium flex-shrink-0 ${getStatusColor(
-                    batch.status
+                    batch.status,
                   )}`}
                 >
                   {batch.status.replace("_", " ")}
@@ -360,13 +360,13 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
   const navigate = useNavigate();
   const [status, setStatus] = useState(batch.status);
   const [progressMessage, setProgressMessage] = useState(
-    batch.progress_message || "Starting..."
+    batch.progress_message || "Starting...",
   );
   const [errorMessage, setErrorMessage] = useState("");
   const [totalImages, setTotalImages] = useState(0);
   const [totalVideos, setTotalVideos] = useState(batch.total_videos || 0);
   const [batchType, setBatchType] = useState(
-    batch.batch_type || "annotated_frames"
+    batch.batch_type || "annotated_frames",
   );
   const [progress, setProgress] = useState({});
   const pollRef = useRef(null);
@@ -493,7 +493,7 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
     if (progress.total_frames_to_extract > 0) {
       return Math.round(
         (progress.total_frames_extracted / progress.total_frames_to_extract) *
-          100
+          100,
       );
     }
     return 0;
@@ -502,7 +502,7 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
   const getInferenceProgress = () => {
     if (progress.inference_total > 0) {
       return Math.round(
-        (progress.inference_done / progress.inference_total) * 100
+        (progress.inference_done / progress.inference_total) * 100,
       );
     }
     return 0;
@@ -552,10 +552,10 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
                   isComplete
                     ? "bg-green-100"
                     : isFailed
-                    ? "bg-red-100"
-                    : isVideoProcessing
-                    ? "bg-violet-100"
-                    : "bg-blue-100"
+                      ? "bg-red-100"
+                      : isVideoProcessing
+                        ? "bg-violet-100"
+                        : "bg-blue-100"
                 }`}
               >
                 <StageIcon
@@ -1534,8 +1534,10 @@ function BatchImageCollage({ batchId }) {
         <div key={img.id} className="relative w-full h-full bg-slate-200">
           <AuthImage
             imageId={img.id}
+            directUrl={img.image_url}
             alt={img.filename}
             className="w-full h-full object-contain"
+            loading="lazy"
           />
         </div>
       ))}

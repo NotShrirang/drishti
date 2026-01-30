@@ -125,3 +125,10 @@ REST_FRAMEWORK = {
 # File upload settings
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1073741824  # 1 GB
 FILE_UPLOAD_MAX_MEMORY_SIZE = 1073741824  # 1 GB
+
+# Cloudflare R2 Storage Settings
+R2_ACCESS_KEY_ID = os.getenv('R2_ACCESS_KEY_ID', '')
+R2_SECRET_ACCESS_KEY = os.getenv('R2_SECRET_ACCESS_KEY', '')
+R2_BUCKET_NAME = os.getenv('R2_BUCKET_NAME', 'drishti-bucket')
+R2_ENDPOINT = os.getenv('R2_ENDPOINT', '')
+R2_PRESIGNED_URL_EXPIRY = int(os.getenv('R2_PRESIGNED_URL_EXPIRY', '14400'))  # 4 hours default

@@ -103,13 +103,14 @@ class ImageListSerializer(serializers.ModelSerializer):
     annotation_count = serializers.SerializerMethodField()
     class_ids = serializers.SerializerMethodField()
     quality_issues = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
     
     class Meta:
         model = Image
         fields = ['id', 'filename', 'status', 'verification_status', 'assigned_to', 'assigned_to_name', 
                   'annotated_by', 'annotated_by_name', 'flagged_by', 'flagged_by_name', 
                   'flagged_at', 'flag_reason', 'rectified_at',
-                  'annotation_count', 'width', 'height', 'class_ids', 'quality_issues']
+                  'annotation_count', 'width', 'height', 'class_ids', 'quality_issues', 'image_url']
     
     def get_annotation_count(self, obj):
         return obj.annotations.count()
@@ -122,6 +123,13 @@ class ImageListSerializer(serializers.ModelSerializer):
         """Return count of annotations with quality issues"""
         issues = obj.annotations.exclude(quality_status__in=['okay', 'unknown']).count()
         return issues
+    
+    def get_image_url(self, obj):
+        """Return presigned URL for R2 storage, or None to fall back to /serve/ endpoint"""
+        if obj.s3_key:
+            from core.storage import r2_storage
+            return r2_storage.generate_presigned_url(obj.s3_key)
+        return None
 
 
 class ImageDetailSerializer(serializers.ModelSerializer):
@@ -134,6 +142,7 @@ class ImageDetailSerializer(serializers.ModelSerializer):
     rectified_by_name = serializers.CharField(source='rectified_by.username', read_only=True)
     batch_name = serializers.CharField(source='batch.name', read_only=True)
     class_labels = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
     
     class Meta:
         model = Image
@@ -142,11 +151,18 @@ class ImageDetailSerializer(serializers.ModelSerializer):
                   'verified_by', 'verified_by_name', 'flagged_by', 'flagged_by_name',
                   'rectified_by', 'rectified_by_name', 'flag_reason',
                   'batch', 'batch_name', 'annotations', 'class_labels',
-                  'annotated_at', 'verified_at', 'flagged_at', 'rectified_at', 'created_at']
+                  'annotated_at', 'verified_at', 'flagged_at', 'rectified_at', 'created_at', 'image_url']
     
     def get_class_labels(self, obj):
         labels = ClassLabel.objects.filter(batch=obj.batch)
         return ClassLabelSerializer(labels, many=True).data
+    
+    def get_image_url(self, obj):
+        """Return presigned URL for R2 storage, or None to fall back to /serve/ endpoint"""
+        if obj.s3_key:
+            from core.storage import r2_storage
+            return r2_storage.generate_presigned_url(obj.s3_key)
+        return None
 
 
 class BatchListSerializer(serializers.ModelSerializer):

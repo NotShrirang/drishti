@@ -158,6 +158,9 @@ class Image(models.Model):
     file_path = models.CharField(max_length=500)
     annotation_path = models.CharField(max_length=500, blank=True, null=True)
     
+    # S3/R2 storage key (if stored in cloud storage)
+    s3_key = models.CharField(max_length=500, blank=True, null=True)
+    
     # Image dimensions (populated after processing)
     width = models.IntegerField(default=0)
     height = models.IntegerField(default=0)
