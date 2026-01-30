@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { imagesAPI } from '../services/api';
+import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
+import { imagesAPI } from "../services/api";
 import {
   ClipboardList,
   CheckCircle,
@@ -8,7 +8,7 @@ import {
   Play,
   FolderOpen,
   Image,
-} from 'lucide-react';
+} from "lucide-react";
 
 export default function MyWork() {
   const [workData, setWorkData] = useState(null);
@@ -23,7 +23,7 @@ export default function MyWork() {
       const response = await imagesAPI.getMyWork();
       setWorkData(response.data);
     } catch (error) {
-      console.error('Failed to load work data:', error);
+      console.error("Failed to load work data:", error);
     } finally {
       setIsLoading(false);
     }
@@ -59,7 +59,9 @@ export default function MyWork() {
           <div className="flex items-start justify-between">
             <div>
               <p className="text-sm text-slate-500">Total Assigned</p>
-              <p className="text-3xl font-bold mt-1">{workData.total_assigned}</p>
+              <p className="text-3xl font-bold mt-1">
+                {workData.total_assigned}
+              </p>
             </div>
             <div className="p-2.5 rounded-lg bg-blue-100">
               <Image className="w-5 h-5 text-blue-600" />
@@ -71,7 +73,9 @@ export default function MyWork() {
           <div className="flex items-start justify-between">
             <div>
               <p className="text-sm text-slate-500">Completed</p>
-              <p className="text-3xl font-bold mt-1 text-green-600">{workData.completed}</p>
+              <p className="text-3xl font-bold mt-1 text-green-600">
+                {workData.completed}
+              </p>
             </div>
             <div className="p-2.5 rounded-lg bg-green-100">
               <CheckCircle className="w-5 h-5 text-green-600" />
@@ -83,7 +87,9 @@ export default function MyWork() {
           <div className="flex items-start justify-between">
             <div>
               <p className="text-sm text-slate-500">Pending</p>
-              <p className="text-3xl font-bold mt-1 text-amber-600">{workData.pending}</p>
+              <p className="text-3xl font-bold mt-1 text-amber-600">
+                {workData.pending}
+              </p>
             </div>
             <div className="p-2.5 rounded-lg bg-amber-100">
               <Clock className="w-5 h-5 text-amber-600" />
@@ -126,7 +132,9 @@ export default function MyWork() {
         {workData.batches.length === 0 ? (
           <div className="p-12 text-center">
             <ClipboardList className="w-12 h-12 text-slate-300 mx-auto mb-4" />
-            <h3 className="text-lg font-medium text-slate-800 mb-2">No assignments yet</h3>
+            <h3 className="text-lg font-medium text-slate-800 mb-2">
+              No assignments yet
+            </h3>
             <p className="text-slate-500">
               You don't have any images assigned to you yet. Contact your admin.
             </p>
@@ -141,7 +149,9 @@ export default function MyWork() {
                       <FolderOpen className="w-5 h-5 text-blue-600" />
                     </div>
                     <div>
-                      <h3 className="font-medium text-slate-800">{batchData.batch.name}</h3>
+                      <h3 className="font-medium text-slate-800">
+                        {batchData.batch.name}
+                      </h3>
                       <p className="text-sm text-slate-500">
                         {batchData.total} images assigned
                       </p>
@@ -190,4 +200,3 @@ export default function MyWork() {
     </div>
   );
 }
-

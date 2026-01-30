@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { useAuthStore } from '../stores/authStore';
-import { batchesAPI, imagesAPI } from '../services/api';
+import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
+import { useAuthStore } from "../stores/authStore";
+import { batchesAPI, imagesAPI } from "../services/api";
 import {
   FolderOpen,
   Image,
@@ -9,7 +9,7 @@ import {
   Clock,
   TrendingUp,
   ArrowRight,
-} from 'lucide-react';
+} from "lucide-react";
 
 export default function Dashboard() {
   const { user } = useAuthStore();
@@ -33,7 +33,10 @@ export default function Dashboard() {
       const batches = batchesRes.data;
 
       const totalImages = batches.reduce((sum, b) => sum + b.total_images, 0);
-      const completedImages = batches.reduce((sum, b) => sum + b.completed_images, 0);
+      const completedImages = batches.reduce(
+        (sum, b) => sum + b.completed_images,
+        0,
+      );
 
       setStats({
         totalBatches: batches.length,
@@ -45,12 +48,12 @@ export default function Dashboard() {
       setRecentBatches(batches.slice(0, 5));
 
       // Load my work for annotators
-      if (user?.role === 'data_annotator') {
+      if (user?.role === "data_annotator") {
         const workRes = await imagesAPI.getMyWork();
         setMyWork(workRes.data);
       }
     } catch (error) {
-      console.error('Failed to load dashboard data:', error);
+      console.error("Failed to load dashboard data:", error);
     } finally {
       setIsLoading(false);
     }
@@ -153,14 +156,14 @@ export default function Dashboard() {
                   <div className="text-right">
                     <span
                       className={`inline-block px-2.5 py-1 rounded-full text-xs font-medium ${
-                        batch.status === 'completed'
-                          ? 'bg-green-100 text-green-700'
-                          : batch.status === 'in_progress'
-                          ? 'bg-blue-100 text-blue-700'
-                          : 'bg-slate-100 text-slate-600'
+                        batch.status === "completed"
+                          ? "bg-green-100 text-green-700"
+                          : batch.status === "in_progress"
+                            ? "bg-blue-100 text-blue-700"
+                            : "bg-slate-100 text-slate-600"
                       }`}
                     >
-                      {batch.status.replace('_', ' ')}
+                      {batch.status.replace("_", " ")}
                     </span>
                     <p className="text-sm text-slate-500 mt-1">
                       {batch.progress_percentage}% done
@@ -173,7 +176,7 @@ export default function Dashboard() {
         </div>
 
         {/* My Work (for annotators) */}
-        {user?.role === 'data_annotator' && myWork && (
+        {user?.role === "data_annotator" && myWork && (
           <div className="bg-white rounded-xl shadow-sm border border-slate-200">
             <div className="p-4 border-b border-slate-200 flex items-center justify-between">
               <h2 className="font-semibold text-slate-800">My Assigned Work</h2>
@@ -187,15 +190,21 @@ export default function Dashboard() {
             <div className="p-4">
               <div className="grid grid-cols-3 gap-4 mb-4">
                 <div className="text-center p-3 bg-slate-50 rounded-lg">
-                  <p className="text-2xl font-bold text-slate-800">{myWork.total_assigned}</p>
+                  <p className="text-2xl font-bold text-slate-800">
+                    {myWork.total_assigned}
+                  </p>
                   <p className="text-xs text-slate-500">Assigned</p>
                 </div>
                 <div className="text-center p-3 bg-green-50 rounded-lg">
-                  <p className="text-2xl font-bold text-green-600">{myWork.completed}</p>
+                  <p className="text-2xl font-bold text-green-600">
+                    {myWork.completed}
+                  </p>
                   <p className="text-xs text-slate-500">Completed</p>
                 </div>
                 <div className="text-center p-3 bg-amber-50 rounded-lg">
-                  <p className="text-2xl font-bold text-amber-600">{myWork.pending}</p>
+                  <p className="text-2xl font-bold text-amber-600">
+                    {myWork.pending}
+                  </p>
                   <p className="text-xs text-slate-500">Pending</p>
                 </div>
               </div>
@@ -207,7 +216,9 @@ export default function Dashboard() {
                       to={`/annotate/${b.batch.id}`}
                       className="flex items-center justify-between p-3 bg-slate-50 rounded-lg hover:bg-slate-100 transition-colors"
                     >
-                      <span className="font-medium text-sm">{b.batch.name}</span>
+                      <span className="font-medium text-sm">
+                        {b.batch.name}
+                      </span>
                       <span className="text-sm text-slate-500">
                         {b.completed}/{b.total} done
                       </span>
@@ -220,7 +231,7 @@ export default function Dashboard() {
         )}
 
         {/* Progress Overview (for admins) */}
-        {user?.role !== 'data_annotator' && (
+        {user?.role !== "data_annotator" && (
           <div className="bg-white rounded-xl shadow-sm border border-slate-200">
             <div className="p-4 border-b border-slate-200">
               <h2 className="font-semibold text-slate-800">Quick Actions</h2>
@@ -235,7 +246,9 @@ export default function Dashboard() {
                 </div>
                 <div>
                   <p className="font-medium text-slate-800">Upload New Batch</p>
-                  <p className="text-sm text-slate-500">Import data from Google Drive</p>
+                  <p className="text-sm text-slate-500">
+                    Import data from Google Drive
+                  </p>
                 </div>
               </Link>
               <Link
@@ -246,8 +259,12 @@ export default function Dashboard() {
                   <TrendingUp className="w-5 h-5 text-white" />
                 </div>
                 <div>
-                  <p className="font-medium text-slate-800">View Annotator Progress</p>
-                  <p className="text-sm text-slate-500">Track team performance</p>
+                  <p className="font-medium text-slate-800">
+                    View Annotator Progress
+                  </p>
+                  <p className="text-sm text-slate-500">
+                    Track team performance
+                  </p>
                 </div>
               </Link>
             </div>
@@ -257,4 +274,3 @@ export default function Dashboard() {
     </div>
   );
 }
-
