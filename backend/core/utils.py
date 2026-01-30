@@ -154,17 +154,25 @@ def run_yolo_inference_incremental(
         Dictionary with image info and detections
     """
     from ultralytics import YOLO
+    import torch
     
     os.makedirs(output_dir, exist_ok=True)
+    
+    # Detect device (GPU if available, otherwise CPU)
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
     
     # Load model (cached by ultralytics)
     model = YOLO(model_path)
     
+    # Explicitly move model to GPU if available
+    if torch.cuda.is_available():
+        model.to(device)
+    
     # Get class names from model
     class_names = model.names if hasattr(model, 'names') else {}
     
-    # Run inference
-    results = model(image_path, conf=conf_threshold, verbose=False)
+    # Run inference with explicit device
+    results = model(image_path, conf=conf_threshold, verbose=False, device=device)
     
     # Get filename
     filename = os.path.basename(image_path)
@@ -232,11 +240,23 @@ def run_yolo_inference_batch(
         Dictionary with stats: {total_images, total_detections, class_counts}
     """
     from ultralytics import YOLO
+    import torch
     
     os.makedirs(output_dir, exist_ok=True)
     
+    # Detect device (GPU if available, otherwise CPU)
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    print(f"Using device for YOLO inference: {device}")
+    
     # Load model once
     model = YOLO(model_path)
+    
+    # Explicitly move model to GPU if available
+    if torch.cuda.is_available():
+        model.to(device)
+        print(f"✓ Model loaded on GPU: {torch.cuda.get_device_name(0)}")
+    else:
+        print("⚠ GPU not available, using CPU")
     
     # Get class names from model
     class_names = model.names if hasattr(model, 'names') else {}
@@ -259,8 +279,8 @@ def run_yolo_inference_batch(
         if progress_callback:
             progress_callback(idx + 1, len(image_files), filename)
         
-        # Run inference
-        results = model(image_path, conf=conf_threshold, verbose=False)
+        # Run inference with explicit device
+        results = model(image_path, conf=conf_threshold, verbose=False, device=device)
         
         name_without_ext = os.path.splitext(filename)[0]
         
