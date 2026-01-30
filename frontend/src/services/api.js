@@ -2,12 +2,25 @@ import axios from 'axios';
 
 const API_BASE_URL = '/api';
 
+// Direct backend URL for large file uploads (bypasses Vite proxy)
+const BACKEND_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+
 // Create axios instance
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+// Create separate axios instance for large file uploads
+const apiDirect = axios.create({
+  baseURL: `${BACKEND_URL}`,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  // Increase timeout for large uploads (10 minutes)
+  timeout: 600000,
 });
 
 // Add auth token to requests
@@ -19,18 +32,27 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Handle auth errors
-api.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      window.location.href = '/login';
-    }
-    return Promise.reject(error);
+// Add auth token to direct API requests
+apiDirect.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
-);
+  return config;
+});
+
+// Handle auth errors
+const handleAuthError = (error) => {
+  if (error.response?.status === 401) {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    window.location.href = '/login';
+  }
+  return Promise.reject(error);
+};
+
+api.interceptors.response.use((response) => response, handleAuthError);
+apiDirect.interceptors.response.use((response) => response, handleAuthError);
 
 // Auth API
 export const authAPI = {
@@ -58,12 +80,13 @@ export const batchesAPI = {
   create: (data) => api.post('/batches/', data),
   update: (id, data) => api.patch(`/batches/${id}/`, data),
   createFromVideos: (data) => api.post('/batches/create_from_videos/', data),
+  // Use direct backend connection for large file uploads (bypasses Vite proxy)
   createFromFile: (formData) =>
-    api.post('/batches/create_from_file/', formData, {
+    apiDirect.post('/batches/create_from_file/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     }),
   createFromVideoFile: (formData) =>
-    api.post('/batches/create_from_video_file/', formData, {
+    apiDirect.post('/batches/create_from_video_file/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     }),
   delete: (id) => api.delete(`/batches/${id}/`),
@@ -129,8 +152,9 @@ export const yoloModelsAPI = {
   getAll: (params) => api.get('/yolo-models/', { params }),
   getById: (id) => api.get(`/yolo-models/${id}/`),
   getActive: () => api.get('/yolo-models/active_models/'),
+  // Use direct backend connection for large file uploads (bypasses Vite proxy)
   upload: (formData) =>
-    api.post('/yolo-models/', formData, {
+    apiDirect.post('/yolo-models/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     }),
   update: (id, data) => api.patch(`/yolo-models/${id}/`, data),
