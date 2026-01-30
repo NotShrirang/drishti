@@ -55,7 +55,11 @@ export default function Layout() {
             )}
           </button>
           <div className="flex items-center gap-2">
-            <Eye className="w-6 h-6 text-blue-400" />
+            <img
+              src="/Drishti_logo.png"
+              alt="Drishti Logo"
+              className="w-6 h-6"
+            />
             <span className="font-bold text-lg">Drishti</span>
           </div>
         </div>
@@ -81,7 +85,11 @@ export default function Layout() {
         {/* Logo (Desktop only) */}
         <div className="hidden md:block p-4 border-b border-slate-700">
           <div className="flex items-center gap-2">
-            <Eye className="w-8 h-8 text-blue-400" />
+            <img
+              src="/Drishti_logo.png"
+              alt="Drishti Logo"
+              className="w-8 h-8"
+            />
             <div>
               <h1 className="text-xl font-bold">Drishti</h1>
               <p className="text-xs text-slate-400">YOLO Annotation Tool</p>
