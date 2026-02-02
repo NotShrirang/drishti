@@ -55,37 +55,63 @@ export const useAnnotationStore = create((set, get) => ({
       // Fetch batch info
       const batchRes = await batchesAPI.getById(batchId);
 
-      // Fetch all images (paginated)
-      let allImages = [];
-      let page = 1;
-      let hasMore = true;
+      // Fetch ONLY the first page initially for instant loading
+      const firstPageRes = await batchesAPI.getImages(batchId, {
+        page: 1,
+        page_size: 100
+      });
 
-      while (hasMore) {
-        const imagesRes = await batchesAPI.getImages(batchId, {
-          page,
-          page_size: 100
-        });
-        allImages = [...allImages, ...imagesRes.data.results];
-        hasMore = imagesRes.data.has_next;
-        page++;
-      }
+      const firstPageImages = firstPageRes.data.results;
+      const totalPages = Math.ceil(firstPageRes.data.count / 100);
 
+      // Set initial state with just the first page
       set({
         currentBatch: batchRes.data,
-        images: allImages,
+        images: firstPageImages,
         classLabels: batchRes.data.class_labels || [],
         currentImageIndex: 0,
         isLoading: false,
       });
 
-      // Load specific image if provided, otherwise load first image
-      if (allImages.length > 0) {
-        const imageIdToLoad = startImageId || allImages[0].id;
+      // Load the first image immediately so user sees something right away
+      if (firstPageImages.length > 0) {
+        const imageIdToLoad = startImageId || firstPageImages[0].id;
         await get().loadImage(imageIdToLoad);
+      }
+
+      // Load remaining pages in the background (non-blocking)
+      if (totalPages > 1) {
+        console.log(`Loading remaining ${totalPages - 1} pages in background...`);
+        get().loadRemainingImages(batchId, totalPages);
       }
     } catch (error) {
       console.error('Failed to load batch:', error);
       set({ isLoading: false });
+    }
+  },
+
+  // Load remaining images in background (called after first page loads)
+  loadRemainingImages: async (batchId, totalPages) => {
+    try {
+      let allRemainingImages = [];
+
+      // Load all remaining pages
+      for (let page = 2; page <= totalPages; page++) {
+        const imagesRes = await batchesAPI.getImages(batchId, {
+          page,
+          page_size: 100
+        });
+        allRemainingImages = [...allRemainingImages, ...imagesRes.data.results];
+
+        // Update images array incrementally as we load each page
+        set((state) => ({
+          images: [...state.images, ...imagesRes.data.results]
+        }));
+      }
+
+      console.log(`Background loading complete: ${allRemainingImages.length} additional images loaded`);
+    } catch (error) {
+      console.error('Failed to load remaining images in background:', error);
     }
   },
 

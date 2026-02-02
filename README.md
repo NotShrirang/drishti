@@ -1,3 +1,5 @@
+<img src="frontend/public/icons/Drishti.png" alt="Drishti Logo" width="400"/>
+
 # Drishti - YOLO Annotation Tool
 
 A powerful, production-ready web-based YOLO data annotation tool with advanced user management, AI-powered workflows, quality assurance, and cloud storage integration.

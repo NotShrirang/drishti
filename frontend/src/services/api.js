@@ -3,7 +3,7 @@ import axios from 'axios';
 const API_BASE_URL = '/api';
 
 // Direct backend URL for large file uploads (bypasses Vite proxy)
-const BACKEND_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000/api';
 
 // Create axios instance
 const api = axios.create({
