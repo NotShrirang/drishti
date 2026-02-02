@@ -127,7 +127,7 @@ export default function BatchDetail() {
             validation.imageIds,
             validation.progress.current,
             validation.params,
-            validation.liveIssues || [],
+            validation.liveIssues || []
           );
         } else {
           // Clear old validation state
@@ -336,7 +336,7 @@ export default function BatchDetail() {
     imageIds,
     startFrom,
     params,
-    existingIssues,
+    existingIssues
   ) => {
     validationCancelledRef.current = false;
 
@@ -457,7 +457,7 @@ export default function BatchDetail() {
   const handleDeleteImage = async (imageId) => {
     if (
       window.confirm(
-        "Are you sure you want to delete this image? This action cannot be undone.",
+        "Are you sure you want to delete this image? This action cannot be undone."
       )
     ) {
       try {
@@ -503,7 +503,7 @@ export default function BatchDetail() {
 
     if (
       !window.confirm(
-        `Are you sure you want to delete ${selectedImages.length} selected image(s)? This will mark them as inactive.`,
+        `Are you sure you want to delete ${selectedImages.length} selected image(s)? This will mark them as inactive.`
       )
     ) {
       return;
@@ -516,7 +516,7 @@ export default function BatchDetail() {
 
       // Remove deleted images from local state
       setImages((prev) =>
-        prev.filter((img) => !selectedImages.includes(img.id)),
+        prev.filter((img) => !selectedImages.includes(img.id))
       );
 
       // Update batch count locally
@@ -560,8 +560,8 @@ export default function BatchDetail() {
                 assigned_to: parseInt(annotatorId),
                 assigned_to_name: annotator?.username,
               }
-            : img,
-        ),
+            : img
+        )
       );
 
       // Clear selection and close dropdown
@@ -633,7 +633,7 @@ export default function BatchDetail() {
       // If image has class_ids array, check if any selected class is present
       if (img.class_ids && Array.isArray(img.class_ids)) {
         const hasSelectedClass = classFilter.some((selectedClass) =>
-          img.class_ids.includes(selectedClass),
+          img.class_ids.includes(selectedClass)
         );
         if (!hasSelectedClass) return false;
       } else {
@@ -682,12 +682,12 @@ export default function BatchDetail() {
           root: null, // Use browser viewport for robustness on mobile
           rootMargin: "100px",
           threshold: 0.1,
-        },
+        }
       );
 
       if (node) observerRef.current.observe(node);
     },
-    [isLoading, isLoadingMore, hasNextPage, currentPage],
+    [isLoading, isLoadingMore, hasNextPage, currentPage]
   );
 
   // Clean up observer on unmount
@@ -1133,7 +1133,7 @@ export default function BatchDetail() {
                     </div>
                   </div>
                 </div>
-              ),
+              )
             )}
           </div>
         </div>
@@ -1340,10 +1340,10 @@ export default function BatchDetail() {
                                   stat.error_rate === 0
                                     ? "bg-emerald-100 text-emerald-700"
                                     : stat.error_rate < 5
-                                      ? "bg-yellow-100 text-yellow-700"
-                                      : stat.error_rate < 15
-                                        ? "bg-orange-100 text-orange-700"
-                                        : "bg-red-100 text-red-700"
+                                    ? "bg-yellow-100 text-yellow-700"
+                                    : stat.error_rate < 15
+                                    ? "bg-orange-100 text-orange-700"
+                                    : "bg-red-100 text-red-700"
                                 }`}
                               >
                                 {stat.error_rate}%
@@ -1610,8 +1610,8 @@ export default function BatchDetail() {
                                   } else {
                                     setClassFilter(
                                       classFilter.filter(
-                                        (id) => id !== label.class_id,
-                                      ),
+                                        (id) => id !== label.class_id
+                                      )
                                     );
                                   }
                                 }}
@@ -1778,8 +1778,8 @@ export default function BatchDetail() {
                             } else {
                               setClassFilter(
                                 classFilter.filter(
-                                  (id) => id !== label.class_id,
-                                ),
+                                  (id) => id !== label.class_id
+                                )
                               );
                             }
                           }}
@@ -1869,7 +1869,7 @@ export default function BatchDetail() {
                       <button
                         onClick={() =>
                           setShowAssignSelectedDropdown(
-                            !showAssignSelectedDropdown,
+                            !showAssignSelectedDropdown
                           )
                         }
                         disabled={isAssigningSelected}
@@ -1911,7 +1911,7 @@ export default function BatchDetail() {
 
                                   selectedImages.forEach((imgId) => {
                                     const img = images.find(
-                                      (i) => i.id === imgId,
+                                      (i) => i.id === imgId
                                     );
                                     if (img?.assigned_to_name) {
                                       assignmentCounts[img.assigned_to_name] =
@@ -1933,9 +1933,9 @@ export default function BatchDetail() {
                                         >
                                           <User className="w-3 h-3" />
                                           {name}: {count}
-                                        </span>,
+                                        </span>
                                       );
-                                    },
+                                    }
                                   );
 
                                   if (unassignedCount > 0) {
@@ -1945,7 +1945,7 @@ export default function BatchDetail() {
                                         className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-200 text-slate-600 rounded-full text-xs font-medium"
                                       >
                                         Unassigned: {unassignedCount}
-                                      </span>,
+                                      </span>
                                     );
                                   }
 
@@ -1976,10 +1976,10 @@ export default function BatchDetail() {
                                   const alreadyAssigned = selectedImages.filter(
                                     (imgId) => {
                                       const img = images.find(
-                                        (i) => i.id === imgId,
+                                        (i) => i.id === imgId
                                       );
                                       return img?.assigned_to === annotator.id;
-                                    },
+                                    }
                                   ).length;
 
                                   return (
@@ -2105,7 +2105,7 @@ export default function BatchDetail() {
                       <div className="absolute top-2 right-2">
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border backdrop-blur-sm bg-white/90 ${getStatusColor(
-                            image.status,
+                            image.status
                           )}`}
                         >
                           {getStatusIcon(image.status)}
@@ -2113,7 +2113,7 @@ export default function BatchDetail() {
                             .split("_")
                             .map(
                               (word) =>
-                                word.charAt(0).toUpperCase() + word.slice(1),
+                                word.charAt(0).toUpperCase() + word.slice(1)
                             )
                             .join(" ")}
                         </span>
@@ -2378,7 +2378,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
       }
 
       const unassignedCount = allImages.filter(
-        (img) => !img.assigned_to,
+        (img) => !img.assigned_to
       ).length;
       setImageStats({
         unassigned: unassignedCount,
@@ -2429,7 +2429,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
 
     if (distributionMode === "equal") {
       const perAnnotator = Math.floor(
-        imagesToAssign / selectedAnnotators.length,
+        imagesToAssign / selectedAnnotators.length
       );
       const remainder = imagesToAssign % selectedAnnotators.length;
       selectedAnnotators.forEach((id, i) => {
@@ -2461,7 +2461,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
       });
     } else if (distributionMode === "round_robin") {
       const perAnnotator = Math.floor(
-        imagesToAssign / selectedAnnotators.length,
+        imagesToAssign / selectedAnnotators.length
       );
       const remainder = imagesToAssign % selectedAnnotators.length;
       selectedAnnotators.forEach((id, i) => {
@@ -2718,7 +2718,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
                           <span className="text-sm text-slate-400">
                             ≈{" "}
                             {Math.round(
-                              (imagesToAssign * (percentages[id] || 0)) / 100,
+                              (imagesToAssign * (percentages[id] || 0)) / 100
                             )}{" "}
                             images
                           </span>
@@ -2953,7 +2953,7 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
 
   // Get available images count from selected source annotator
   const selectedSourceAnnotator = summary?.annotators?.find(
-    (a) => a.id === parseInt(fromAnnotator),
+    (a) => a.id === parseInt(fromAnnotator)
   );
   const availableImages = onlyPending
     ? selectedSourceAnnotator?.pending || 0
@@ -2961,7 +2961,7 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
 
   // Filter out the source annotator from target options
   const availableTargets = allAnnotators.filter(
-    (a) => a.id !== parseInt(fromAnnotator),
+    (a) => a.id !== parseInt(fromAnnotator)
   );
 
   // Toggle annotator selection for distribution
@@ -2989,7 +2989,7 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
     const count = Math.min(imageCount, availableImages);
     if (mode === "single") {
       const target = availableTargets.find(
-        (a) => a.id === parseInt(toAnnotator),
+        (a) => a.id === parseInt(toAnnotator)
       );
       if (!target) return [];
       return [{ name: target.full_name || target.username, count }];
@@ -3058,7 +3058,7 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
 
       if (response.data.success) {
         setSuccessMessage(
-          `Successfully reassigned ${response.data.total_reassigned} images!`,
+          `Successfully reassigned ${response.data.total_reassigned} images!`
         );
         // Reload summary to reflect changes
         await loadSummary();
@@ -3077,7 +3077,7 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
       console.error("Failed to reassign images:", error);
       setError(
         error.response?.data?.error ||
-          "Failed to reassign images. Please try again.",
+          "Failed to reassign images. Please try again."
       );
     } finally {
       setIsLoading(false);
@@ -3244,8 +3244,8 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
                           setImageCount(
                             Math.min(
                               parseInt(e.target.value) || 1,
-                              availableImages,
-                            ),
+                              availableImages
+                            )
                           )
                         }
                         className="w-24 px-3 py-2 border border-slate-300 rounded-lg text-center focus:ring-2 focus:ring-amber-500"
@@ -3283,10 +3283,18 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
                         }`}
                       >
                         <User
-                          className={`w-6 h-6 mb-2 ${mode === "single" ? "text-amber-600" : "text-slate-400"}`}
+                          className={`w-6 h-6 mb-2 ${
+                            mode === "single"
+                              ? "text-amber-600"
+                              : "text-slate-400"
+                          }`}
                         />
                         <p
-                          className={`font-semibold ${mode === "single" ? "text-amber-800" : "text-slate-700"}`}
+                          className={`font-semibold ${
+                            mode === "single"
+                              ? "text-amber-800"
+                              : "text-slate-700"
+                          }`}
                         >
                           Single Annotator
                         </p>
@@ -3304,10 +3312,18 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
                         }`}
                       >
                         <Users
-                          className={`w-6 h-6 mb-2 ${mode === "distribute" ? "text-amber-600" : "text-slate-400"}`}
+                          className={`w-6 h-6 mb-2 ${
+                            mode === "distribute"
+                              ? "text-amber-600"
+                              : "text-slate-400"
+                          }`}
                         />
                         <p
-                          className={`font-semibold ${mode === "distribute" ? "text-amber-800" : "text-slate-700"}`}
+                          className={`font-semibold ${
+                            mode === "distribute"
+                              ? "text-amber-800"
+                              : "text-slate-700"
+                          }`}
                         >
                           Multiple Annotators
                         </p>
@@ -3332,7 +3348,7 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
                         <option value="">Select annotator...</option>
                         {availableTargets.map((a) => {
                           const summaryInfo = summary?.annotators?.find(
-                            (s) => s.id === a.id,
+                            (s) => s.id === a.id
                           );
                           const displayText =
                             a.first_name && a.last_name
@@ -3358,7 +3374,7 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
                         {availableTargets.map((a) => {
                           const summaryInfo = summary?.annotators?.find(
-                            (s) => s.id === a.id,
+                            (s) => s.id === a.id
                           );
                           const displayName =
                             a.first_name && a.last_name
@@ -3435,7 +3451,7 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
                             <div className="space-y-2">
                               {targetAnnotators.map((id) => {
                                 const annotator = allAnnotators.find(
-                                  (a) => a.id === id,
+                                  (a) => a.id === id
                                 );
                                 return (
                                   <div
@@ -3469,12 +3485,12 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
                                 Total:{" "}
                                 {Object.values(percentages).reduce(
                                   (a, b) => a + b,
-                                  0,
+                                  0
                                 )}
                                 %
                                 {Object.values(percentages).reduce(
                                   (a, b) => a + b,
-                                  0,
+                                  0
                                 ) !== 100 && (
                                   <span className="text-amber-600 ml-2">
                                     (should be 100%)
@@ -3566,7 +3582,7 @@ function LabelsModal({ batch, onClose, onSuccess }) {
           class_id: l.class_id,
           name: l.name,
           color: l.color,
-        })),
+        }))
       );
       onSuccess();
     } catch (error) {
@@ -3734,12 +3750,12 @@ function ClassDistributionChart({ classDistribution }) {
   // Calculate totals
   const totalInstances = classDistribution.reduce(
     (sum, cls) => sum + cls.instance_count,
-    0,
+    0
   );
 
   // Sort by instance count descending
   const sortedDistribution = [...classDistribution].sort(
-    (a, b) => b.instance_count - a.instance_count,
+    (a, b) => b.instance_count - a.instance_count
   );
 
   // Prepare data for Plotly
@@ -3748,7 +3764,7 @@ function ClassDistributionChart({ classDistribution }) {
   const percentages = sortedDistribution.map((cls) =>
     totalInstances > 0
       ? ((cls.instance_count / totalInstances) * 100).toFixed(1)
-      : 0,
+      : 0
   );
   const colors = sortedDistribution.map((cls) => cls.color);
 
@@ -3759,7 +3775,7 @@ function ClassDistributionChart({ classDistribution }) {
       `Instances: ${cls.instance_count.toLocaleString()}<br>` +
       `Percentage: ${percentages[idx]}%<br>` +
       `Images: ${cls.image_count.toLocaleString()}<br>` +
-      `Avg per image: ${(cls.instance_count / cls.image_count).toFixed(1)}`,
+      `Avg per image: ${(cls.instance_count / cls.image_count).toFixed(1)}`
   );
 
   const plotData = [
@@ -3787,7 +3803,7 @@ function ClassDistributionChart({ classDistribution }) {
             const b = parseInt(c.slice(5, 7), 16);
             return `rgb(${Math.max(0, r - 30)}, ${Math.max(
               0,
-              g - 30,
+              g - 30
             )}, ${Math.max(0, b - 30)})`;
           }),
           width: 2,
@@ -3986,12 +4002,12 @@ function ProcessingStatusBanner({
     if (status === "splitting_frames" && progress.total_frames_to_extract > 0) {
       return Math.round(
         (progress.total_frames_extracted / progress.total_frames_to_extract) *
-          100,
+          100
       );
     }
     if (status === "inferencing" && progress.inference_total > 0) {
       return Math.round(
-        (progress.inference_done / progress.inference_total) * 100,
+        (progress.inference_done / progress.inference_total) * 100
       );
     }
     return 0;
@@ -4163,7 +4179,7 @@ function QAIssuesTab({ batchId, onIssueUpdated }) {
                     <div className="flex items-center gap-3 mb-2">
                       <span
                         className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${getStatusColor(
-                          annotation.quality_status,
+                          annotation.quality_status
                         )}`}
                       >
                         {getStatusLabel(annotation.quality_status)}
@@ -4187,7 +4203,7 @@ function QAIssuesTab({ batchId, onIssueUpdated }) {
                         Quality Score: {annotation.quality_score.toFixed(2)} |
                         Size:{" "}
                         {(annotation.width * annotation.height * 100).toFixed(
-                          6,
+                          6
                         )}
                         % of frame
                       </div>
@@ -4201,7 +4217,7 @@ function QAIssuesTab({ batchId, onIssueUpdated }) {
                           <span className="text-slate-500">
                             on{" "}
                             {new Date(
-                              annotation.quality_suppressed_at,
+                              annotation.quality_suppressed_at
                             ).toLocaleDateString()}
                           </span>
                           {annotation.quality_suppression_note && (
@@ -4402,7 +4418,7 @@ function ValidationModal({ batchId, onClose, onComplete, onStartBackground }) {
     try {
       const response = await batchesAPI.validateAnnotations(
         batchId,
-        getValidationPayload(),
+        getValidationPayload()
       );
 
       setResults(response.data);
@@ -4410,7 +4426,7 @@ function ValidationModal({ batchId, onClose, onComplete, onStartBackground }) {
     } catch (err) {
       console.error("Validation failed:", err);
       setError(
-        err.response?.data?.error || "Validation failed. Please try again.",
+        err.response?.data?.error || "Validation failed. Please try again."
       );
     } finally {
       setIsValidating(false);
@@ -4475,7 +4491,7 @@ function ValidationModal({ batchId, onClose, onComplete, onStartBackground }) {
               </div>
             </div>
             <button
-              onClick={onClose}
+              onClick={() => onClose()}
               className="p-2 hover:bg-white/80 rounded-lg transition-colors"
             >
               <X className="w-5 h-5 text-slate-600" />
@@ -4728,7 +4744,7 @@ function ValidationModal({ batchId, onClose, onComplete, onStartBackground }) {
                       <div className="flex items-center gap-2">
                         <span
                           className={`w-3 h-3 rounded-full ${getStatusColor(
-                            status,
+                            status
                           )}`}
                         />
                         <span className="text-sm text-slate-700">
@@ -4739,7 +4755,7 @@ function ValidationModal({ batchId, onClose, onComplete, onStartBackground }) {
                         {count}
                       </span>
                     </div>
-                  ),
+                  )
                 )}
 
                 <div className="border-t border-slate-200 pt-3 mt-3">
@@ -4784,7 +4800,7 @@ function ValidationModal({ batchId, onClose, onComplete, onStartBackground }) {
                     </span>
                     <span className="font-mono text-slate-900">
                       {(results.thresholds_used.min_area_ratio * 100).toFixed(
-                        6,
+                        6
                       )}
                       %
                     </span>
@@ -4798,10 +4814,10 @@ function ValidationModal({ batchId, onClose, onComplete, onStartBackground }) {
                         </div>
                         <div className="space-y-1 pl-2 text-xs">
                           {Object.entries(
-                            results.thresholds_used.class_thresholds,
+                            results.thresholds_used.class_thresholds
                           ).map(([classId, threshold]) => {
                             const label = classLabels.find(
-                              (l) => l.class_id === parseInt(classId),
+                              (l) => l.class_id === parseInt(classId)
                             );
                             return (
                               <div
@@ -4851,53 +4867,21 @@ function ValidationModal({ batchId, onClose, onComplete, onStartBackground }) {
 
         {/* Footer */}
         <div className="p-6 border-t border-slate-200 bg-slate-50">
-          {!results ? (
-            <>
-              <div className="flex gap-3 mb-3">
-                <button
-                  onClick={handleStartBackground}
-                  disabled={isValidating}
-                  className="flex-1 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-3 rounded-xl font-medium disabled:opacity-50 transition-colors shadow-sm hover:shadow-md"
-                  title="Validate in background with live progress updates"
-                >
-                  <RefreshCw className="w-5 h-5" />
-                  Run in Background
-                </button>
-                <button
-                  onClick={handleValidate}
-                  disabled={isValidating}
-                  className="flex-1 flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3 rounded-xl font-medium disabled:opacity-50 transition-colors shadow-sm hover:shadow-md"
-                  title="Run validation and wait for results"
-                >
-                  {isValidating ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      Validating...
-                    </>
-                  ) : (
-                    <>
-                      <ShieldAlertIcon className="w-5 h-5" />
-                      Run Now
-                    </>
-                  )}
-                </button>
-              </div>
-              <button
-                onClick={onClose}
-                disabled={isValidating}
-                className="w-full px-4 py-2 border border-slate-300 rounded-xl hover:bg-white font-medium text-slate-600 text-sm transition-colors"
-              >
-                Cancel
-              </button>
-            </>
-          ) : (
+          <div className="flex gap-3">
             <button
-              onClick={onClose}
-              className="w-full px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-medium transition-colors"
+              onClick={() => onClose()}
+              className="flex-1 px-4 py-3 border border-slate-300 rounded-xl hover:bg-white font-medium text-slate-600 transition-colors"
             >
-              Done
+              Cancel
             </button>
-          )}
+            <button
+              onClick={handleStartBackground}
+              className="flex-1 flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3 rounded-xl font-medium transition-colors shadow-sm hover:shadow-md"
+            >
+              <ShieldAlertIcon className="w-5 h-5" />
+              Validate
+            </button>
+          </div>
         </div>
       </div>
     </div>

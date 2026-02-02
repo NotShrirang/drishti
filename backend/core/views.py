@@ -113,6 +113,55 @@ def upload_image_to_r2(image, delete_local=True):
     return False
 
 
+import tempfile
+
+
+def get_local_image_path(image):
+    """
+    Get a local file path for an image, downloading from R2 if necessary.
+    
+    Args:
+        image: Image model instance
+        
+    Returns:
+        tuple: (local_path, is_temp) where is_temp indicates if the file should be cleaned up
+               Returns (None, False) if image cannot be accessed
+    """
+    # First, check if local file exists
+    if image.file_path and os.path.exists(image.file_path):
+        return (image.file_path, False)
+    
+    # If image is stored in R2, download to temp file
+    if image.s3_key and r2_storage.is_configured():
+        # Create temp file with the same extension
+        ext = os.path.splitext(image.filename)[1] if image.filename else '.jpg'
+        temp_file = tempfile.NamedTemporaryFile(suffix=ext, delete=False)
+        temp_path = temp_file.name
+        temp_file.close()
+        
+        # Download from R2
+        if r2_storage.download_file(image.s3_key, temp_path):
+            return (temp_path, True)
+        else:
+            # Clean up temp file if download failed
+            try:
+                os.remove(temp_path)
+            except:
+                pass
+            return (None, False)
+    
+    return (None, False)
+
+
+def cleanup_temp_file(path, is_temp):
+    """Clean up a temporary file if it was created by get_local_image_path."""
+    if is_temp and path:
+        try:
+            os.remove(path)
+        except Exception as e:
+            logger.warning(f"Failed to clean up temp file {path}: {e}")
+
+
 # ============== Authentication ==============
 
 class LoginView(APIView):
@@ -1878,99 +1927,105 @@ class BatchViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
         
-        if not image.file_path or not os.path.exists(image.file_path):
+        # Get local path for the image (handles both local and R2 storage)
+        local_path, is_temp = get_local_image_path(image)
+        if not local_path:
             return Response(
                 {'error': 'Image file not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
         
-        validated_count = 0
-        issues_found = {
-            'blurry': 0,
-            'pixelated': 0,
-            'small_object': 0,
-            'okay': 0
-        }
-        annotations_with_issues = []
-        
-        # Get the annotator for this image (if assigned)
-        annotator = image.assigned_to
-        annotator_stats = {
-            'validated': 0,
-            'issues': 0,
-            'blurry': 0,
-            'pixelated': 0,
-            'small_object': 0
-        }
-        
-        for annotation in image.annotations.all():
-            # Get class-specific threshold if available
-            class_id = str(annotation.class_label.class_id)
-            area_threshold = float(class_thresholds.get(class_id, min_area_ratio))
+        try:
+            validated_count = 0
+            issues_found = {
+                'blurry': 0,
+                'pixelated': 0,
+                'small_object': 0,
+                'okay': 0
+            }
+            annotations_with_issues = []
             
-            # Validate this annotation
-            result = validate_annotation_quality(
-                image_path=image.file_path,
-                x_center=annotation.x_center,
-                y_center=annotation.y_center,
-                width=annotation.width,
-                height=annotation.height,
-                blur_threshold=blur_threshold,
-                pixelation_threshold=pixelation_threshold,
-                min_area_ratio=area_threshold
-            )
+            # Get the annotator for this image (if assigned)
+            annotator = image.assigned_to
+            annotator_stats = {
+                'validated': 0,
+                'issues': 0,
+                'blurry': 0,
+                'pixelated': 0,
+                'small_object': 0
+            }
             
-            # Update annotation with validation results
-            annotation.quality_status = result['status']
-            annotation.quality_score = result.get('blur_score', 0.0)
-            annotation.save(update_fields=['quality_status', 'quality_score'])
+            for annotation in image.annotations.all():
+                # Get class-specific threshold if available
+                class_id = str(annotation.class_label.class_id)
+                area_threshold = float(class_thresholds.get(class_id, min_area_ratio))
+                
+                # Validate this annotation
+                result = validate_annotation_quality(
+                    image_path=local_path,
+                    x_center=annotation.x_center,
+                    y_center=annotation.y_center,
+                    width=annotation.width,
+                    height=annotation.height,
+                    blur_threshold=blur_threshold,
+                    pixelation_threshold=pixelation_threshold,
+                    min_area_ratio=area_threshold
+                )
+                
+                # Update annotation with validation results
+                annotation.quality_status = result['status']
+                annotation.quality_score = result.get('blur_score', 0.0)
+                annotation.save(update_fields=['quality_status', 'quality_score'])
+                
+                validated_count += 1
+                issues_found[result['status']] = issues_found.get(result['status'], 0) + 1
+                
+                # Track annotator stats
+                annotator_stats['validated'] += 1
+                if result['status'] != 'okay':
+                    annotator_stats['issues'] += 1
+                    if result['status'] == 'blurry':
+                        annotator_stats['blurry'] += 1
+                    elif result['status'] == 'pixelated':
+                        annotator_stats['pixelated'] += 1
+                    elif result['status'] == 'small_object':
+                        annotator_stats['small_object'] += 1
+                
+                # Add to issues list if not okay
+                if result['status'] != 'okay':
+                    annotations_with_issues.append({
+                        'id': annotation.id,
+                        'image_id': image.id,
+                        'image_filename': image.filename,
+                        'class_name': annotation.class_label.name,
+                        'quality_status': result['status'],
+                        'quality_score': result.get('blur_score', 0.0),
+                        'size_percent': annotation.width * annotation.height * 100
+                    })
             
-            validated_count += 1
-            issues_found[result['status']] = issues_found.get(result['status'], 0) + 1
+            # Update annotator QA stats if image was assigned
+            if annotator:
+                annotator.qa_annotations_validated += annotator_stats['validated']
+                annotator.qa_issues_found += annotator_stats['issues']
+                annotator.qa_blurry_count += annotator_stats['blurry']
+                annotator.qa_pixelated_count += annotator_stats['pixelated']
+                annotator.qa_small_object_count += annotator_stats['small_object']
+                annotator.save(update_fields=[
+                    'qa_annotations_validated', 'qa_issues_found',
+                    'qa_blurry_count', 'qa_pixelated_count', 'qa_small_object_count'
+                ])
             
-            # Track annotator stats
-            annotator_stats['validated'] += 1
-            if result['status'] != 'okay':
-                annotator_stats['issues'] += 1
-                if result['status'] == 'blurry':
-                    annotator_stats['blurry'] += 1
-                elif result['status'] == 'pixelated':
-                    annotator_stats['pixelated'] += 1
-                elif result['status'] == 'small_object':
-                    annotator_stats['small_object'] += 1
-            
-            # Add to issues list if not okay
-            if result['status'] != 'okay':
-                annotations_with_issues.append({
-                    'id': annotation.id,
-                    'image_id': image.id,
-                    'image_filename': image.filename,
-                    'class_name': annotation.class_label.name,
-                    'quality_status': result['status'],
-                    'quality_score': result.get('blur_score', 0.0),
-                    'size_percent': annotation.width * annotation.height * 100
-                })
-        
-        # Update annotator QA stats if image was assigned
-        if annotator:
-            annotator.qa_annotations_validated += annotator_stats['validated']
-            annotator.qa_issues_found += annotator_stats['issues']
-            annotator.qa_blurry_count += annotator_stats['blurry']
-            annotator.qa_pixelated_count += annotator_stats['pixelated']
-            annotator.qa_small_object_count += annotator_stats['small_object']
-            annotator.save(update_fields=[
-                'qa_annotations_validated', 'qa_issues_found',
-                'qa_blurry_count', 'qa_pixelated_count', 'qa_small_object_count'
-            ])
-        
-        return Response({
-            'success': True,
-            'image_id': image.id,
-            'image_filename': image.filename,
-            'validated_count': validated_count,
-            'issues_found': issues_found,
-            'annotations_with_issues': annotations_with_issues
-        })
+            return Response({
+                'success': True,
+                'image_id': image.id,
+                'image_filename': image.filename,
+                'validated_count': validated_count,
+                'issues_found': issues_found,
+                'annotations_with_issues': annotations_with_issues
+            })
+        finally:
+            # Clean up temp file if it was downloaded from R2
+            cleanup_temp_file(local_path, is_temp)
 
     @action(detail=True, methods=['post'])
     def validate_annotations(self, request, pk=None):
@@ -1998,6 +2053,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         total_annotations = 0
         validated_count = 0
+        skipped_images = 0
         issues_found = {
             'blurry': 0,
             'pixelated': 0,
@@ -2007,41 +2063,49 @@ class BatchViewSet(viewsets.ModelViewSet):
         }
         
         for image in images:
-            if not image.file_path or not os.path.exists(image.file_path):
+            # Get local path for the image (handles both local and R2 storage)
+            local_path, is_temp = get_local_image_path(image)
+            if not local_path:
+                skipped_images += 1
                 continue
             
-            for annotation in image.annotations.all():
-                total_annotations += 1
-                
-                # Get class-specific threshold if available
-                class_id = str(annotation.class_label.class_id)
-                area_threshold = float(class_thresholds.get(class_id, min_area_ratio))
-                
-                # Validate this annotation
-                result = validate_annotation_quality(
-                    image_path=image.file_path,
-                    x_center=annotation.x_center,
-                    y_center=annotation.y_center,
-                    width=annotation.width,
-                    height=annotation.height,
-                    blur_threshold=blur_threshold,
-                    pixelation_threshold=pixelation_threshold,
-                    min_area_ratio=area_threshold
-                )
-                
-                # Update annotation with validation results
-                annotation.quality_status = result['status']
-                annotation.quality_score = result.get('blur_score', 0.0)
-                annotation.save(update_fields=['quality_status', 'quality_score'])
-                
-                validated_count += 1
-                issues_found[result['status']] = issues_found.get(result['status'], 0) + 1
+            try:
+                for annotation in image.annotations.all():
+                    total_annotations += 1
+                    
+                    # Get class-specific threshold if available
+                    class_id = str(annotation.class_label.class_id)
+                    area_threshold = float(class_thresholds.get(class_id, min_area_ratio))
+                    
+                    # Validate this annotation
+                    result = validate_annotation_quality(
+                        image_path=local_path,
+                        x_center=annotation.x_center,
+                        y_center=annotation.y_center,
+                        width=annotation.width,
+                        height=annotation.height,
+                        blur_threshold=blur_threshold,
+                        pixelation_threshold=pixelation_threshold,
+                        min_area_ratio=area_threshold
+                    )
+                    
+                    # Update annotation with validation results
+                    annotation.quality_status = result['status']
+                    annotation.quality_score = result.get('blur_score', 0.0)
+                    annotation.save(update_fields=['quality_status', 'quality_score'])
+                    
+                    validated_count += 1
+                    issues_found[result['status']] = issues_found.get(result['status'], 0) + 1
+            finally:
+                # Clean up temp file if it was downloaded from R2
+                cleanup_temp_file(local_path, is_temp)
         
         return Response({
             'success': True,
-            'message': f'Validated {validated_count} annotations in {images.count()} images',
+            'message': f'Validated {validated_count} annotations in {images.count() - skipped_images} images',
             'total_annotations': total_annotations,
             'validated_count': validated_count,
+            'skipped_images': skipped_images,
             'issues_found': issues_found,
             'thresholds_used': {
                 'blur_threshold': blur_threshold,

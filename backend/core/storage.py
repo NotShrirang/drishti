@@ -271,6 +271,52 @@ class R2Storage:
         except ClientError as e:
             logger.error(f"Failed to list files in R2: {e}")
             return []
+    
+    def download_file(self, key: str, local_path: str) -> bool:
+        """
+        Download a file from R2 to a local path.
+        
+        Args:
+            key: S3 key to download
+            local_path: Local file path to save to
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        if not self.client:
+            logger.error("R2 client not configured")
+            return False
+            
+        try:
+            self.client.download_file(self.bucket, key, local_path)
+            logger.debug(f"Downloaded {key} from R2 to {local_path}")
+            return True
+        except ClientError as e:
+            logger.error(f"Failed to download {key} from R2: {e}")
+            return False
+    
+    def download_fileobj(self, key: str, file_obj) -> bool:
+        """
+        Download a file from R2 to a file-like object.
+        
+        Args:
+            key: S3 key to download
+            file_obj: File-like object to write to (must support write())
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        if not self.client:
+            logger.error("R2 client not configured")
+            return False
+            
+        try:
+            self.client.download_fileobj(self.bucket, key, file_obj)
+            logger.debug(f"Downloaded {key} from R2 to file object")
+            return True
+        except ClientError as e:
+            logger.error(f"Failed to download {key} from R2: {e}")
+            return False
 
 
 # Singleton instance for use throughout the application
