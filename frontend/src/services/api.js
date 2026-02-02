@@ -1,10 +1,11 @@
 import axios from 'axios';
 
-const API_BASE_URL = '/api';
+// Always use backend URL from .env
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000/api';
 
-// Create axios instance
+// Create axios instance - uses URL from .env
 const api = axios.create({
-  baseURL: API_BASE_URL,
+  baseURL: BACKEND_URL,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -59,7 +60,6 @@ export const batchesAPI = {
   create: (data) => api.post('/batches/', data),
   update: (id, data) => api.patch(`/batches/${id}/`, data),
   createFromVideos: (data) => api.post('/batches/create_from_videos/', data),
-  // Use regular API (goes through Vite proxy to avoid CORS issues)
   createFromFile: (formData) =>
     api.post('/batches/create_from_file/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -92,7 +92,7 @@ export const batchesAPI = {
 export const imagesAPI = {
   getAll: (params) => api.get('/images/', { params }),
   getById: (id) => api.get(`/images/${id}/`),
-  getImageUrl: (id) => `${API_BASE_URL}/images/${id}/serve/`,
+  getImageUrl: (id) => `${BACKEND_URL}/images/${id}/serve/`,
   saveAnnotations: (id, data) =>
     api.post(`/images/${id}/save_annotations/`, data),
   updateStatus: (id, status) =>
@@ -131,7 +131,6 @@ export const yoloModelsAPI = {
   getAll: (params) => api.get('/yolo-models/', { params }),
   getById: (id) => api.get(`/yolo-models/${id}/`),
   getActive: () => api.get('/yolo-models/active_models/'),
-  // Use regular API (goes through Vite proxy to avoid CORS issues)
   upload: (formData) =>
     api.post('/yolo-models/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
