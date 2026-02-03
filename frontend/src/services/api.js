@@ -1,7 +1,8 @@
 import axios from 'axios';
 
-// Always use backend URL from .env
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000/api';
+// Use relative URL by default so nginx can proxy to backend
+// This ensures clients access the API through the same server they loaded the page from
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '/api';
 
 // Create axios instance - uses URL from .env
 const api = axios.create({
