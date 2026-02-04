@@ -79,8 +79,8 @@ def extract_frames_from_video(
             frame_filename = f"{video_name}_frame_{saved_count:06d}.jpg"
             frame_path = os.path.join(output_dir, frame_filename)
             
-            # Save the frame
-            cv2.imwrite(frame_path, frame)
+            # Save the frame with explicit high JPEG quality (100 = highest quality, no compression)
+            cv2.imwrite(frame_path, frame, [cv2.IMWRITE_JPEG_QUALITY, 100])
             saved_paths.append(frame_path)
             saved_count += 1
         

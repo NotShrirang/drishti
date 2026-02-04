@@ -137,6 +137,12 @@ export function AuthImage({
       alt={alt}
       className={className}
       loading={loading}
+      style={{
+        imageRendering: "-webkit-optimize-contrast",
+        WebkitBackfaceVisibility: "hidden",
+        backfaceVisibility: "hidden",
+        ...props.style,
+      }}
       {...props}
     />
   );

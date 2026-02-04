@@ -262,7 +262,7 @@ export default function Annotate() {
   const handleDeleteImage = async (imgId) => {
     if (
       window.confirm(
-        "Are you sure you want to delete this image? This action cannot be undone.",
+        "Are you sure you want to delete this image? This action cannot be undone."
       )
     ) {
       try {
@@ -532,8 +532,8 @@ export default function Annotate() {
                     currentImage.verification_status === "verified"
                       ? "bg-green-600/20 text-green-400 border border-green-500/30"
                       : currentImage.verification_status === "flagged"
-                        ? "bg-red-600/20 text-red-400 border border-red-500/30"
-                        : "bg-amber-600/20 text-amber-400 border border-amber-500/30"
+                      ? "bg-red-600/20 text-red-400 border border-red-500/30"
+                      : "bg-amber-600/20 text-amber-400 border border-amber-500/30"
                   }`}
                 >
                   {currentImage.verification_status === "verified" && (
@@ -834,7 +834,7 @@ export default function Annotate() {
                     (img) =>
                       img.status === "annotated" ||
                       img.status === "verified" ||
-                      img.status === "completed",
+                      img.status === "completed"
                   ).length
                 }
                 /{images.length})
@@ -952,7 +952,7 @@ export default function Annotate() {
                             className="flex-shrink-0"
                             title={`Quality: ${ann.quality_status.replace(
                               "_",
-                              " ",
+                              " "
                             )}`}
                           >
                             {ann.quality_status === "blurry" && (
@@ -1235,7 +1235,7 @@ function AnnotationCanvas({
   // Fetch image - use direct R2 URL if available, otherwise fall back to blob fetch
   const { imageUrl, isLoading: fetchingImage } = useAuthImage(
     image?.id,
-    image?.image_url,
+    image?.image_url
   );
 
   // Check if image is pre-decoded in cache for instant display
@@ -1267,7 +1267,7 @@ function AnnotationCanvas({
     if (naturalWidth && naturalHeight && containerWidth && containerHeight) {
       baseScale = Math.min(
         containerWidth / naturalWidth,
-        containerHeight / naturalHeight,
+        containerHeight / naturalHeight
       );
     }
 
@@ -1586,10 +1586,10 @@ function AnnotationCanvas({
 
     if (mode === "panning" && interactionData) {
       setPanX(
-        interactionData.startPan.x + (pos.x - interactionData.startPos.x),
+        interactionData.startPan.x + (pos.x - interactionData.startPos.x)
       );
       setPanY(
-        interactionData.startPan.y + (pos.y - interactionData.startPos.y),
+        interactionData.startPan.y + (pos.y - interactionData.startPos.y)
       );
       return;
     }
@@ -1606,11 +1606,11 @@ function AnnotationCanvas({
 
       const newCenterX = Math.max(
         orig.width / 2,
-        Math.min(1 - orig.width / 2, orig.x_center + dx),
+        Math.min(1 - orig.width / 2, orig.x_center + dx)
       );
       const newCenterY = Math.max(
         orig.height / 2,
-        Math.min(1 - orig.height / 2, orig.y_center + dy),
+        Math.min(1 - orig.height / 2, orig.y_center + dy)
       );
 
       onBoxUpdated(interactionData.annId, {
@@ -1695,11 +1695,11 @@ function AnnotationCanvas({
     if (mode === "drawing" && interactionData) {
       const start = screenToNormalized(
         interactionData.startPos.x,
-        interactionData.startPos.y,
+        interactionData.startPos.y
       );
       const end = screenToNormalized(
         interactionData.currentPos.x,
-        interactionData.currentPos.y,
+        interactionData.currentPos.y
       );
 
       const width = Math.abs(end.x - start.x);
@@ -1824,6 +1824,11 @@ function AnnotationCanvas({
             onLoad={onImageLoad}
             draggable={false}
             className="absolute inset-0 w-full h-full pointer-events-none select-none"
+            style={{
+              imageRendering: "-webkit-optimize-contrast",
+              WebkitBackfaceVisibility: "hidden",
+              backfaceVisibility: "hidden",
+            }}
           />
 
           {/* Annotations - positioned with percentages relative to wrapper */}
@@ -1842,8 +1847,8 @@ function AnnotationCanvas({
                       ann.quality_status === "blurry"
                         ? "#f59e0b"
                         : ann.quality_status === "pixelated"
-                          ? "#f97316"
-                          : "#ef4444",
+                        ? "#f97316"
+                        : "#ef4444",
                     text: "⚠",
                   }
                 : null;
@@ -1885,7 +1890,7 @@ function AnnotationCanvas({
                           style={{ backgroundColor: qualityIndicator.bgColor }}
                           title={`Quality issue: ${ann.quality_status.replace(
                             "_",
-                            " ",
+                            " "
                           )}`}
                         >
                           {qualityIndicator.text}
