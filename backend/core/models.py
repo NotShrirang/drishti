@@ -219,6 +219,16 @@ class Image(models.Model):
     class Meta:
         db_table = 'images'
         ordering = ['filename']
+        indexes = [
+            # Composite index for batch stats queries (status filtering within a batch)
+            models.Index(fields=['batch', 'status'], name='images_batch_status_idx'),
+            # Composite index for user work queries (assigned images by status)
+            models.Index(fields=['assigned_to', 'status'], name='images_assigned_status_idx'),
+            # Index for status-only filtering
+            models.Index(fields=['status'], name='images_status_idx'),
+            # Composite index for active images in batch (used in stats)
+            models.Index(fields=['batch', 'is_active', 'status'], name='images_batch_active_status_idx'),
+        ]
     
     def __str__(self):
         return f"{self.filename} ({self.get_status_display()})"

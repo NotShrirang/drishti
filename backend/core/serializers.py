@@ -154,7 +154,14 @@ class ImageDetailSerializer(serializers.ModelSerializer):
                   'annotated_at', 'verified_at', 'flagged_at', 'rectified_at', 'created_at', 'image_url']
     
     def get_class_labels(self, obj):
-        labels = ClassLabel.objects.filter(batch=obj.batch)
+        # Use the batch's related class_labels instead of a separate query
+        # This allows prefetch_related to optimize when loading multiple images
+        # Falls back gracefully if batch isn't prefetched
+        if hasattr(obj, 'batch') and obj.batch:
+            # Use the related manager - will use prefetched data if available
+            labels = obj.batch.class_labels.all()
+        else:
+            labels = ClassLabel.objects.none()
         return ClassLabelSerializer(labels, many=True).data
     
     def get_image_url(self, obj):

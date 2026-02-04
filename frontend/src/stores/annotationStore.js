@@ -2,6 +2,70 @@ import { create } from 'zustand';
 import { imagesAPI, batchesAPI } from '../services/api';
 import { imagePrefetchCache } from '../services/imagePrefetchCache';
 
+// Debounce utility for autosave
+const createDebouncedSave = () => {
+  let timeoutId = null;
+  let pendingResolves = [];
+
+  return {
+    debounce: (fn, delay = 500) => {
+      return () => {
+        return new Promise((resolve) => {
+          // Clear existing timeout
+          if (timeoutId) {
+            clearTimeout(timeoutId);
+          }
+
+          // Add resolve to pending list
+          pendingResolves.push(resolve);
+
+          // Set new timeout
+          timeoutId = setTimeout(async () => {
+            const resolves = [...pendingResolves];
+            pendingResolves = [];
+            timeoutId = null;
+
+            try {
+              await fn();
+              resolves.forEach(r => r(true));
+            } catch (error) {
+              resolves.forEach(r => r(false));
+            }
+          }, delay);
+        });
+      };
+    },
+    cancel: () => {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+        pendingResolves.forEach(r => r(false));
+        pendingResolves = [];
+      }
+    },
+    flush: async (fn) => {
+      // Cancel pending debounce and execute immediately
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      const resolves = [...pendingResolves];
+      pendingResolves = [];
+
+      try {
+        await fn();
+        resolves.forEach(r => r(true));
+        return true;
+      } catch (error) {
+        resolves.forEach(r => r(false));
+        return false;
+      }
+    }
+  };
+};
+
+const debouncedSaveManager = createDebouncedSave();
+
 export const useAnnotationStore = create((set, get) => ({
   // Current batch and images
   currentBatch: null,
@@ -25,6 +89,11 @@ export const useAnnotationStore = create((set, get) => ({
   isNavigating: false, // Prevents concurrent navigation
   hasUnsavedChanges: false,
   imageModified: false, // Tracks if any edits were made during this session
+
+  // Save error tracking for user notifications
+  saveError: null, // { message: string, timestamp: number } | null
+  saveRetryCount: 0,
+  maxRetries: 3,
 
   // Time tracking for speed stats
   imageLoadedAt: null,  // Timestamp when current image was loaded
@@ -315,9 +384,9 @@ export const useAnnotationStore = create((set, get) => ({
       selectedAnnotationId: null,
     });
 
-    // Auto-save if enabled
+    // Auto-save if enabled (debounced to batch rapid edits)
     if (get().autoSave) {
-      get().saveAnnotations(false);
+      get().debouncedAutoSave();
     }
   },
 
@@ -351,9 +420,9 @@ export const useAnnotationStore = create((set, get) => ({
       selectedAnnotationId: null,
     });
 
-    // Auto-save if enabled
+    // Auto-save if enabled (debounced to batch rapid edits)
     if (get().autoSave) {
-      get().saveAnnotations(false);
+      get().debouncedAutoSave();
     }
   },
 
@@ -394,6 +463,9 @@ export const useAnnotationStore = create((set, get) => ({
     set({ isNavigating: true });
 
     try {
+      // Cancel any pending debounced save and save immediately with time tracking
+      get().cancelPendingSave();
+
       // Save with time tracking when navigating away
       if (hasUnsavedChanges || autoSave) {
         await get().saveAnnotations(true); // true = include time tracking
@@ -424,6 +496,9 @@ export const useAnnotationStore = create((set, get) => ({
     set({ isNavigating: true });
 
     try {
+      // Cancel any pending debounced save and save immediately with time tracking
+      get().cancelPendingSave();
+
       // Save with time tracking when navigating away
       if (hasUnsavedChanges || autoSave) {
         await get().saveAnnotations(true); // true = include time tracking
@@ -454,6 +529,9 @@ export const useAnnotationStore = create((set, get) => ({
     set({ isNavigating: true });
 
     try {
+      // Cancel any pending debounced save and save immediately with time tracking
+      get().cancelPendingSave();
+
       // Save with time tracking when navigating away
       if (hasUnsavedChanges || autoSave) {
         await get().saveAnnotations(true); // true = include time tracking
@@ -490,9 +568,9 @@ export const useAnnotationStore = create((set, get) => ({
       imageModified: true,
     }));
 
-    // Auto-save if enabled (without time tracking - time is tracked on navigation)
+    // Auto-save if enabled (debounced to batch rapid edits, without time tracking)
     if (get().autoSave) {
-      get().saveAnnotations(false); // false = don't include time
+      get().debouncedAutoSave();
     }
 
     return newAnnotation;
@@ -516,8 +594,9 @@ export const useAnnotationStore = create((set, get) => ({
       imageModified: true,
     }));
 
+    // Auto-save if enabled (debounced to batch rapid edits)
     if (get().autoSave) {
-      get().saveAnnotations(false); // false = don't include time
+      get().debouncedAutoSave();
     }
   },
 
@@ -538,8 +617,9 @@ export const useAnnotationStore = create((set, get) => ({
       imageModified: true,
     }));
 
+    // Auto-save if enabled (debounced to batch rapid edits)
     if (get().autoSave) {
-      get().saveAnnotations(false); // false = don't include time
+      get().debouncedAutoSave();
     }
   },
 
@@ -564,11 +644,36 @@ export const useAnnotationStore = create((set, get) => ({
     });
   },
 
+  // Clear save error (called by UI after displaying error)
+  clearSaveError: () => {
+    set({ saveError: null, saveRetryCount: 0 });
+  },
+
+  // Debounced autosave - batches rapid edits into single API call
+  // Returns a promise that resolves when save completes (or is skipped)
+  debouncedAutoSave: debouncedSaveManager.debounce(() => {
+    const store = useAnnotationStore.getState();
+    return store.saveAnnotations(false);
+  }, 500),
+
+  // Flush any pending debounced save immediately (used before navigation)
+  flushPendingSave: async () => {
+    return await debouncedSaveManager.flush(() => {
+      const store = useAnnotationStore.getState();
+      return store.saveAnnotations(false);
+    });
+  },
+
+  // Cancel any pending debounced save
+  cancelPendingSave: () => {
+    debouncedSaveManager.cancel();
+  },
+
   // Save annotations to server with optional time tracking
   // includeTime: true = send time tracking (for manual save or navigation)
   //              false = skip time (for auto-save during editing)
-  saveAnnotations: async (includeTime = true) => {
-    const { currentImage, annotations, isSaving, hasUnsavedChanges, imageModified } = get();
+  saveAnnotations: async (includeTime = true, retryAttempt = 0) => {
+    const { currentImage, annotations, isSaving, hasUnsavedChanges, imageModified, maxRetries } = get();
 
     if (!currentImage || isSaving) return;
 
@@ -582,7 +687,7 @@ export const useAnnotationStore = create((set, get) => ({
     // Get time spent on this image (only if including time)
     const timeSpentSeconds = includeTime ? get().getTimeSpent() : 0;
 
-    set({ isSaving: true });
+    set({ isSaving: true, saveRetryCount: retryAttempt });
 
     try {
       const annotationData = annotations.map((ann) => ({
@@ -612,7 +717,9 @@ export const useAnnotationStore = create((set, get) => ({
       set({
         hasUnsavedChanges: false,
         isSaving: false,
-        imageModified: includeTime ? false : get().imageModified
+        imageModified: includeTime ? false : get().imageModified,
+        saveError: null,
+        saveRetryCount: 0,
       });
 
       // Update image status in list
@@ -627,7 +734,32 @@ export const useAnnotationStore = create((set, get) => ({
       }
     } catch (error) {
       console.error('Failed to save annotations:', error);
-      set({ isSaving: false });
+
+      const errorMessage = error.response?.data?.detail || error.message || 'Failed to save annotations';
+
+      // Retry logic with exponential backoff
+      if (retryAttempt < maxRetries) {
+        const delay = Math.min(1000 * Math.pow(2, retryAttempt), 8000); // 1s, 2s, 4s, max 8s
+        console.log(`Retrying save in ${delay}ms (attempt ${retryAttempt + 1}/${maxRetries})`);
+
+        set({ isSaving: false });
+
+        await new Promise(resolve => setTimeout(resolve, delay));
+        return get().saveAnnotations(includeTime, retryAttempt + 1);
+      }
+
+      // Max retries exceeded - set error for user notification
+      set({
+        isSaving: false,
+        saveError: {
+          message: errorMessage,
+          timestamp: Date.now(),
+        },
+        saveRetryCount: retryAttempt,
+      });
+
+      // Re-throw to let caller know save failed
+      throw error;
     }
   },
 
