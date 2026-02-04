@@ -1220,6 +1220,139 @@ export default function BatchDetail() {
             />
           )}
 
+          {/* Annotator Progress Stats */}
+          {(hasAdminAccess() || isMLEngineer()) &&
+            stats?.annotator_progress &&
+            stats.annotator_progress.length > 0 && (
+              <div className="mt-8">
+                <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-blue-600" />
+                  Annotator Progress & Performance
+                </h3>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="bg-slate-50 border-y border-slate-200">
+                        <th className="text-left py-3 px-4 font-semibold text-slate-700">
+                          Annotator
+                        </th>
+                        <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                          Total Assigned
+                        </th>
+                        <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                          Completed
+                        </th>
+                        <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                          Pending
+                        </th>
+                        <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                          Progress
+                        </th>
+                        <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                          Avg Time/Frame
+                        </th>
+                        <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                          Total Boxes
+                        </th>
+                        <th className="text-center py-3 px-4 font-semibold text-slate-700">
+                          Speed (boxes/s)
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {stats.annotator_progress.map((stat) => {
+                        const progressPercent =
+                          stat.total > 0
+                            ? Math.round((stat.completed / stat.total) * 100)
+                            : 0;
+
+                        return (
+                          <tr
+                            key={stat.assigned_to__id}
+                            className="border-b border-slate-100 hover:bg-slate-50"
+                          >
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-2">
+                                <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center">
+                                  <User className="w-4 h-4 text-blue-600" />
+                                </div>
+                                <span className="font-medium text-slate-800">
+                                  {stat.assigned_to__first_name ||
+                                    stat.assigned_to__username}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="text-center py-3 px-4 text-slate-600">
+                              {stat.total}
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              <span className="text-green-600 font-medium">
+                                {stat.completed}
+                              </span>
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              <span className="text-amber-600 font-medium">
+                                {stat.pending}
+                              </span>
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              <div className="flex flex-col items-center gap-1">
+                                <div className="w-full max-w-[100px] bg-slate-200 rounded-full h-2 overflow-hidden">
+                                  <div
+                                    className={`h-full transition-all ${
+                                      progressPercent === 100
+                                        ? "bg-green-500"
+                                        : progressPercent >= 75
+                                        ? "bg-blue-500"
+                                        : progressPercent >= 50
+                                        ? "bg-yellow-500"
+                                        : "bg-orange-500"
+                                    }`}
+                                    style={{ width: `${progressPercent}%` }}
+                                  />
+                                </div>
+                                <span className="text-xs font-medium text-slate-600">
+                                  {progressPercent}%
+                                </span>
+                              </div>
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              {stat.speed?.avg_seconds_per_frame > 0 ? (
+                                <span className="text-slate-700 font-medium">
+                                  {stat.speed.avg_seconds_per_frame}s
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              {stat.speed?.total_boxes_created > 0 ? (
+                                <span className="text-slate-700">
+                                  {stat.speed.total_boxes_created}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">0</span>
+                              )}
+                            </td>
+                            <td className="text-center py-3 px-4">
+                              {stat.speed?.avg_boxes_per_second > 0 ? (
+                                <span className="text-blue-600 font-medium">
+                                  {stat.speed.avg_boxes_per_second.toFixed(2)}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
           {/* Annotator QA Stats */}
           {(hasAdminAccess() || isMLEngineer()) &&
             stats?.quality_stats?.total_issues > 0 && (
