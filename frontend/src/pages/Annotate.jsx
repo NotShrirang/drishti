@@ -41,6 +41,7 @@ export default function Annotate() {
   const {
     currentBatch,
     images,
+    totalImagesCount,
     currentImageIndex,
     currentImage,
     annotations,
@@ -430,7 +431,7 @@ export default function Annotate() {
             {/* Left: Stats Group */}
             <div className="flex items-center gap-2 flex-shrink-0">
               <span className="text-slate-400 font-mono text-xs bg-slate-900/50 px-2 py-1 rounded border border-slate-700/50">
-                {currentImageIndex + 1}/{images.length}
+                {currentImageIndex + 1}/{totalImagesCount || images.length}
               </span>
               <span className="text-blue-400 text-xs font-medium px-2 py-1 rounded bg-blue-500/10 border border-blue-500/20 whitespace-nowrap">
                 {annotations.length} Box{annotations.length !== 1 ? "es" : ""}
@@ -513,7 +514,7 @@ export default function Annotate() {
               </h1>
               <div className="flex items-center gap-2 text-xs">
                 <span className="text-slate-400 font-mono">
-                  {currentImageIndex + 1}/{images.length}
+                  {currentImageIndex + 1}/{totalImagesCount || images.length}
                 </span>
                 <span className="text-slate-500">•</span>
                 <span
@@ -746,7 +747,7 @@ export default function Annotate() {
           </button>
           <button
             onClick={goToNextImage}
-            disabled={currentImageIndex === images.length - 1}
+            disabled={currentImageIndex >= images.length - 1}
             className="absolute right-4 top-1/2 -translate-y-1/2 p-3 bg-black/50 hover:bg-black/70 rounded-full text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
           >
             <ChevronRight className="w-6 h-6" />
@@ -837,7 +838,7 @@ export default function Annotate() {
                       img.status === "completed"
                   ).length
                 }
-                /{images.length})
+                /{totalImagesCount || images.length})
               </h3>
               <button
                 onClick={handleContinueAnnotations}

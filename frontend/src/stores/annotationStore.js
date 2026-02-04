@@ -70,6 +70,7 @@ export const useAnnotationStore = create((set, get) => ({
   // Current batch and images
   currentBatch: null,
   images: [],
+  totalImagesCount: 0, // Total images in batch (from API count)
   currentImageIndex: 0,
   currentImage: null,
 
@@ -131,12 +132,14 @@ export const useAnnotationStore = create((set, get) => ({
       });
 
       const firstPageImages = firstPageRes.data.results;
-      const totalPages = Math.ceil(firstPageRes.data.count / 100);
+      const totalCount = firstPageRes.data.total_count;
+      const totalPages = Math.ceil(totalCount / 100);
 
       // Set initial state with just the first page
       set({
         currentBatch: batchRes.data,
         images: firstPageImages,
+        totalImagesCount: totalCount, // Store total count for display
         classLabels: batchRes.data.class_labels || [],
         currentImageIndex: 0,
         isLoading: false,
@@ -449,27 +452,16 @@ export const useAnnotationStore = create((set, get) => ({
 
   // Navigate to next/previous image
   goToNextImage: async () => {
-    const { images, currentImageIndex, hasUnsavedChanges, autoSave, isNavigating } = get();
+    const { images, currentImageIndex, isNavigating } = get();
 
-    // Prevent concurrent navigation
-    if (isNavigating) {
-      console.log('Navigation blocked: already navigating');
-      return;
-    }
-
+    if (isNavigating) return;
     if (currentImageIndex >= images.length - 1) return;
 
-    // Set flag to prevent concurrent navigation
     set({ isNavigating: true });
 
     try {
-      // Cancel any pending debounced save and save immediately with time tracking
-      get().cancelPendingSave();
-
-      // Save with time tracking when navigating away
-      if (hasUnsavedChanges || autoSave) {
-        await get().saveAnnotations(true); // true = include time tracking
-      }
+      // Flush any pending save immediately (no 500ms debounce wait)
+      await get().flushPendingSave();
 
       const nextImage = images[currentImageIndex + 1];
       await get().loadImage(nextImage.id);
@@ -482,27 +474,15 @@ export const useAnnotationStore = create((set, get) => ({
   },
 
   goToPreviousImage: async () => {
-    const { images, currentImageIndex, hasUnsavedChanges, autoSave, isNavigating } = get();
+    const { images, currentImageIndex, isNavigating } = get();
 
-    // Prevent concurrent navigation
-    if (isNavigating) {
-      console.log('Navigation blocked: already navigating');
-      return;
-    }
-
+    if (isNavigating) return;
     if (currentImageIndex <= 0) return;
 
-    // Set flag to prevent concurrent navigation
     set({ isNavigating: true });
 
     try {
-      // Cancel any pending debounced save and save immediately with time tracking
-      get().cancelPendingSave();
-
-      // Save with time tracking when navigating away
-      if (hasUnsavedChanges || autoSave) {
-        await get().saveAnnotations(true); // true = include time tracking
-      }
+      await get().flushPendingSave();
 
       const prevImage = images[currentImageIndex - 1];
       await get().loadImage(prevImage.id);
@@ -515,27 +495,15 @@ export const useAnnotationStore = create((set, get) => ({
   },
 
   goToImage: async (index) => {
-    const { images, hasUnsavedChanges, autoSave, isNavigating } = get();
+    const { images, isNavigating } = get();
 
-    // Prevent concurrent navigation
-    if (isNavigating) {
-      console.log('Navigation blocked: already navigating');
-      return;
-    }
-
+    if (isNavigating) return;
     if (index < 0 || index >= images.length) return;
 
-    // Set flag to prevent concurrent navigation
     set({ isNavigating: true });
 
     try {
-      // Cancel any pending debounced save and save immediately with time tracking
-      get().cancelPendingSave();
-
-      // Save with time tracking when navigating away
-      if (hasUnsavedChanges || autoSave) {
-        await get().saveAnnotations(true); // true = include time tracking
-      }
+      await get().flushPendingSave();
 
       await get().loadImage(images[index].id);
     } catch (error) {
