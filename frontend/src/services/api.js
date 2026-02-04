@@ -83,7 +83,7 @@ export const batchesAPI = {
     api.post(`/batches/${id}/validate_image_annotations/`, params),
   getValidationSummary: (id) => api.get(`/batches/${id}/validation_summary/`),
   getAnnotatorQAStats: (id) => api.get(`/batches/${id}/annotator_qa_stats/`),
-  getAllImageIds: (id) => api.get(`/batches/${id}/all_image_ids/`),
+  getAllImageIds: (id, params = {}) => api.get(`/batches/${id}/all_image_ids/`, { params }),
   getQualityIssues: (id, params = {}) =>
     api.get(`/batches/${id}/quality_issues/`, { params }),
   getFlaggedImages: (id) => api.get(`/batches/${id}/flagged_images/`),

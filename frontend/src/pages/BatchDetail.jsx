@@ -199,6 +199,39 @@ export default function BatchDetail() {
     }
   }, [activeTab]);
 
+  // Build filter params for API calls
+  const getFilterParams = useCallback(() => {
+    const params = {};
+
+    if (statusFilter !== "all") {
+      params.status = statusFilter;
+    }
+    if (imageFilter !== "all") {
+      params.assignment = imageFilter; // 'assigned' or 'unassigned'
+    }
+    if (annotatorFilter !== "all") {
+      params.assigned_to = annotatorFilter;
+    }
+    if (annotationCountFilter !== "all") {
+      params.annotation_count = annotationCountFilter;
+    }
+    if (classFilter.length > 0) {
+      params.class_ids = classFilter.join(",");
+    }
+    if (qualityFilter !== "all") {
+      params.quality = qualityFilter;
+    }
+
+    return params;
+  }, [
+    statusFilter,
+    imageFilter,
+    annotatorFilter,
+    annotationCountFilter,
+    classFilter,
+    qualityFilter,
+  ]);
+
   const loadImagesInternal = async (page = 1, reset = false) => {
     if (isLoadingMore && !reset) return;
 
@@ -212,13 +245,8 @@ export default function BatchDetail() {
       const params = {
         page,
         page_size: 20,
+        ...getFilterParams(),
       };
-
-      // Add filters
-      if (statusFilter !== "all") {
-        params.status = statusFilter;
-      }
-      // Note: imageFilter (assigned/unassigned) is applied client-side for now
 
       const response = await batchesAPI.getImages(id, params);
 
@@ -240,9 +268,10 @@ export default function BatchDetail() {
   };
 
   useEffect(() => {
-    // Reset pagination when filters change
+    // Reset pagination and selection when filters change
     setCurrentPage(1);
     setImages([]);
+    setSelectedImages([]); // Clear selection when filters change
     loadImagesInternal(1, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -489,9 +518,23 @@ export default function BatchDetail() {
     });
   };
 
-  const selectAllImages = () => {
-    const allImageIds = filteredImages.map((img) => img.id);
-    setSelectedImages(allImageIds);
+  const [isSelectingAll, setIsSelectingAll] = useState(false);
+
+  const selectAllImages = async () => {
+    setIsSelectingAll(true);
+    try {
+      // Fetch all filtered image IDs from the server
+      const params = getFilterParams();
+      const response = await batchesAPI.getAllImageIds(id, params);
+      setSelectedImages(response.data.image_ids);
+    } catch (error) {
+      console.error("Failed to select all images:", error);
+      // Fallback to selecting only loaded images
+      const allImageIds = images.map((img) => img.id);
+      setSelectedImages(allImageIds);
+    } finally {
+      setIsSelectingAll(false);
+    }
   };
 
   const deselectAllImages = () => {
@@ -593,62 +636,9 @@ export default function BatchDetail() {
     return `${(seconds / 3600).toFixed(1)}h`;
   };
 
-  // Filter images (client-side for assigned/unassigned, annotation count, class, and annotator filters)
-  const filteredImages = images.filter((img) => {
-    // Assignment filter
-    if (imageFilter === "assigned" && !img.assigned_to) return false;
-    if (imageFilter === "unassigned" && img.assigned_to) return false;
-
-    // Annotator filter
-    if (annotatorFilter !== "all") {
-      if (img.assigned_to !== parseInt(annotatorFilter)) return false;
-    }
-
-    // Annotation count filter
-    if (annotationCountFilter !== "all") {
-      const count = img.annotation_count || 0;
-      switch (annotationCountFilter) {
-        case "0":
-          if (count !== 0) return false;
-          break;
-        case "1-5":
-          if (count < 1 || count > 5) return false;
-          break;
-        case "6-10":
-          if (count < 6 || count > 10) return false;
-          break;
-        case "11-20":
-          if (count < 11 || count > 20) return false;
-          break;
-        case "21+":
-          if (count < 21) return false;
-          break;
-        default:
-          break;
-      }
-    }
-
-    // Class filter - only show images that have annotations with selected classes
-    if (classFilter.length > 0) {
-      // If image has class_ids array, check if any selected class is present
-      if (img.class_ids && Array.isArray(img.class_ids)) {
-        const hasSelectedClass = classFilter.some((selectedClass) =>
-          img.class_ids.includes(selectedClass)
-        );
-        if (!hasSelectedClass) return false;
-      } else {
-        // If no class_ids data, filter out when class filter is active
-        return false;
-      }
-    }
-
-    // Quality filter
-    if (qualityFilter === "issues" && (img.quality_issues || 0) === 0)
-      return false;
-    if (qualityFilter === "okay" && (img.quality_issues || 0) > 0) return false;
-
-    return true;
-  });
+  // Images are now filtered server-side, so filteredImages is just the loaded images
+  // The total count of filtered images is tracked in totalImagesCount from the API response
+  const filteredImages = images;
 
   // Check if batch is processing (exclude "ready" status)
   const isProcessing =
@@ -1885,7 +1875,7 @@ export default function BatchDetail() {
                   <div className="text-sm text-slate-500">
                     Showing{" "}
                     <span className="font-bold text-slate-900">
-                      {filteredImages.length}
+                      {totalImagesCount}
                     </span>{" "}
                     images
                   </div>
@@ -1939,7 +1929,7 @@ export default function BatchDetail() {
               {/* Active Filter Chips (Desktop/Tablet) */}
               <div className="md:hidden mt-3 flex items-center justify-between">
                 <div className="text-xs font-medium text-slate-500">
-                  Found {filteredImages.length} images
+                  Found {totalImagesCount} images
                 </div>
                 {(imageFilter !== "all" ||
                   statusFilter !== "all" ||
@@ -1971,9 +1961,10 @@ export default function BatchDetail() {
                   <input
                     type="checkbox"
                     checked={
-                      selectedImages.length === filteredImages.length &&
-                      filteredImages.length > 0
+                      selectedImages.length === totalImagesCount &&
+                      totalImagesCount > 0
                     }
+                    disabled={isSelectingAll}
                     onChange={(e) => {
                       if (e.target.checked) {
                         selectAllImages();
@@ -1981,10 +1972,13 @@ export default function BatchDetail() {
                         deselectAllImages();
                       }
                     }}
-                    className="w-4 h-4 text-blue-600 rounded"
+                    className="w-4 h-4 text-blue-600 rounded disabled:opacity-50"
                   />
-                  <span className="text-sm font-medium text-slate-700">
-                    Select All
+                  <span className="text-sm font-medium text-slate-700 flex items-center gap-2">
+                    Select All ({totalImagesCount})
+                    {isSelectingAll && (
+                      <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+                    )}
                   </span>
                 </label>
                 {selectedImages.length > 0 && (

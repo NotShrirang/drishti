@@ -27,7 +27,8 @@ import {
 } from "lucide-react";
 
 export default function Users() {
-  const { isMLEngineer, isSuperAdmin, hasAdminAccess, isDataAdmin } = useAuthStore();
+  const { isMLEngineer, isSuperAdmin, hasAdminAccess, isDataAdmin } =
+    useAuthStore();
   const [users, setUsers] = useState([]);
   const [annotatorStats, setAnnotatorStats] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -234,7 +235,9 @@ export default function Users() {
               </button>
             )}
           </div>
-          <div className="divide-y divide-slate-100">
+
+          {/* Mobile Card View */}
+          <div className="md:hidden divide-y divide-slate-100">
             {annotatorStats.map((stat) => {
               const perf = stat.performance;
               const progressPercent =
@@ -247,9 +250,9 @@ export default function Users() {
                   key={stat.user.id}
                   className="p-4 hover:bg-slate-50 transition-colors"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+                  <div className="flex items-center justify-between gap-4 mb-3">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 bg-emerald-600 rounded-xl flex-shrink-0 flex items-center justify-center text-white font-bold text-lg shadow-sm shadow-emerald-200">
+                      <div className="w-10 h-10 bg-emerald-600 rounded-xl flex-shrink-0 flex items-center justify-center text-white font-bold shadow-sm shadow-emerald-200">
                         {stat.user.username.charAt(0).toUpperCase()}
                       </div>
                       <div className="min-w-0">
@@ -261,23 +264,21 @@ export default function Users() {
                         </p>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 sm:gap-4">
-                      <span className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-700">
-                        <CheckCircle className="w-4 h-4" />
-                        {stat.total_completed}{" "}
-                        <span className="hidden xs:inline">done</span>
+                    <div className="flex items-center gap-2">
+                      <span className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-emerald-100 text-emerald-700">
+                        <CheckCircle className="w-3 h-3" />
+                        {stat.total_completed}
                       </span>
-                      <span className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-amber-100 text-amber-700">
-                        <Clock className="w-4 h-4" />
-                        {stat.pending}{" "}
-                        <span className="hidden xs:inline">pending</span>
+                      <span className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-amber-100 text-amber-700">
+                        <Clock className="w-3 h-3" />
+                        {stat.pending}
                       </span>
                     </div>
                   </div>
 
                   {/* Progress bar */}
-                  <div className="flex items-center gap-3 mb-3">
-                    <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div className="flex items-center gap-3 mb-2">
+                    <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all duration-500 ${
                           progressPercent >= 90
@@ -290,7 +291,7 @@ export default function Users() {
                       />
                     </div>
                     <span
-                      className={`text-sm font-semibold ${
+                      className={`text-xs font-semibold min-w-[32px] text-right ${
                         progressPercent >= 90
                           ? "text-emerald-600"
                           : progressPercent >= 50
@@ -302,97 +303,230 @@ export default function Users() {
                     </span>
                   </div>
 
-                  {/* Performance stats (collapsible) - Admin/ML Engineer only */}
-                  {showPerformanceStats && hasAdminAccess() && perf && (
-                    <div className="mt-3 pt-3 border-t border-slate-100">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-                        <div className="flex items-center gap-3 p-3 bg-blue-50/50 rounded-xl border border-blue-100">
-                          <div className="p-2 bg-blue-100 rounded-lg">
-                            <Timer className="w-4 h-4 text-blue-600" />
-                          </div>
-                          <div>
-                            <p className="text-[10px] uppercase tracking-wide text-blue-600 font-bold mb-0.5">
-                              Per Frame
-                            </p>
-                            <p className="text-sm font-bold text-slate-700">
-                              {formatSpeed(perf.avg_seconds_per_frame)}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3 p-3 bg-violet-50/50 rounded-xl border border-violet-100">
-                          <div className="p-2 bg-violet-100 rounded-lg">
-                            <Box className="w-4 h-4 text-violet-600" />
-                          </div>
-                          <div>
-                            <p className="text-[10px] uppercase tracking-wide text-violet-600 font-bold mb-0.5">
-                              Per Box
-                            </p>
-                            <p className="text-sm font-bold text-slate-700">
-                              {formatSpeed(perf.avg_seconds_per_box)}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3 p-3 bg-emerald-50/50 rounded-xl border border-emerald-100">
-                          <div className="p-2 bg-emerald-100 rounded-lg">
-                            <TrendingUp className="w-4 h-4 text-emerald-600" />
-                          </div>
-                          <div>
-                            <p className="text-[10px] uppercase tracking-wide text-emerald-600 font-bold mb-0.5">
-                              Boxes/min
-                            </p>
-                            <p className="text-sm font-bold text-slate-700">
-                              {perf.avg_boxes_per_second > 0
-                                ? (perf.avg_boxes_per_second * 60).toFixed(1)
-                                : "N/A"}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3 p-3 bg-amber-50/50 rounded-xl border border-amber-100">
-                          <div className="p-2 bg-amber-100 rounded-lg">
-                            <Box className="w-4 h-4 text-amber-600" />
-                          </div>
-                          <div>
-                            <p className="text-[10px] uppercase tracking-wide text-amber-600 font-bold mb-0.5">
-                              Total Boxes
-                            </p>
-                            <p className="text-sm font-bold text-slate-700">
-                              {perf.total_boxes_created || 0}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
-                          <div className="p-2 bg-slate-200 rounded-lg">
-                            <Clock className="w-4 h-4 text-slate-600" />
-                          </div>
-                          <div>
-                            <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold mb-0.5">
-                              Total Time
-                            </p>
-                            <p className="text-sm font-bold text-slate-700">
-                              {formatTime(perf.total_time_spent_seconds)}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
                   {/* Assigned batches */}
                   {stat.batches.length > 0 && (
-                    <div className="flex gap-2 mt-3">
+                    <div className="flex flex-wrap gap-1.5 mt-2">
                       {stat.batches.map((batch) => (
                         <span
                           key={batch.id}
-                          className="px-2.5 py-1 bg-slate-100 rounded-lg text-xs font-medium text-slate-600"
+                          className="px-2 py-0.5 bg-slate-100 rounded text-xs font-medium text-slate-600"
                         >
                           {batch.name}
                         </span>
                       ))}
                     </div>
                   )}
+
+                  {/* Performance stats (collapsible) */}
+                  {showPerformanceStats && hasAdminAccess() && perf && (
+                    <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2">
+                      <div className="p-2 bg-blue-50 rounded-lg">
+                        <p className="text-[10px] uppercase text-blue-600 font-bold">
+                          Per Frame
+                        </p>
+                        <p className="text-sm font-bold text-slate-700">
+                          {formatSpeed(perf.avg_seconds_per_frame)}
+                        </p>
+                      </div>
+                      <div className="p-2 bg-violet-50 rounded-lg">
+                        <p className="text-[10px] uppercase text-violet-600 font-bold">
+                          Per Box
+                        </p>
+                        <p className="text-sm font-bold text-slate-700">
+                          {formatSpeed(perf.avg_seconds_per_box)}
+                        </p>
+                      </div>
+                      <div className="p-2 bg-emerald-50 rounded-lg">
+                        <p className="text-[10px] uppercase text-emerald-600 font-bold">
+                          Boxes/min
+                        </p>
+                        <p className="text-sm font-bold text-slate-700">
+                          {perf.avg_boxes_per_second > 0
+                            ? (perf.avg_boxes_per_second * 60).toFixed(1)
+                            : "N/A"}
+                        </p>
+                      </div>
+                      <div className="p-2 bg-slate-100 rounded-lg">
+                        <p className="text-[10px] uppercase text-slate-500 font-bold">
+                          Total Time
+                        </p>
+                        <p className="text-sm font-bold text-slate-700">
+                          {formatTime(perf.total_time_spent_seconds)}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-slate-50">
+                <tr>
+                  <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
+                    Annotator
+                  </th>
+                  <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
+                    Batches
+                  </th>
+                  <th className="text-center px-4 py-3 text-sm font-medium text-slate-600">
+                    Completed
+                  </th>
+                  <th className="text-center px-4 py-3 text-sm font-medium text-slate-600">
+                    Pending
+                  </th>
+                  <th className="text-left px-4 py-3 text-sm font-medium text-slate-600 min-w-[180px]">
+                    Progress
+                  </th>
+                  {showPerformanceStats && hasAdminAccess() && (
+                    <>
+                      <th className="text-center px-4 py-3 text-sm font-medium text-blue-600 bg-blue-50/50">
+                        Per Frame
+                      </th>
+                      <th className="text-center px-4 py-3 text-sm font-medium text-violet-600 bg-violet-50/50">
+                        Per Box
+                      </th>
+                      <th className="text-center px-4 py-3 text-sm font-medium text-emerald-600 bg-emerald-50/50">
+                        Boxes/min
+                      </th>
+                      <th className="text-center px-4 py-3 text-sm font-medium text-amber-600 bg-amber-50/50">
+                        Total Boxes
+                      </th>
+                      <th className="text-center px-4 py-3 text-sm font-medium text-slate-600 bg-slate-100/50">
+                        Total Time
+                      </th>
+                    </>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {annotatorStats.map((stat) => {
+                  const perf = stat.performance;
+                  const progressPercent =
+                    stat.total_assigned > 0
+                      ? (stat.total_completed / stat.total_assigned) * 100
+                      : 0;
+
+                  return (
+                    <tr
+                      key={stat.user.id}
+                      className="hover:bg-slate-50 transition-colors"
+                    >
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 bg-emerald-600 rounded-lg flex items-center justify-center text-white text-sm font-bold flex-shrink-0 shadow-sm shadow-emerald-200">
+                            {stat.user.username.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-medium text-slate-800 truncate">
+                              {stat.user.first_name || stat.user.username}
+                            </p>
+                            <p className="text-xs text-slate-500 truncate">
+                              @{stat.user.username}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {stat.batches.length > 0 ? (
+                            stat.batches.map((batch) => (
+                              <span
+                                key={batch.id}
+                                className="px-2 py-0.5 bg-slate-100 rounded text-xs font-medium text-slate-600"
+                              >
+                                {batch.name}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-slate-400 text-sm">-</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-700">
+                          <CheckCircle className="w-3.5 h-3.5" />
+                          {stat.total_completed}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm font-medium bg-amber-100 text-amber-700">
+                          <Clock className="w-3.5 h-3.5" />
+                          {stat.pending}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${
+                                progressPercent >= 90
+                                  ? "bg-emerald-500"
+                                  : progressPercent >= 50
+                                  ? "bg-amber-500"
+                                  : "bg-blue-500"
+                              }`}
+                              style={{ width: `${progressPercent}%` }}
+                            />
+                          </div>
+                          <span
+                            className={`text-xs font-semibold min-w-[32px] text-right ${
+                              progressPercent >= 90
+                                ? "text-emerald-600"
+                                : progressPercent >= 50
+                                ? "text-amber-600"
+                                : "text-blue-600"
+                            }`}
+                          >
+                            {Math.round(progressPercent)}%
+                          </span>
+                        </div>
+                      </td>
+                      {showPerformanceStats && hasAdminAccess() && (
+                        <>
+                          <td className="px-4 py-3 text-center bg-blue-50/30">
+                            <span className="text-sm font-medium text-slate-700">
+                              {perf
+                                ? formatSpeed(perf.avg_seconds_per_frame)
+                                : "N/A"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center bg-violet-50/30">
+                            <span className="text-sm font-medium text-slate-700">
+                              {perf
+                                ? formatSpeed(perf.avg_seconds_per_box)
+                                : "N/A"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center bg-emerald-50/30">
+                            <span className="text-sm font-medium text-slate-700">
+                              {perf && perf.avg_boxes_per_second > 0
+                                ? (perf.avg_boxes_per_second * 60).toFixed(1)
+                                : "N/A"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center bg-amber-50/30">
+                            <span className="text-sm font-medium text-slate-700">
+                              {perf ? perf.total_boxes_created || 0 : "0"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center bg-slate-50/50">
+                            <span className="text-sm font-medium text-slate-700">
+                              {perf
+                                ? formatTime(perf.total_time_spent_seconds)
+                                : "0s"}
+                            </span>
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
@@ -500,7 +634,9 @@ export default function Users() {
                   {user.qa_issues_found > 0 && (
                     <div className="flex items-center gap-1 text-xs text-amber-600">
                       <AlertTriangle className="w-3 h-3" />
-                      <span className="font-medium">{user.qa_issues_found} issues</span>
+                      <span className="font-medium">
+                        {user.qa_issues_found} issues
+                      </span>
                     </div>
                   )}
                   <span
@@ -566,8 +702,8 @@ export default function Users() {
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
                       <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm font-bold flex-shrink-0">
-                        {editingUserId === user.id 
-                          ? editingUsername.charAt(0).toUpperCase() 
+                        {editingUserId === user.id
+                          ? editingUsername.charAt(0).toUpperCase()
                           : user.username.charAt(0).toUpperCase()}
                       </div>
                       <div className="flex-1 min-w-0">
@@ -576,7 +712,9 @@ export default function Users() {
                             <input
                               type="text"
                               value={editingUsername}
-                              onChange={(e) => setEditingUsername(e.target.value)}
+                              onChange={(e) =>
+                                setEditingUsername(e.target.value)
+                              }
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") {
                                   handleSaveEdit(user.id);

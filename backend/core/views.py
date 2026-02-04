@@ -1688,9 +1688,70 @@ class BatchViewSet(viewsets.ModelViewSet):
             }
         })
     
+    def _apply_image_filters(self, images, request):
+        """Apply common filters to an image queryset"""
+        # Filter by status
+        status_filter = request.query_params.get('status')
+        if status_filter and status_filter != 'all':
+            images = images.filter(status=status_filter)
+        
+        # Filter by assignment status (assigned/unassigned)
+        assignment_filter = request.query_params.get('assignment')
+        if assignment_filter == 'assigned':
+            images = images.filter(assigned_to__isnull=False)
+        elif assignment_filter == 'unassigned':
+            images = images.filter(assigned_to__isnull=True)
+        
+        # Filter by assigned_to (specific annotator) - for admins filtering
+        assigned_to = request.query_params.get('assigned_to')
+        if assigned_to and assigned_to != 'all' and request.user.role != 'data_annotator':
+            images = images.filter(assigned_to_id=assigned_to)
+        
+        # Filter by annotation count ranges
+        annotation_count_filter = request.query_params.get('annotation_count')
+        if annotation_count_filter and annotation_count_filter != 'all':
+            # Annotate with count
+            images = images.annotate(ann_count=Count('annotations'))
+            if annotation_count_filter == '0':
+                images = images.filter(ann_count=0)
+            elif annotation_count_filter == '1-5':
+                images = images.filter(ann_count__gte=1, ann_count__lte=5)
+            elif annotation_count_filter == '6-10':
+                images = images.filter(ann_count__gte=6, ann_count__lte=10)
+            elif annotation_count_filter == '11-20':
+                images = images.filter(ann_count__gte=11, ann_count__lte=20)
+            elif annotation_count_filter == '21+':
+                images = images.filter(ann_count__gte=21)
+        
+        # Filter by class IDs (images containing annotations of specific classes)
+        class_ids = request.query_params.get('class_ids')
+        if class_ids:
+            class_id_list = [int(cid) for cid in class_ids.split(',') if cid.strip()]
+            if class_id_list:
+                images = images.filter(
+                    annotations__class_label__class_id__in=class_id_list
+                ).distinct()
+        
+        # Filter by quality issues
+        quality_filter = request.query_params.get('quality')
+        if quality_filter and quality_filter != 'all':
+            # Annotate with count of annotations that have quality issues
+            images = images.annotate(
+                quality_issue_count=Count(
+                    'annotations',
+                    filter=~Q(annotations__quality_status__in=['okay', 'unknown'])
+                )
+            )
+            if quality_filter == 'issues':
+                images = images.filter(quality_issue_count__gt=0)
+            elif quality_filter == 'okay':
+                images = images.filter(quality_issue_count=0)
+        
+        return images
+    
     @action(detail=True, methods=['get'])
     def images(self, request, pk=None):
-        """Get images in a batch with pagination"""
+        """Get images in a batch with pagination and filtering"""
         batch = self.get_object()
         # Only show active images with optimized query using select_related
         images = batch.images.filter(is_active=True).select_related(
@@ -1703,15 +1764,8 @@ class BatchViewSet(viewsets.ModelViewSet):
         if request.user.role == 'data_annotator':
             images = images.filter(assigned_to=request.user)
         
-        # Filter by status
-        status_filter = request.query_params.get('status')
-        if status_filter:
-            images = images.filter(status=status_filter)
-        
-        # Filter by assigned_to (for admins filtering)
-        assigned_to = request.query_params.get('assigned_to')
-        if assigned_to and request.user.role != 'data_annotator':
-            images = images.filter(assigned_to_id=assigned_to)
+        # Apply all filters
+        images = self._apply_image_filters(images, request)
         
         # Pagination parameters
         page = int(request.query_params.get('page', 1))
@@ -2140,9 +2194,18 @@ class BatchViewSet(viewsets.ModelViewSet):
     
     @action(detail=True, methods=['get'])
     def all_image_ids(self, request, pk=None):
-        """Get all active image IDs in the batch (for validation purposes)"""
+        """Get all active image IDs in the batch with optional filtering (for selection and validation)"""
         batch = self.get_object()
-        image_ids = list(batch.images.filter(is_active=True).values_list('id', flat=True))
+        images = batch.images.filter(is_active=True).order_by('id')
+        
+        # Data annotators can only see their assigned images
+        if request.user.role == 'data_annotator':
+            images = images.filter(assigned_to=request.user)
+        
+        # Apply all filters (same as images endpoint)
+        images = self._apply_image_filters(images, request)
+        
+        image_ids = list(images.values_list('id', flat=True))
         return Response({
             'image_ids': image_ids,
             'total': len(image_ids)
