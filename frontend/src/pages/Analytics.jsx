@@ -1,0 +1,618 @@
+import { useState, useEffect } from "react";
+import Plot from "react-plotly.js";
+import {
+  BarChart3,
+  TrendingUp,
+  AlertTriangle,
+  CheckCircle,
+  Image,
+  Box,
+  Clock,
+  RefreshCw,
+  Users,
+  Flag,
+} from "lucide-react";
+import { analyticsAPI } from "../services/api";
+
+const TIME_RANGES = [
+  { value: "hour", label: "Last 24 Hours" },
+  { value: "day", label: "Last 7 Days" },
+  { value: "week", label: "Last 4 Weeks" },
+  { value: "month", label: "Last Year" },
+];
+
+export default function Analytics() {
+  const [data, setData] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [timeRange, setTimeRange] = useState("week");
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    loadAnalytics();
+  }, [timeRange]);
+
+  const loadAnalytics = async () => {
+    try {
+      setIsLoading(true);
+      setError(null);
+      const res = await analyticsAPI.get({ range: timeRange });
+      setData(res.data);
+    } catch (err) {
+      console.error("Failed to load analytics:", err);
+      setError(err.response?.data?.error || "Failed to load analytics");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const StatCard = ({ icon: Icon, label, value, subtext, color = "blue" }) => (
+    <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+      <div className="flex items-start justify-between">
+        <div>
+          <p className="text-sm text-slate-500">{label}</p>
+          <p className="text-2xl font-bold mt-1">{value}</p>
+          {subtext && <p className="text-xs text-slate-400 mt-1">{subtext}</p>}
+        </div>
+        <div className={`p-2.5 rounded-lg bg-${color}-500`}>
+          <Icon className="w-5 h-5 text-white" />
+        </div>
+      </div>
+    </div>
+  );
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <div className="w-8 h-8 border-3 border-blue-600/30 border-t-blue-600 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-4">
+        <AlertTriangle className="w-12 h-12 text-red-500" />
+        <p className="text-lg text-slate-600">{error}</p>
+        <button
+          onClick={loadAnalytics}
+          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+        >
+          Try Again
+        </button>
+      </div>
+    );
+  }
+
+  const plotLayout = {
+    autosize: true,
+    margin: { l: 50, r: 30, t: 40, b: 60 },
+    paper_bgcolor: "transparent",
+    plot_bgcolor: "transparent",
+    font: {
+      family: "Inter, system-ui, sans-serif",
+      size: 12,
+      color: "#475569",
+    },
+    xaxis: { gridcolor: "#e2e8f0", linecolor: "#e2e8f0" },
+    yaxis: { gridcolor: "#e2e8f0", linecolor: "#e2e8f0" },
+  };
+
+  const plotConfig = {
+    displayModeBar: false,
+    responsive: true,
+  };
+
+  return (
+    <div className="p-6 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+            <BarChart3 className="w-7 h-7" />
+            Analytics Dashboard
+          </h1>
+          <p className="text-slate-500 mt-1">
+            Comprehensive statistics and insights for ML Engineers
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <select
+            value={timeRange}
+            onChange={(e) => setTimeRange(e.target.value)}
+            className="px-4 py-2 border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            {TIME_RANGES.map((range) => (
+              <option key={range.value} value={range.value}>
+                {range.label}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={loadAnalytics}
+            className="p-2 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+            title="Refresh"
+          >
+            <RefreshCw className="w-5 h-5 text-slate-600" />
+          </button>
+        </div>
+      </div>
+
+      {/* Overview KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          icon={Box}
+          label="Total Annotations"
+          value={data.overview.total_annotations.toLocaleString()}
+          subtext={`+${data.overview.recent_annotations_24h.toLocaleString()} in 24h`}
+          color="purple"
+        />
+        <StatCard
+          icon={Image}
+          label="Images Annotated"
+          value={data.overview.annotated_images.toLocaleString()}
+          subtext={`${data.overview.completion_rate}% of ${data.overview.total_images.toLocaleString()}`}
+          color="blue"
+        />
+        <StatCard
+          icon={CheckCircle}
+          label="Verified Images"
+          value={data.overview.verified_images.toLocaleString()}
+          subtext={`+${data.overview.recent_images_24h.toLocaleString()} in 24h`}
+          color="green"
+        />
+        <StatCard
+          icon={AlertTriangle}
+          label="Quality Issues"
+          value={data.quality.total_issues.toLocaleString()}
+          subtext={`${data.quality.issue_rate}% issue rate`}
+          color="amber"
+        />
+      </div>
+
+      {/* Charts Row 1: Trends */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Annotations Trend */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+            <TrendingUp className="w-5 h-5 text-blue-600" />
+            Annotations Over Time
+          </h3>
+          <Plot
+            data={[
+              {
+                x: data.trends.annotations.map((d) => d.period),
+                y: data.trends.annotations.map((d) => d.count),
+                type: "scatter",
+                mode: "lines+markers",
+                fill: "tozeroy",
+                line: { color: "#3b82f6", width: 2 },
+                marker: { size: 6, color: "#3b82f6" },
+                fillcolor: "rgba(59, 130, 246, 0.1)",
+                name: "Annotations",
+              },
+            ]}
+            layout={{
+              ...plotLayout,
+              title: "",
+              height: 300,
+            }}
+            config={plotConfig}
+            style={{ width: "100%" }}
+          />
+        </div>
+
+        {/* Images Trend */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+            <Image className="w-5 h-5 text-green-600" />
+            Images Completed Over Time
+          </h3>
+          <Plot
+            data={[
+              {
+                x: data.trends.images.map((d) => d.period),
+                y: data.trends.images.map((d) => d.count),
+                type: "bar",
+                marker: {
+                  color: "#22c55e",
+                },
+                name: "Images",
+              },
+            ]}
+            layout={{
+              ...plotLayout,
+              title: "",
+              height: 300,
+            }}
+            config={plotConfig}
+            style={{ width: "100%" }}
+          />
+        </div>
+      </div>
+
+      {/* Annotator Activity Chart - Full Width */}
+      {data.trends.by_annotator && data.trends.by_annotator.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+            <Users className="w-5 h-5 text-purple-600" />
+            Annotator Activity Over Time
+          </h3>
+          <Plot
+            data={data.trends.by_annotator.map((annotator) => ({
+              x: annotator.data.map((d) => d.period),
+              y: annotator.data.map((d) => d.count),
+              type: "scatter",
+              mode: "lines+markers",
+              name: annotator.name,
+              line: { color: annotator.color, width: 2 },
+              marker: { size: 6, color: annotator.color },
+            }))}
+            layout={{
+              ...plotLayout,
+              title: "",
+              height: 350,
+              showlegend: true,
+              legend: {
+                orientation: "h",
+                y: -0.2,
+                x: 0.5,
+                xanchor: "center",
+              },
+            }}
+            config={plotConfig}
+            style={{ width: "100%" }}
+          />
+        </div>
+      )}
+
+      {/* Charts Row 2: Quality & Class Distribution */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Quality Distribution Pie */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5 text-amber-600" />
+            Quality Distribution
+          </h3>
+          <Plot
+            data={[
+              {
+                values: [
+                  data.quality.distribution.okay || 0,
+                  data.quality.distribution.blurry || 0,
+                  data.quality.distribution.pixelated || 0,
+                  data.quality.distribution.small_object || 0,
+                  data.quality.distribution.unknown || 0,
+                ],
+                labels: [
+                  "Okay",
+                  "Blurry",
+                  "Pixelated",
+                  "Small Object",
+                  "Unknown",
+                ],
+                type: "pie",
+                hole: 0.4,
+                marker: {
+                  colors: [
+                    "#22c55e",
+                    "#f59e0b",
+                    "#ef4444",
+                    "#8b5cf6",
+                    "#94a3b8",
+                  ],
+                },
+                textinfo: "percent",
+                textposition: "outside",
+              },
+            ]}
+            layout={{
+              ...plotLayout,
+              height: 280,
+              showlegend: true,
+              legend: { orientation: "h", y: -0.1 },
+            }}
+            config={plotConfig}
+            style={{ width: "100%" }}
+          />
+        </div>
+
+        {/* Class Distribution Bar */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 lg:col-span-2">
+          <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+            <Box className="w-5 h-5 text-purple-600" />
+            Class Distribution (Top 15)
+          </h3>
+          <Plot
+            data={[
+              {
+                x: data.class_distribution.map((d) => d.name),
+                y: data.class_distribution.map((d) => d.count),
+                type: "bar",
+                marker: {
+                  color: data.class_distribution.map((d) => d.color),
+                },
+              },
+            ]}
+            layout={{
+              ...plotLayout,
+              height: 280,
+              xaxis: {
+                ...plotLayout.xaxis,
+                tickangle: -45,
+              },
+            }}
+            config={plotConfig}
+            style={{ width: "100%" }}
+          />
+        </div>
+      </div>
+
+      {/* Charts Row 3: Flagged Images & Batches */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Flagged Images Stats */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+            <Flag className="w-5 h-5 text-red-600" />
+            Flagged Images Trend
+          </h3>
+          <div className="flex gap-6 mb-4">
+            <div className="text-center">
+              <p className="text-2xl font-bold text-red-600">
+                {data.quality.flagged_images}
+              </p>
+              <p className="text-xs text-slate-500">Currently Flagged</p>
+            </div>
+            <div className="text-center">
+              <p className="text-2xl font-bold text-green-600">
+                {data.quality.rectified_images}
+              </p>
+              <p className="text-xs text-slate-500">Rectified</p>
+            </div>
+          </div>
+          <Plot
+            data={[
+              {
+                x: data.trends.flagged.map((d) => d.period),
+                y: data.trends.flagged.map((d) => d.count),
+                type: "scatter",
+                mode: "lines+markers",
+                line: { color: "#ef4444", width: 2 },
+                marker: { size: 6, color: "#ef4444" },
+                name: "Flagged",
+              },
+            ]}
+            layout={{
+              ...plotLayout,
+              title: "",
+              height: 200,
+            }}
+            config={plotConfig}
+            style={{ width: "100%" }}
+          />
+        </div>
+
+        {/* Batch Status */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+            <BarChart3 className="w-5 h-5 text-blue-600" />
+            Batch Status Overview
+          </h3>
+          <div className="grid grid-cols-3 gap-4 mb-4">
+            <div className="text-center p-3 bg-blue-50 rounded-lg">
+              <p className="text-2xl font-bold text-blue-600">
+                {data.batches.by_status.ready || 0}
+              </p>
+              <p className="text-xs text-slate-500">Ready</p>
+            </div>
+            <div className="text-center p-3 bg-amber-50 rounded-lg">
+              <p className="text-2xl font-bold text-amber-600">
+                {data.batches.by_status.in_progress || 0}
+              </p>
+              <p className="text-xs text-slate-500">In Progress</p>
+            </div>
+            <div className="text-center p-3 bg-green-50 rounded-lg">
+              <p className="text-2xl font-bold text-green-600">
+                {data.batches.by_status.completed || 0}
+              </p>
+              <p className="text-xs text-slate-500">Completed</p>
+            </div>
+          </div>
+          {data.batches.active.length > 0 && (
+            <div className="space-y-2 max-h-48 overflow-y-auto">
+              <p className="text-xs text-slate-500 font-medium">
+                Active Batches Progress
+              </p>
+              {data.batches.active.map((batch) => {
+                const progress =
+                  batch.active_images > 0
+                    ? Math.round(
+                        (batch.done_images / batch.active_images) * 100,
+                      )
+                    : 0;
+                return (
+                  <div key={batch.id} className="text-sm">
+                    <div className="flex justify-between text-slate-600 mb-1">
+                      <span className="truncate max-w-[70%]">{batch.name}</span>
+                      <span className="font-medium">{progress}%</span>
+                    </div>
+                    <div className="w-full bg-slate-200 rounded-full h-2">
+                      <div
+                        className="bg-blue-600 h-2 rounded-full transition-all"
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Tables Row: Annotator Performance & QA Stats */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Annotator Performance */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+            <Users className="w-5 h-5 text-blue-600" />
+            Top Annotators by Volume
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200">
+                  <th className="text-left py-2 px-2 text-slate-500 font-medium">
+                    Name
+                  </th>
+                  <th className="text-right py-2 px-2 text-slate-500 font-medium">
+                    Images
+                  </th>
+                  <th className="text-right py-2 px-2 text-slate-500 font-medium">
+                    Boxes
+                  </th>
+                  <th className="text-right py-2 px-2 text-slate-500 font-medium">
+                    Time (h)
+                  </th>
+                  <th className="text-right py-2 px-2 text-slate-500 font-medium">
+                    Avg s/frame
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.annotator_performance.map((annotator, idx) => (
+                  <tr
+                    key={idx}
+                    className="border-b border-slate-100 hover:bg-slate-50"
+                  >
+                    <td className="py-2 px-2 text-slate-700">
+                      {annotator.name}
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-600">
+                      {annotator.images.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-600">
+                      {annotator.boxes.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-600">
+                      {annotator.time_hours}
+                    </td>
+                    <td className="py-2 px-2 text-right">
+                      <span
+                        className={`px-2 py-0.5 rounded text-xs font-medium ${
+                          annotator.avg_speed < 10
+                            ? "bg-green-100 text-green-700"
+                            : annotator.avg_speed < 30
+                              ? "bg-amber-100 text-amber-700"
+                              : "bg-red-100 text-red-700"
+                        }`}
+                      >
+                        {annotator.avg_speed}s
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {data.annotator_performance.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-slate-500">
+                      No annotator data available
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* QA Stats by Annotator */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5 text-amber-600" />
+            QA Issues by Annotator
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200">
+                  <th className="text-left py-2 px-2 text-slate-500 font-medium">
+                    Name
+                  </th>
+                  <th className="text-right py-2 px-2 text-slate-500 font-medium">
+                    Validated
+                  </th>
+                  <th className="text-right py-2 px-2 text-slate-500 font-medium">
+                    Issues
+                  </th>
+                  <th className="text-right py-2 px-2 text-slate-500 font-medium">
+                    Error Rate
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.qa_stats.map((annotator, idx) => (
+                  <tr
+                    key={idx}
+                    className="border-b border-slate-100 hover:bg-slate-50"
+                  >
+                    <td className="py-2 px-2 text-slate-700">
+                      {annotator.name}
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-600">
+                      {annotator.validated.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <span className="text-amber-600">
+                          {annotator.blurry}
+                        </span>
+                        <span className="text-slate-300">/</span>
+                        <span className="text-red-600">
+                          {annotator.pixelated}
+                        </span>
+                        <span className="text-slate-300">/</span>
+                        <span className="text-purple-600">
+                          {annotator.small_object}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-2 px-2 text-right">
+                      <span
+                        className={`px-2 py-0.5 rounded text-xs font-medium ${
+                          annotator.error_rate < 5
+                            ? "bg-green-100 text-green-700"
+                            : annotator.error_rate < 15
+                              ? "bg-amber-100 text-amber-700"
+                              : "bg-red-100 text-red-700"
+                        }`}
+                      >
+                        {annotator.error_rate}%
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {data.qa_stats.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-slate-500">
+                      No QA data available
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-3 text-xs text-slate-400 flex items-center gap-4">
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-amber-500" /> Blurry
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-red-500" /> Pixelated
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-purple-500" /> Small
+              Object
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

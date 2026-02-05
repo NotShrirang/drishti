@@ -11,6 +11,7 @@ import Users from "./pages/Users";
 import MyWork from "./pages/MyWork";
 import Models from "./pages/Models";
 import Profile from "./pages/Profile";
+import Analytics from "./pages/Analytics";
 
 function PrivateRoute({ children, allowedRoles = [] }) {
   const { isAuthenticated, user } = useAuthStore();
@@ -90,6 +91,14 @@ function App() {
                 allowedRoles={["ml_engineer", "data_admin", "super_admin"]}
               >
                 <Users />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/analytics"
+            element={
+              <PrivateRoute allowedRoles={["ml_engineer", "super_admin"]}>
+                <Analytics />
               </PrivateRoute>
             }
           />

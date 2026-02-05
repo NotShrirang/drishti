@@ -13,6 +13,7 @@ import {
   X,
   User,
   ChevronLeft,
+  BarChart3,
 } from "lucide-react";
 
 export default function Layout() {
@@ -39,6 +40,11 @@ export default function Layout() {
   if (hasAdminAccess()) {
     navItems.push({ to: "/models", icon: Brain, label: "Models" });
     navItems.push({ to: "/users", icon: Users, label: "Users" });
+  }
+
+  // Analytics only for ML Engineers and Super Admins
+  if (user?.role === "ml_engineer" || user?.role === "super_admin") {
+    navItems.push({ to: "/analytics", icon: BarChart3, label: "Analytics" });
   }
 
   return (

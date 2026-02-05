@@ -143,5 +143,10 @@ export const yoloModelsAPI = {
     api.post(`/yolo-models/${id}/update_class_names/`, { class_names: classNames }),
 };
 
+// Analytics API (ML Engineers only)
+export const analyticsAPI = {
+  get: (params) => api.get('/analytics/', { params }),
+};
+
 export default api;
 

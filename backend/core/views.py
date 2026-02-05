@@ -3572,3 +3572,276 @@ class YOLOModelViewSet(viewsets.ModelViewSet):
         """Get only active models for dropdown selection"""
         models = YOLOModel.objects.filter(is_active=True)
         return Response(YOLOModelListSerializer(models, many=True).data)
+
+
+# ============== Analytics ==============
+
+class AnalyticsView(APIView):
+    """Analytics endpoints for ML Engineers"""
+    
+    def get(self, request):
+        user = request.user
+        if not user.is_authenticated:
+            return Response({'error': 'Authentication required'}, status=status.HTTP_401_UNAUTHORIZED)
+        
+        if getattr(user, 'role', None) not in ['ml_engineer', 'super_admin']:
+            return Response({'error': 'Only ML Engineers can access analytics'}, status=status.HTTP_403_FORBIDDEN)
+        
+        # Get time range from query params
+        time_range = request.query_params.get('range', 'week')  # hour, day, week, month
+        
+        from django.db.models.functions import TruncHour, TruncDay, TruncWeek, TruncMonth
+        from django.db.models import Sum, Avg
+        
+        # Determine time truncation and filter based on range
+        now = timezone.now()
+        if time_range == 'hour':
+            trunc_func = TruncHour
+            time_filter = now - timedelta(hours=24)
+        elif time_range == 'day':
+            trunc_func = TruncDay
+            time_filter = now - timedelta(days=7)
+        elif time_range == 'week':
+            trunc_func = TruncDay
+            time_filter = now - timedelta(weeks=4)
+        else:  # month
+            trunc_func = TruncWeek
+            time_filter = now - timedelta(days=365)
+        
+        # === Annotation Trends ===
+        # Annotations created over time (boxes created)
+        annotation_trend = Annotation.objects.filter(
+            created_at__gte=time_filter
+        ).annotate(
+            period=trunc_func('created_at')
+        ).values('period').annotate(
+            count=Count('id')
+        ).order_by('period')
+        
+        # Images annotated over time
+        image_trend = Image.objects.filter(
+            annotated_at__gte=time_filter,
+            annotated_at__isnull=False
+        ).annotate(
+            period=trunc_func('annotated_at')
+        ).values('period').annotate(
+            count=Count('id')
+        ).order_by('period')
+        
+        # === Overall Stats ===
+        total_annotations = Annotation.objects.count()
+        total_images = Image.objects.filter(is_active=True).count()
+        annotated_images = Image.objects.filter(
+            is_active=True,
+            status__in=['annotated', 'verified', 'completed']
+        ).count()
+        verified_images = Image.objects.filter(
+            is_active=True,
+            status__in=['verified', 'completed']
+        ).count()
+        
+        # === Quality Stats ===
+        quality_distribution = Annotation.objects.values('quality_status').annotate(
+            count=Count('id')
+        )
+        quality_dict = {item['quality_status']: item['count'] for item in quality_distribution}
+        
+        total_quality_issues = (
+            quality_dict.get('blurry', 0) + 
+            quality_dict.get('pixelated', 0) + 
+            quality_dict.get('small_object', 0)
+        )
+        
+        # === Flagged Images Stats ===
+        flagged_images = Image.objects.filter(
+            is_active=True,
+            verification_status='flagged'
+        ).count()
+        rectified_images = Image.objects.filter(
+            is_active=True,
+            verification_status='rectified'
+        ).count()
+        
+        # Flagged images trend
+        flagged_trend = Image.objects.filter(
+            flagged_at__gte=time_filter,
+            flagged_at__isnull=False
+        ).annotate(
+            period=trunc_func('flagged_at')
+        ).values('period').annotate(
+            count=Count('id')
+        ).order_by('period')
+        
+        # === Per-Annotator Trend (Images completed over time by annotator) ===
+        annotator_trend_raw = Image.objects.filter(
+            annotated_at__gte=time_filter,
+            annotated_at__isnull=False,
+            annotated_by__isnull=False
+        ).annotate(
+            period=trunc_func('annotated_at')
+        ).values(
+            'period', 
+            'annotated_by__id', 
+            'annotated_by__username',
+            'annotated_by__first_name',
+            'annotated_by__last_name'
+        ).annotate(
+            count=Count('id')
+        ).order_by('period', 'annotated_by__id')
+        
+        # Group by annotator for frontend
+        annotator_trends = {}
+        annotator_colors = [
+            '#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6',
+            '#ec4899', '#06b6d4', '#84cc16', '#f97316', '#6366f1'
+        ]
+        color_idx = 0
+        for item in annotator_trend_raw:
+            annotator_id = item['annotated_by__id']
+            if annotator_id not in annotator_trends:
+                name = f"{item['annotated_by__first_name'] or ''} {item['annotated_by__last_name'] or ''}".strip()
+                if not name:
+                    name = item['annotated_by__username']
+                annotator_trends[annotator_id] = {
+                    'name': name,
+                    'color': annotator_colors[color_idx % len(annotator_colors)],
+                    'data': []
+                }
+                color_idx += 1
+            annotator_trends[annotator_id]['data'].append({
+                'period': item['period'].isoformat(),
+                'count': item['count']
+            })
+        
+        # === Class Distribution ===
+        class_distribution = Annotation.objects.values(
+            'class_label__name', 'class_label__color'
+        ).annotate(
+            count=Count('id')
+        ).order_by('-count')[:15]
+        
+        # === Annotator Performance ===
+        annotator_stats = AnnotatorStats.objects.filter(
+            batch__isnull=False
+        ).values(
+            'annotator__username', 'annotator__first_name', 'annotator__last_name'
+        ).annotate(
+            total_images=Sum('total_images_annotated'),
+            total_boxes=Sum('total_boxes_created'),
+            total_time=Sum('total_time_spent_seconds'),
+            avg_speed=Avg('avg_seconds_per_frame')
+        ).order_by('-total_images')[:10]
+        
+        # === Batch Stats ===
+        batch_stats = Batch.objects.filter(
+            status__in=['ready', 'in_progress', 'completed']
+        ).values('status').annotate(
+            count=Count('id')
+        )
+        batch_dict = {item['status']: item['count'] for item in batch_stats}
+        
+        # Active batches with progress
+        active_batches = Batch.objects.filter(
+            status__in=['ready', 'in_progress']
+        ).annotate(
+            active_images=Count('images', filter=Q(images__is_active=True)),
+            done_images=Count('images', filter=Q(
+                images__is_active=True,
+                images__status__in=['annotated', 'verified', 'completed']
+            ))
+        ).values('id', 'name', 'active_images', 'done_images')[:10]
+        
+        # === QA Issues by Annotator ===
+        qa_by_annotator = User.objects.filter(
+            role='data_annotator',
+            qa_annotations_validated__gt=0
+        ).values(
+            'username', 'first_name', 'last_name',
+            'qa_annotations_validated', 'qa_issues_found',
+            'qa_blurry_count', 'qa_pixelated_count', 'qa_small_object_count'
+        ).order_by('-qa_issues_found')[:10]
+        
+        # Calculate error rates
+        qa_stats = []
+        for user_data in qa_by_annotator:
+            validated = user_data['qa_annotations_validated']
+            issues = user_data['qa_issues_found']
+            error_rate = round((issues / validated) * 100, 2) if validated > 0 else 0
+            qa_stats.append({
+                'username': user_data['username'],
+                'name': f"{user_data['first_name'] or ''} {user_data['last_name'] or ''}".strip() or user_data['username'],
+                'validated': validated,
+                'issues': issues,
+                'error_rate': error_rate,
+                'blurry': user_data['qa_blurry_count'],
+                'pixelated': user_data['qa_pixelated_count'],
+                'small_object': user_data['qa_small_object_count'],
+            })
+        
+        # === Recent Activity ===
+        recent_annotations = Annotation.objects.filter(
+            created_at__gte=now - timedelta(hours=24)
+        ).count()
+        
+        recent_images_done = Image.objects.filter(
+            annotated_at__gte=now - timedelta(hours=24),
+            annotated_at__isnull=False
+        ).count()
+        
+        return Response({
+            'time_range': time_range,
+            'overview': {
+                'total_annotations': total_annotations,
+                'total_images': total_images,
+                'annotated_images': annotated_images,
+                'verified_images': verified_images,
+                'completion_rate': round(annotated_images / total_images * 100, 1) if total_images > 0 else 0,
+                'recent_annotations_24h': recent_annotations,
+                'recent_images_24h': recent_images_done,
+            },
+            'quality': {
+                'distribution': quality_dict,
+                'total_issues': total_quality_issues,
+                'issue_rate': round(total_quality_issues / total_annotations * 100, 2) if total_annotations > 0 else 0,
+                'flagged_images': flagged_images,
+                'rectified_images': rectified_images,
+            },
+            'trends': {
+                'annotations': [
+                    {'period': item['period'].isoformat(), 'count': item['count']}
+                    for item in annotation_trend
+                ],
+                'images': [
+                    {'period': item['period'].isoformat(), 'count': item['count']}
+                    for item in image_trend
+                ],
+                'flagged': [
+                    {'period': item['period'].isoformat(), 'count': item['count']}
+                    for item in flagged_trend
+                ],
+                'by_annotator': list(annotator_trends.values()),
+            },
+            'class_distribution': [
+                {
+                    'name': item['class_label__name'] or 'Unknown',
+                    'color': item['class_label__color'] or '#888888',
+                    'count': item['count']
+                }
+                for item in class_distribution
+            ],
+            'annotator_performance': [
+                {
+                    'name': f"{item['annotator__first_name'] or ''} {item['annotator__last_name'] or ''}".strip() or item['annotator__username'],
+                    'images': item['total_images'] or 0,
+                    'boxes': item['total_boxes'] or 0,
+                    'time_hours': round((item['total_time'] or 0) / 3600, 1),
+                    'avg_speed': round(item['avg_speed'] or 0, 1),
+                }
+                for item in annotator_stats
+            ],
+            'qa_stats': qa_stats,
+            'batches': {
+                'by_status': batch_dict,
+                'active': list(active_batches),
+            },
+        })
