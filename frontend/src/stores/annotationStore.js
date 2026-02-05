@@ -703,10 +703,15 @@ export const useAnnotationStore = create((set, get) => ({
         height: ann.height,
       }));
 
+      // Only set status to 'annotated' if not already verified/completed
+      // Verified images should stay verified unless explicitly changed
+      const currentStatus = currentImage.status;
+      const preserveStatus = currentStatus === 'verified' || currentStatus === 'completed';
+
       const requestData = {
         image_id: currentImage.id,
         annotations: annotationData,
-        status: 'annotated',
+        status: preserveStatus ? currentStatus : 'annotated',
       };
 
       // Only include time_spent_seconds if we're tracking time
@@ -727,10 +732,11 @@ export const useAnnotationStore = create((set, get) => ({
         saveRetryCount: 0,
       });
 
-      // Update image status in list
+      // Update image status in list (preserve verified/completed status)
+      const statusToSet = preserveStatus ? currentStatus : 'annotated';
       set((state) => ({
         images: state.images.map((img) =>
-          img.id === currentImage.id ? { ...img, status: 'annotated' } : img
+          img.id === currentImage.id ? { ...img, status: statusToSet } : img
         ),
       }));
 

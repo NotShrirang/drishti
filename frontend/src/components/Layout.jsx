@@ -12,6 +12,7 @@ import {
   Menu,
   X,
   User,
+  ChevronLeft,
 } from "lucide-react";
 
 export default function Layout() {
@@ -19,6 +20,7 @@ export default function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
   // Check if we are on the annotation page
   const isAnnotatePage = location.pathname.startsWith("/annotate/");
@@ -76,25 +78,44 @@ export default function Layout() {
       {/* Sidebar */}
       <aside
         className={`
-        fixed md:relative top-16 md:top-0 bottom-0 left-0 w-64 md:w-56 bg-slate-900 text-white flex flex-col z-30 transition-transform duration-300 ease-in-out
+        fixed md:relative top-16 md:top-0 bottom-0 left-0 bg-slate-900 text-white flex flex-col z-30 transition-all duration-300 ease-in-out
         ${
           isSidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         }
+        ${isSidebarCollapsed ? "md:w-16 w-64" : "md:w-56 w-64"}
       `}
       >
         {/* Logo (Desktop only) */}
-        <div className="hidden md:block p-4 border-b border-slate-700">
-          <div className="flex items-center gap-2">
-            <img
-              src="/Drishti_logo.png"
-              alt="Drishti Logo"
-              className="w-8 h-8"
-            />
-            <div>
-              <h1 className="text-xl font-bold">Drishti</h1>
-              <p className="text-xs text-slate-400">YOLO Annotation Tool</p>
-            </div>
-          </div>
+        <div className="hidden md:flex p-4 border-b border-slate-700 items-center gap-3">
+          {!isSidebarCollapsed ? (
+            <>
+              <button
+                onClick={() => setIsSidebarCollapsed(true)}
+                className="p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-white transition-colors flex-shrink-0"
+                title="Collapse sidebar"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <div className="flex items-center gap-2">
+                <img
+                  src="/Drishti_logo.png"
+                  alt="Drishti Logo"
+                  className="w-8 h-8"
+                />
+                <div>
+                  <h1 className="text-xl font-bold">Drishti</h1>
+                </div>
+              </div>
+            </>
+          ) : (
+            <button
+              onClick={() => setIsSidebarCollapsed(false)}
+              className="w-full flex justify-center p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-white transition-colors"
+              title="Expand sidebar"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
         {/* Navigation */}
@@ -110,11 +131,12 @@ export default function Layout() {
                       isActive
                         ? "bg-blue-600 text-white"
                         : "text-slate-300 hover:bg-slate-800"
-                    }`
+                    } ${isSidebarCollapsed ? "justify-center" : ""}`
                   }
+                  title={isSidebarCollapsed ? item.label : ""}
                 >
                   <item.icon className="w-5 h-5" />
-                  <span>{item.label}</span>
+                  {!isSidebarCollapsed && <span>{item.label}</span>}
                 </NavLink>
               </li>
             ))}
@@ -123,7 +145,6 @@ export default function Layout() {
 
         {/* User info */}
         <div className="p-3 border-t border-slate-700">
-          <div className="px-3 py-2 mb-2"></div>
           <NavLink
             to="/profile"
             onClick={() => setIsSidebarOpen(false)}
@@ -132,20 +153,26 @@ export default function Layout() {
                 isActive
                   ? "bg-blue-600 text-white"
                   : "text-slate-300 hover:bg-slate-800"
-              }`
+              } ${isSidebarCollapsed ? "justify-center" : ""}`
             }
+            title={isSidebarCollapsed ? user?.first_name || user?.username : ""}
           >
             <User className="w-5 h-5" />
-            <p className="font-medium text-sm text-ellipsis overflow-hidden whitespace-nowrap">
-              {user?.first_name || user?.username} {user?.last_name || ""}
-            </p>
+            {!isSidebarCollapsed && (
+              <p className="font-medium text-sm text-ellipsis overflow-hidden whitespace-nowrap">
+                {user?.first_name || user?.username} {user?.last_name || ""}
+              </p>
+            )}
           </NavLink>
           <button
             onClick={handleLogout}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800 transition-colors"
+            className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800 transition-colors ${
+              isSidebarCollapsed ? "justify-center" : ""
+            }`}
+            title={isSidebarCollapsed ? "Logout" : ""}
           >
             <LogOut className="w-5 h-5" />
-            <span>Logout</span>
+            {!isSidebarCollapsed && <span>Logout</span>}
           </button>
         </div>
       </aside>

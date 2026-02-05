@@ -31,6 +31,7 @@ import {
   Edit2,
   Undo,
   Redo,
+  User,
 } from "lucide-react";
 
 export default function Annotate() {
@@ -86,6 +87,7 @@ export default function Annotate() {
   const [showFlagModal, setShowFlagModal] = useState(false);
   const [flagReason, setFlagReason] = useState("");
   const [isVerifying, setIsVerifying] = useState(false);
+  const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
 
   // Refs for scrolling to selected image in sidebar
   const imageListRef = useRef(null);
@@ -607,6 +609,16 @@ export default function Annotate() {
                   </span>
                 </div>
               )}
+            {/* Assigned to badge - visible for admins/ML engineers */}
+            {hasAdminAccess() && currentImage?.assigned_to_name && (
+              <div
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-slate-700/50 text-slate-300 border border-slate-600/50"
+                title={`Assigned to ${currentImage.assigned_to_name}`}
+              >
+                <User className="w-3 h-3" />
+                <span>{currentImage.assigned_to_name}</span>
+              </div>
+            )}
           </div>
 
           {/* Right: Actions */}
@@ -820,11 +832,16 @@ export default function Annotate() {
         )}
         <div
           className={`
-          fixed md:relative inset-y-0 right-0 w-72 bg-slate-800 border-l border-slate-700 flex flex-col z-40 transition-transform duration-300 ease-in-out
+          fixed md:relative inset-y-0 right-0 bg-slate-800 border-l border-slate-700 flex flex-col z-40 transition-all duration-300 ease-in-out
           ${
             showMobileSettings
               ? "translate-x-0"
               : "translate-x-full md:translate-x-0"
+          }
+          ${
+            isRightSidebarCollapsed
+              ? "md:w-10 w-72 overflow-hidden"
+              : "md:w-72 w-72"
           }
         `}
         >
@@ -839,8 +856,33 @@ export default function Annotate() {
             </button>
           </div>
 
+          {/* Desktop Collapse Button */}
+          <div
+            className={`hidden md:flex border-b border-slate-700 ${isRightSidebarCollapsed ? "p-1 justify-center" : "p-2 justify-end"}`}
+          >
+            <button
+              onClick={() =>
+                setIsRightSidebarCollapsed(!isRightSidebarCollapsed)
+              }
+              className="p-2 hover:bg-slate-700 rounded text-slate-400 hover:text-white transition-colors"
+              title={
+                isRightSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
+              }
+            >
+              {isRightSidebarCollapsed ? (
+                <ChevronLeft className="w-5 h-5" />
+              ) : (
+                <ChevronRight className="w-5 h-5" />
+              )}
+            </button>
+          </div>
+
           {/* Mobile Operations Row: Visibility & Clear All */}
-          <div className="md:hidden p-4 border-b border-slate-700 grid grid-cols-3 gap-2">
+          <div
+            className={`p-4 border-b border-slate-700 grid grid-cols-3 gap-2 ${
+              isRightSidebarCollapsed ? "hidden" : "md:hidden"
+            }`}
+          >
             <button
               onClick={() => (showBoxes || showLabels ? hideAll() : showAll())}
               className={`flex items-center justify-center gap-2 p-2 rounded-lg transition-colors text-sm ${
@@ -882,7 +924,11 @@ export default function Annotate() {
           </div>
 
           {/* Image List - Primary Focus */}
-          <div className="flex-1 overflow-hidden flex flex-col border-b border-slate-700">
+          <div
+            className={`flex-1 overflow-hidden flex flex-col border-b border-slate-700 ${
+              isRightSidebarCollapsed ? "hidden" : ""
+            }`}
+          >
             <div className="p-3 bg-slate-700/30 flex items-center justify-between flex-shrink-0">
               <h3 className="text-white font-semibold text-sm">
                 Images (
@@ -998,7 +1044,11 @@ export default function Annotate() {
           </div>
 
           {/* Annotations List - Collapsible */}
-          <div className="border-b border-slate-700">
+          <div
+            className={`border-b border-slate-700 ${
+              isRightSidebarCollapsed ? "hidden" : ""
+            }`}
+          >
             <button
               onClick={() => setIsBoxesPanelExpanded(!isBoxesPanelExpanded)}
               className="w-full flex items-center justify-between p-3 hover:bg-slate-700/50 transition-colors"
@@ -1090,7 +1140,9 @@ export default function Annotate() {
           </div>
 
           {/* Tools & Filters - Compact */}
-          <div className="border-b border-slate-700">
+          <div
+            className={`border-b border-slate-700 ${isRightSidebarCollapsed ? "hidden" : ""}`}
+          >
             <div className="p-3 space-y-3">
               {/* Auto Save (Mobile Only) */}
               <label className="md:hidden flex items-center gap-2 text-sm text-slate-400 cursor-pointer">
@@ -1134,7 +1186,9 @@ export default function Annotate() {
           </div>
 
           {/* Keyboard Shortcuts - Desktop Only, Collapsible */}
-          <div className="hidden md:block">
+          <div
+            className={`hidden md:block ${isRightSidebarCollapsed ? "md:hidden" : ""}`}
+          >
             <button
               onClick={() =>
                 setIsShortcutsPanelExpanded(!isShortcutsPanelExpanded)
@@ -1320,6 +1374,10 @@ function AnnotationCanvas({
   // Interaction state
   const [mode, setMode] = useState("idle"); // idle, drawing, dragging, resizing, panning
   const [interactionData, setInteractionData] = useState(null);
+
+  // Crosshair state
+  const [mousePos, setMousePos] = useState(null);
+  const [showCrosshair, setShowCrosshair] = useState(false);
 
   // Click/drag detection
   const [clickStartPos, setClickStartPos] = useState(null);
@@ -1648,6 +1706,10 @@ function AnnotationCanvas({
     if (!containerRef.current) return;
     const pos = getMousePos(e);
 
+    // Update mouse position for crosshair
+    setMousePos(pos);
+    setShowCrosshair(true);
+
     // Check if we should transition from waiting to a specific mode
     if (clickStartPos && mode === "idle") {
       const dx = pos.x - clickStartPos.pos.x;
@@ -1774,7 +1836,13 @@ function AnnotationCanvas({
     }
   };
 
-  const handleMouseUp = () => {
+  const handleMouseUp = (e) => {
+    // Hide crosshair when mouse leaves
+    if (e && e.type === "mouseleave") {
+      setShowCrosshair(false);
+      setMousePos(null);
+    }
+
     // If we have a clickStartPos and didn't enter any mode, it's a click without drag
     if (clickStartPos && mode === "idle") {
       if (clickStartPos.hitAnn) {
@@ -1849,6 +1917,33 @@ function AnnotationCanvas({
   };
 
   // ========== Render helpers ==========
+  const renderCrosshair = () => {
+    if (!showCrosshair || !mousePos || mode === "panning") return null;
+
+    return (
+      <>
+        {/* Vertical line */}
+        <div
+          className="absolute top-0 bottom-0 w-0.5 bg-black pointer-events-none z-50"
+          style={{ left: mousePos.x }}
+        />
+        {/* Horizontal line */}
+        <div
+          className="absolute left-0 right-0 h-0.5 bg-black pointer-events-none z-50"
+          style={{ top: mousePos.y }}
+        />
+        {/* Center dot */}
+        <div
+          className="absolute w-1.5 h-1.5 bg-black rounded-full pointer-events-none z-50"
+          style={{
+            left: mousePos.x - 3,
+            top: mousePos.y - 3,
+          }}
+        />
+      </>
+    );
+  };
+
   const renderDrawingBox = () => {
     if (mode !== "drawing" || !interactionData) return null;
 
@@ -1897,10 +1992,14 @@ function AnnotationCanvas({
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
+      onMouseEnter={() => setShowCrosshair(true)}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
+      {/* Crosshair */}
+      {renderCrosshair()}
+
       {/* Image + Annotations Wrapper - single container for perfect alignment */}
       {imageUrl && displayWidth > 0 && displayHeight > 0 && (
         <div
