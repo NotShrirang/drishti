@@ -1550,8 +1550,10 @@ function AnnotationCanvas({
 
   // Hit test for clicking on annotations
   const hitTestAnnotation = (screenX, screenY) => {
-    // Check in reverse order (top-most first)
-    for (let i = annotations.length - 1; i >= 0; i--) {
+    // Find all annotations that contain the click point
+    const hitAnnotations = [];
+
+    for (let i = 0; i < annotations.length; i++) {
       const ann = annotations[i];
       const box = getBoxScreen(ann);
       if (
@@ -1560,9 +1562,16 @@ function AnnotationCanvas({
         screenY >= box.top &&
         screenY <= box.top + box.height
       ) {
-        return ann;
+        hitAnnotations.push({ ann, area: box.width * box.height });
       }
     }
+
+    // If multiple boxes overlap, return the smallest one (most specific)
+    if (hitAnnotations.length > 0) {
+      hitAnnotations.sort((a, b) => a.area - b.area);
+      return hitAnnotations[0].ann;
+    }
+
     return null;
   };
 
