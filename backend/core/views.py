@@ -286,6 +286,16 @@ class UserViewSet(viewsets.ModelViewSet):
                 status__in=['annotated', 'verified', 'completed']
             ).count()
             
+            # Count verified images separately
+            verified = assigned_images.filter(
+                status__in=['verified', 'completed']
+            ).count()
+            
+            # Count only annotated (not yet verified)
+            annotated_only = assigned_images.filter(
+                status='annotated'
+            ).count()
+            
             # Get batch info
             batches = Batch.objects.filter(
                 images__assigned_to=annotator
@@ -318,6 +328,8 @@ class UserViewSet(viewsets.ModelViewSet):
                 'user': UserSerializer(annotator).data,
                 'total_assigned': assigned_images.count(),
                 'total_completed': completed,
+                'annotated': annotated_only,
+                'verified': verified,
                 'pending': assigned_images.count() - completed,
                 'batches': list(batches),
                 'performance': performance
@@ -1812,6 +1824,8 @@ class BatchViewSet(viewsets.ModelViewSet):
             ).annotate(
                 total=Count('id'),
                 completed=Count('id', filter=Q(status__in=['annotated', 'verified', 'completed'])),
+                annotated=Count('id', filter=Q(status='annotated')),
+                verified=Count('id', filter=Q(status__in=['verified', 'completed'])),
                 pending=Count('id', filter=Q(status__in=['inferred', 'being_annotated']))
             )
             

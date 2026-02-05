@@ -110,9 +110,19 @@ export const useAnnotationStore = create((set, get) => ({
     // Prevent concurrent batch loads
     const { isLoading, currentBatch } = get();
 
-    // If already loading or if the same batch is already loaded, skip
-    if (isLoading || (currentBatch && currentBatch.id === parseInt(batchId))) {
-      console.log('Batch load skipped: already loading or loaded');
+    // If the same batch is already loaded, just navigate to the specific image if provided
+    if (currentBatch && currentBatch.id === parseInt(batchId)) {
+      console.log('Batch already loaded');
+      if (startImageId) {
+        console.log('Navigating to specific image:', startImageId);
+        await get().loadImage(startImageId);
+      }
+      return;
+    }
+
+    // If already loading, skip
+    if (isLoading) {
+      console.log('Batch load skipped: already loading');
       return;
     }
 

@@ -265,9 +265,13 @@ export default function Users() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
+                      <span className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-blue-100 text-blue-700">
+                        <PencilLine className="w-3 h-3" />
+                        {stat.annotated || 0}
+                      </span>
                       <span className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-emerald-100 text-emerald-700">
                         <CheckCircle className="w-3 h-3" />
-                        {stat.total_completed}
+                        {stat.verified || 0}
                       </span>
                       <span className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-amber-100 text-amber-700">
                         <Clock className="w-3 h-3" />
@@ -284,8 +288,8 @@ export default function Users() {
                           progressPercent >= 90
                             ? "bg-emerald-500"
                             : progressPercent >= 50
-                            ? "bg-amber-500"
-                            : "bg-blue-500"
+                              ? "bg-amber-500"
+                              : "bg-blue-500"
                         }`}
                         style={{ width: `${progressPercent}%` }}
                       />
@@ -295,8 +299,8 @@ export default function Users() {
                         progressPercent >= 90
                           ? "text-emerald-600"
                           : progressPercent >= 50
-                          ? "text-amber-600"
-                          : "text-blue-600"
+                            ? "text-amber-600"
+                            : "text-blue-600"
                       }`}
                     >
                       {Math.round(progressPercent)}%
@@ -373,7 +377,10 @@ export default function Users() {
                     Batches
                   </th>
                   <th className="text-center px-4 py-3 text-sm font-medium text-slate-600">
-                    Completed
+                    Annotated
+                  </th>
+                  <th className="text-center px-4 py-3 text-sm font-medium text-slate-600">
+                    Verified
                   </th>
                   <th className="text-center px-4 py-3 text-sm font-medium text-slate-600">
                     Pending
@@ -447,9 +454,15 @@ export default function Users() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-center">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm font-medium bg-blue-100 text-blue-700">
+                          <PencilLine className="w-3.5 h-3.5" />
+                          {stat.annotated || 0}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-center">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-700">
                           <CheckCircle className="w-3.5 h-3.5" />
-                          {stat.total_completed}
+                          {stat.verified || 0}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-center">
@@ -466,8 +479,8 @@ export default function Users() {
                                 progressPercent >= 90
                                   ? "bg-emerald-500"
                                   : progressPercent >= 50
-                                  ? "bg-amber-500"
-                                  : "bg-blue-500"
+                                    ? "bg-amber-500"
+                                    : "bg-blue-500"
                               }`}
                               style={{ width: `${progressPercent}%` }}
                             />
@@ -477,8 +490,8 @@ export default function Users() {
                               progressPercent >= 90
                                 ? "text-emerald-600"
                                 : progressPercent >= 50
-                                ? "text-amber-600"
-                                : "text-blue-600"
+                                  ? "text-amber-600"
+                                  : "text-blue-600"
                             }`}
                           >
                             {Math.round(progressPercent)}%
@@ -602,7 +615,7 @@ export default function Users() {
                       </p>
                       <span
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${getRoleBadge(
-                          user.role
+                          user.role,
                         )}`}
                       >
                         {getRoleIcon(user.role)}
@@ -644,10 +657,10 @@ export default function Users() {
                       user.qa_error_rate === 0
                         ? "bg-emerald-100 text-emerald-700"
                         : user.qa_error_rate < 5
-                        ? "bg-yellow-100 text-yellow-700"
-                        : user.qa_error_rate < 15
-                        ? "bg-orange-100 text-orange-700"
-                        : "bg-red-100 text-red-700"
+                          ? "bg-yellow-100 text-yellow-700"
+                          : user.qa_error_rate < 15
+                            ? "bg-orange-100 text-orange-700"
+                            : "bg-red-100 text-red-700"
                     }`}
                   >
                     {user.qa_error_rate}% error
@@ -768,7 +781,7 @@ export default function Users() {
                   <td className="px-4 py-3">
                     <span
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${getRoleBadge(
-                        user.role
+                        user.role,
                       )}`}
                     >
                       {getRoleIcon(user.role)}
@@ -800,10 +813,10 @@ export default function Users() {
                           user.qa_error_rate === 0
                             ? "bg-emerald-100 text-emerald-700"
                             : user.qa_error_rate < 5
-                            ? "bg-yellow-100 text-yellow-700"
-                            : user.qa_error_rate < 15
-                            ? "bg-orange-100 text-orange-700"
-                            : "bg-red-100 text-red-700"
+                              ? "bg-yellow-100 text-yellow-700"
+                              : user.qa_error_rate < 15
+                                ? "bg-orange-100 text-orange-700"
+                                : "bg-red-100 text-red-700"
                         }`}
                       >
                         {user.qa_error_rate}%
@@ -868,7 +881,7 @@ function CreateUserModal({ onClose, onSuccess }) {
       setError(
         err.response?.data?.username?.[0] ||
           err.response?.data?.error ||
-          "Failed to create user"
+          "Failed to create user",
       );
     } finally {
       setIsLoading(false);

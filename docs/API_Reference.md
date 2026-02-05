@@ -265,12 +265,18 @@ Get all data annotators with their stats and performance metrics.
 ```json
 [
   {
-    "id": 1,
-    "username": "string",
-    "first_name": "string",
-    "last_name": "string",
-    "assigned_images": 10,
-    "completed": 5,
+    "user": {
+      "id": 1,
+      "username": "string",
+      "first_name": "string",
+      "last_name": "string",
+      "email": "string"
+    },
+    "total_assigned": 100,
+    "total_completed": 75,
+    "annotated": 15,
+    "verified": 60,
+    "pending": 25,
     "batches": [
       {
         "id": 1,
@@ -555,8 +561,11 @@ Get batch statistics with annotator performance metrics.
     {
       "assigned_to__id": 2,
       "assigned_to__username": "string",
+      "assigned_to__first_name": "string",
       "total": 50,
       "completed": 30,
+      "annotated": 10,
+      "verified": 20,
       "pending": 20,
       "speed": {
         "avg_seconds_per_frame": 12.5,
@@ -1559,7 +1568,6 @@ All endpoints may return the following error responses:
 3. **Filtering**: Many list endpoints support filtering via query parameters.
 
 4. **Role-Based Access**:
-
    - **ML Engineer**: Full access to all endpoints
    - **Data Admin**: Can manage batches, assign images, view all data
    - **Data Annotator**: Can only annotate assigned images
@@ -1567,7 +1575,6 @@ All endpoints may return the following error responses:
 5. **YOLO Format**: Annotations are stored in YOLO format: `class_id x_center y_center width height` (all normalized 0-1)
 
 6. **Quality Validation**: Quality validation checks for:
-
    - Blurriness (Laplacian variance)
    - Pixelation (edge density)
    - Small objects (area ratio)
