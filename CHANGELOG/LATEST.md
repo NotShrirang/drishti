@@ -1,53 +1,145 @@
 # Latest Commit Summary
 
-## Enhanced Image Annotation API Handling
+## UI/UX Improvements and Bug Fixes
 
-**Date:** February 4, 2026  
-**Commit:** `6cfbb5b25400a7203276bf63b6ad3d7157bb5f30`
+**Date:** February 5, 2026  
+**Last Updated:** February 5, 2026
 
 ---
 
 ## Overview
 
-This commit represents a major performance optimization of the annotation workflow, focusing on database efficiency and user experience improvements during the annotation process.
+This update focuses on critical bug fixes and user interface improvements for the annotation tool. Key improvements include fixing verified status preservation during navigation, enhancing sidebar collapse functionality, adding annotator visibility for admins, and resolving nested bounding box selection issues.
 
 ## Key Improvements
 
-### 1. Database Performance Optimization
+### 1. Verified Status Preservation Fix
 
-**Added Composite Indexes**
+**Problem Solved**
 
-- Created specialized database indexes on the Image table
-- Indexes target the most frequently queried combinations: batch + status
-- Query performance improvement of **up to 10x** for filtering operations
-- Critical for handling large batches with thousands of images
+- Verified images were incorrectly reverting to 'annotated' status when navigating with 'D' key
+- This broke the quality assurance workflow and caused data integrity issues
 
-**Impact:** When users filter images by status or batch, the database can now find relevant records almost instantly instead of scanning the entire table.
+**Implementation**
 
-### 2. API Query Optimization
+- Modified save logic to check current image status before changing it
+- Preserves 'verified' and 'completed' statuses during auto-save on navigation
+- Only sets status to 'annotated' for images that haven't been verified yet
 
-**Efficient Class Label Retrieval**
+**Impact:** QA workflow integrity maintained. Verified images stay verified unless explicitly changed by an admin, preventing accidental data regression.
 
-- Refactored the API to use related class labels from batch configuration
-- Eliminated redundant database queries that were fetching the same data multiple times
-- Reduced API response time by minimizing database round-trips
+### 2. Sidebar Collapse UI Enhancement
 
-**Impact:** Faster page loads and more responsive interface when viewing image details.
+**Design Improvements**
 
-### 3. Atomic Transaction Handling
+- Left sidebar: Hamburger icon positioned on the left side of Drishti logo when expanded
+- Right sidebar: Reduced collapsed width to 10px with proper overflow handling
+- Removed cluttered collapse button from bottom section
+- When collapsed, sidebars show only essential navigation elements
 
-**Data Integrity Improvements**
+**Visual Polish**
 
-- Wrapped annotation save operations in atomic database transactions
-- Ensures all-or-nothing behavior: either all annotations save successfully or none do
-- Prevents partial saves that could corrupt annotation data
-- Implemented bulk creation for multiple annotations simultaneously
+- Cleaner, more professional appearance
+- Smoother collapse/expand animations
+- Better use of screen space for annotation canvas
 
-**Impact:** More reliable annotation saving, especially when creating multiple bounding boxes at once. Users won't encounter situations where some annotations save while others fail.
+**Impact:** More intuitive UI that follows common sidebar patterns. Users can maximize canvas space without visual clutter.
 
-### 4. Intelligent Auto-Save with Debouncing
+### 3. Assigned Annotator Visibility
 
-**Smoother User Experience**
+**New Feature for Admins**
+
+- Added 'Assigned to' badge in annotation view top bar
+- Shows User icon with annotator's username
+- Only visible to admins and ML engineers
+- Positioned next to verification status badges
+
+**Use Cases**
+
+- Admins can quickly identify who is responsible for each image
+- Helps track workload distribution
+- Facilitates targeted feedback and quality control
+
+**Impact:** Better visibility into image assignments, enabling more effective team management and quality assurance.
+
+### 4. Nested Bounding Box Selection Fix
+
+**Problem Solved**
+
+- Small boxes inside larger boxes couldn't be selected or edited
+- Hit detection always selected the outermost/largest box
+- Made annotation of nested objects (e.g., person inside vehicle) impossible
+
+**Implementation**
+
+- Modified `hitTestAnnotation` to find ALL overlapping boxes at click point
+- Calculates area for each matching box
+- Returns the smallest box (most specific) when multiple overlap
+
+**Impact:** Users can now properly select and edit nested annotations. Critical for datasets with hierarchical object relationships (e.g., objects on tables, people in vehicles).
+
+---
+
+## Technical Implementation
+
+### Status Preservation Logic
+
+```javascript
+// Check if status should be preserved
+const currentStatus = currentImage.status;
+const preserveStatus =
+  currentStatus === "verified" || currentStatus === "completed";
+
+const requestData = {
+  image_id: currentImage.id,
+  annotations: annotationData,
+  status: preserveStatus ? currentStatus : "annotated",
+};
+```
+
+### Nested Box Selection Algorithm
+
+```javascript
+const hitTestAnnotation = (screenX, screenY) => {
+  const hitAnnotations = [];
+
+  // Find all boxes containing the click point
+  for (let i = 0; i < annotations.length; i++) {
+    const ann = annotations[i];
+    const box = getBoxScreen(ann);
+    if (pointInBox(screenX, screenY, box)) {
+      hitAnnotations.push({ ann, area: box.width * box.height });
+    }
+  }
+
+  // Return smallest box when multiple overlap
+  if (hitAnnotations.length > 0) {
+    hitAnnotations.sort((a, b) => a.area - b.area);
+    return hitAnnotations[0].ann;
+  }
+
+  return null;
+};
+```
+
+---
+
+## Files Modified
+
+- `frontend/src/components/Layout.jsx` - Sidebar collapse redesign
+- `frontend/src/pages/Annotate.jsx` - Assigned user badge, nested box selection
+- `frontend/src/stores/annotationStore.js` - Status preservation logic
+
+---
+
+## User Impact Summary
+
+✅ **No more accidental status changes** - Verified images stay verified  
+✅ **Cleaner UI** - Professional sidebar collapse behavior  
+✅ **Better visibility** - Admins can see image assignments  
+✅ **Nested annotations work** - Can edit boxes inside boxes
+
+These improvements enhance data integrity, user experience, and workflow efficiency for annotation teams.
 
 - Implemented debounced auto-save that waits for users to finish editing before saving
 - Batches rapid edits together instead of making an API call for every change
