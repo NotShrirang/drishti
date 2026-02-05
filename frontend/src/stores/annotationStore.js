@@ -197,12 +197,39 @@ export const useAnnotationStore = create((set, get) => ({
     }
   },
 
+  // Update a specific image in the images array (e.g., after status change)
+  updateImageInList: async (imageId) => {
+    try {
+      const response = await imagesAPI.getById(imageId);
+      const updatedImage = response.data;
+
+      set((state) => {
+        const images = [...state.images];
+        const index = images.findIndex(img => img.id === imageId);
+
+        if (index >= 0) {
+          images[index] = updatedImage;
+        }
+
+        // Also update currentImage if it's the same image
+        const newState = { images };
+        if (state.currentImage && state.currentImage.id === imageId) {
+          newState.currentImage = updatedImage;
+        }
+
+        return newState;
+      });
+    } catch (error) {
+      console.error('Failed to update image in list:', error);
+    }
+  },
+
   // Load single image with annotations
-  loadImage: async (imageId) => {
-    // Prevent loading the same image that's already loaded
+  loadImage: async (imageId, forceReload = false) => {
+    // Prevent loading the same image that's already loaded (unless forced)
     const { currentImage, isLoading } = get();
 
-    if (currentImage && currentImage.id === imageId) {
+    if (!forceReload && currentImage && currentImage.id === imageId) {
       console.log('Image already loaded, skipping');
       return;
     }

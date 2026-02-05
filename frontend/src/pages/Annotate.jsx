@@ -135,6 +135,34 @@ export default function Annotate() {
     goToImage(index);
   };
 
+  // Find next annotated but not verified image
+  const getNextUnverifiedIndex = () => {
+    const startIndex = currentImageIndex + 1;
+
+    // Search from current position to end
+    for (let i = startIndex; i < images.length; i++) {
+      if (
+        images[i].status === "annotated" &&
+        images[i].verification_status !== "verified"
+      ) {
+        return i;
+      }
+    }
+
+    // If not found, search from beginning to current position (wrap around)
+    for (let i = 0; i < currentImageIndex; i++) {
+      if (
+        images[i].status === "annotated" &&
+        images[i].verification_status !== "verified"
+      ) {
+        return i;
+      }
+    }
+
+    // No unverified annotated images found, return current
+    return currentImageIndex;
+  };
+
   // Load batch on mount with optional specific image
   useEffect(() => {
     const startImageId = imageId ? parseInt(imageId) : null;
@@ -147,16 +175,29 @@ export default function Annotate() {
 
     setIsVerifying(true);
     try {
-      await imagesAPI.verify(currentImage.id);
-      // Move to next image
-      goToNextImage();
+      const currentImageId = currentImage.id;
+      await imagesAPI.verify(currentImageId);
+
+      // Update current image status in the list
+      await useAnnotationStore.getState().updateImageInList(currentImageId);
+
+      // Find next annotated but not verified image
+      const nextIndex = getNextUnverifiedIndex();
+
+      if (nextIndex !== currentImageIndex) {
+        // Move to next unverified image
+        goToImage(nextIndex);
+      } else {
+        // No more unverified images
+        alert("All images verified! No more annotated images to verify.");
+      }
     } catch (error) {
       console.error("Failed to verify image:", error);
       alert("Failed to verify image annotations");
     } finally {
       setIsVerifying(false);
     }
-  }, [currentImage, goToNextImage]);
+  }, [currentImage, currentImageIndex, images, goToImage, loadImage]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -295,8 +336,8 @@ export default function Annotate() {
     setIsVerifying(true);
     try {
       await imagesAPI.verify(currentImage.id);
-      // Reload the image to get updated status
-      await loadImage(currentImage.id);
+      // Update the image status in both currentImage and images array
+      await useAnnotationStore.getState().updateImageInList(currentImage.id);
       alert("Image annotations verified successfully!");
     } catch (error) {
       console.error("Failed to verify image:", error);
@@ -312,8 +353,8 @@ export default function Annotate() {
     setIsVerifying(true);
     try {
       await imagesAPI.flag(currentImage.id, flagReason);
-      // Reload the image to get updated status
-      await loadImage(currentImage.id);
+      // Update the image status in both currentImage and images array
+      await useAnnotationStore.getState().updateImageInList(currentImage.id);
       setShowFlagModal(false);
       setFlagReason("");
       alert("Image annotations flagged as wrong!");
@@ -331,8 +372,8 @@ export default function Annotate() {
     setIsVerifying(true);
     try {
       await imagesAPI.rectify(currentImage.id);
-      // Reload the image to get updated status
-      await loadImage(currentImage.id);
+      // Update the image status in both currentImage and images array
+      await useAnnotationStore.getState().updateImageInList(currentImage.id);
       alert("Image marked as rectified!");
     } catch (error) {
       console.error("Failed to rectify image:", error);
