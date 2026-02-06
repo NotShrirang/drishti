@@ -170,17 +170,17 @@ export default function Annotate() {
     setIsVerifying(true);
     try {
       const currentImageId = currentImage.id;
-      await imagesAPI.verify(currentImageId);
+      const response = await imagesAPI.verify(currentImageId);
 
-      // Update current image status in the list
-      await useAnnotationStore.getState().updateImageInList(currentImageId);
+      // Use the verify response directly — no extra fetch needed
+      useAnnotationStore.getState().updateImageInListDirect(response.data);
 
       // Find next annotated but not verified image
       const nextIndex = getNextUnverifiedIndex();
 
       if (nextIndex !== currentImageIndex) {
         // Move to next unverified image
-        goToImage(nextIndex);
+        await goToImage(nextIndex);
       } else {
         // No more unverified images
         alert("All images verified! No more annotated images to verify.");
@@ -329,9 +329,9 @@ export default function Annotate() {
 
     setIsVerifying(true);
     try {
-      await imagesAPI.verify(currentImage.id);
-      // Update the image status in both currentImage and images array
-      await useAnnotationStore.getState().updateImageInList(currentImage.id);
+      const response = await imagesAPI.verify(currentImage.id);
+      // Use the verify response directly — no extra fetch needed
+      useAnnotationStore.getState().updateImageInListDirect(response.data);
       alert("Image annotations verified successfully!");
     } catch (error) {
       console.error("Failed to verify image:", error);

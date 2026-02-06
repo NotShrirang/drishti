@@ -197,6 +197,22 @@ export const useAnnotationStore = create((set, get) => ({
     }
   },
 
+  // Update a specific image in the images array using provided data directly (no API call)
+  updateImageInListDirect: (updatedImage) => {
+    set((state) => {
+      const images = [...state.images];
+      const index = images.findIndex(img => img.id === updatedImage.id);
+      if (index >= 0) {
+        images[index] = updatedImage;
+      }
+      const newState = { images };
+      if (state.currentImage && state.currentImage.id === updatedImage.id) {
+        newState.currentImage = updatedImage;
+      }
+      return newState;
+    });
+  },
+
   // Update a specific image in the images array (e.g., after status change)
   updateImageInList: async (imageId) => {
     try {
