@@ -24,7 +24,7 @@ from .serializers import (
     UserSerializer, UserCreateSerializer, LoginSerializer, UpdatePasswordSerializer,
     BatchListSerializer, BatchDetailSerializer, BatchCreateSerializer,
     ClassLabelSerializer, ClassLabelUpdateSerializer,
-    ImageListSerializer, ImageDetailSerializer,
+    ImageListSerializer, ImageDetailSerializer, TrashImageSerializer,
     AnnotationSerializer, AnnotationCreateSerializer,
     AssignmentSerializer, AssignmentCreateSerializer,
     BulkAnnotationSaveSerializer,
@@ -377,8 +377,8 @@ class BatchViewSet(viewsets.ModelViewSet):
     queryset = Batch.objects.all()
     
     def get_queryset(self):
-        queryset = Batch.objects.all()
-        
+        queryset = Batch.objects.filter(is_deleted=False)
+
         # Data annotators can only see batches where they have assigned images
         if hasattr(self.request, 'user') and self.request.user.is_authenticated:
             if getattr(self.request.user, 'role', None) == 'data_annotator':
@@ -388,7 +388,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                     is_active=True
                 ).values_list('batch_id', flat=True).distinct()
                 queryset = queryset.filter(id__in=assigned_batch_ids)
-        
+
         return queryset
     
     def get_serializer_class(self):
@@ -399,44 +399,27 @@ class BatchViewSet(viewsets.ModelViewSet):
         return BatchDetailSerializer
     
     def destroy(self, request, *args, **kwargs):
-        """Delete a batch and all associated files (ML Engineers and Super Admins only)"""
+        """Soft-delete a batch: mark all images as inactive and hide the batch (ML Engineers and Super Admins only)"""
         batch = self.get_object()
-        
+
         # Only ML Engineers and Super Admins can delete batches
         if not hasattr(request, 'user') or request.user.role not in ['ml_engineer', 'super_admin']:
             return Response(
                 {'error': 'Only ML Engineers and Super Admins can delete batches'},
                 status=status.HTTP_403_FORBIDDEN
             )
-        
-        # Delete all images from R2 storage
-        if r2_storage.is_configured():
-            s3_keys = list(batch.images.exclude(s3_key='').values_list('s3_key', flat=True))
-            if s3_keys:
-                try:
-                    r2_storage.delete_files(s3_keys)
-                    logger.info(f"Deleted {len(s3_keys)} images from R2 for batch {batch.id}")
-                except Exception as e:
-                    logger.warning(f"Failed to delete R2 files for batch {batch.id}: {e}")
-        
-        # Delete the local files
-        if batch.local_path and os.path.exists(batch.local_path):
-            try:
-                shutil.rmtree(batch.local_path)
-            except Exception as e:
-                logger.warning(f"Failed to delete batch files at {batch.local_path}: {e}")
-        
-        # Also try to delete the batch folder in media/batches/{batch_id}
-        batch_media_path = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch.id))
-        if os.path.exists(batch_media_path):
-            try:
-                shutil.rmtree(batch_media_path)
-            except Exception as e:
-                logger.warning(f"Failed to delete batch media at {batch_media_path}: {e}")
-        
-        # Delete the batch (cascade will handle images, annotations, etc.)
-        batch.delete()
-        
+
+        # Soft-delete all active images in the batch
+        now = timezone.now()
+        batch.images.filter(is_active=True).update(is_active=False, deleted_at=now)
+
+        # Hide the batch and reset image counts
+        batch.is_deleted = True
+        batch.total_images = 0
+        batch.annotated_images = 0
+        batch.verified_images = 0
+        batch.save(update_fields=['is_deleted', 'total_images', 'annotated_images', 'verified_images'])
+
         return Response(status=status.HTTP_204_NO_CONTENT)
     
     def update(self, request, *args, **kwargs):
@@ -2585,44 +2568,24 @@ class ImageViewSet(viewsets.ModelViewSet):
         return queryset
 
     def destroy(self, request, *args, **kwargs):
-        """Delete an image and its associated files"""
+        """Soft-delete an image (move to trash)"""
         image = self.get_object()
         batch = image.batch
-        
-        # Delete from R2 storage if stored there
-        if image.s3_key:
-            try:
-                r2_storage.delete_file(image.s3_key)
-            except Exception as e:
-                logger.warning(f"Failed to delete image from R2 at {image.s3_key}: {e}")
-        
-        # Delete local image file (legacy/fallback)
-        if image.file_path and os.path.exists(image.file_path):
-            try:
-                os.remove(image.file_path)
-            except Exception as e:
-                logger.warning(f"Failed to delete image file at {image.file_path}: {e}")
-                
-        # Delete local annotation file (legacy/fallback)
-        if image.annotation_path and os.path.exists(image.annotation_path):
-            try:
-                os.remove(image.annotation_path)
-            except Exception as e:
-                logger.warning(f"Failed to delete annotation file at {image.annotation_path}: {e}")
-        
-        # Delete the image record
-        image.delete()
-        
+
+        image.is_active = False
+        image.deleted_at = timezone.now()
+        image.save(update_fields=['is_active', 'deleted_at'])
+
         # Update batch stats
-        batch.total_images = batch.images.count()
         self._update_batch_stats(batch)
-        
+
         return Response(status=status.HTTP_204_NO_CONTENT)
     
     @action(detail=True, methods=['get'])
     def serve(self, request, pk=None):
         """Serve the actual image file with HTTP caching headers for performance"""
-        image = self.get_object()
+        # Use unfiltered queryset so trashed images can also be served
+        image = Image.objects.get(pk=pk)
         
         # Check if user has access - data annotators can only view assigned images
         user = request.user
@@ -2946,13 +2909,16 @@ class ImageViewSet(viewsets.ModelViewSet):
     
     def _update_batch_stats(self, batch):
         """Update batch statistics - only count active images (single query)"""
-        stats = batch.images.filter(is_active=True).aggregate(
+        active_images = batch.images.filter(is_active=True)
+        stats = active_images.aggregate(
+            total=Count('id'),
             annotated=Count('id', filter=Q(status__in=['annotated', 'verified'])),
             verified=Count('id', filter=Q(status='verified'))
         )
+        batch.total_images = stats['total']
         batch.annotated_images = stats['annotated']
         batch.verified_images = stats['verified']
-        batch.save(update_fields=['annotated_images', 'verified_images'])
+        batch.save(update_fields=['total_images', 'annotated_images', 'verified_images'])
     
     @action(detail=False, methods=['get'])
     def my_work(self, request):
@@ -3005,7 +2971,7 @@ class ImageViewSet(viewsets.ModelViewSet):
             )
         
         # Mark images as inactive (soft delete)
-        updated_count = images.update(is_active=False)
+        updated_count = images.update(is_active=False, deleted_at=timezone.now())
         
         # Update batch stats for affected batches
         affected_batches = Batch.objects.filter(images__id__in=image_ids).distinct()
@@ -3015,6 +2981,161 @@ class ImageViewSet(viewsets.ModelViewSet):
         return Response({
             'message': f'Successfully marked {updated_count} image(s) as inactive',
             'deleted_count': updated_count
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'])
+    def trash(self, request):
+        """Get paginated list of trashed (soft-deleted) images"""
+        # Only admins can access trash
+        user_role = getattr(request.user, 'role', None)
+        if user_role not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return Response(
+                {'error': 'Only admins can access trash'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        images = Image.objects.filter(is_active=False).select_related(
+            'batch'
+        ).prefetch_related(
+            'annotations'
+        ).order_by('-deleted_at')
+
+        # Pagination
+        page = int(request.query_params.get('page', 1))
+        page_size = int(request.query_params.get('page_size', 20))
+        total_count = images.count()
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paginated_images = images[start_idx:end_idx]
+
+        return Response({
+            'results': TrashImageSerializer(paginated_images, many=True).data,
+            'total_count': total_count,
+            'page': page,
+            'page_size': page_size,
+            'has_next': end_idx < total_count,
+            'has_previous': page > 1,
+        })
+
+    @action(detail=False, methods=['post'])
+    def restore(self, request):
+        """Restore trashed images back to their batches"""
+        user_role = getattr(request.user, 'role', None)
+        if user_role not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return Response(
+                {'error': 'Only admins can restore images'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        image_ids = request.data.get('image_ids', [])
+        if not image_ids:
+            return Response(
+                {'error': 'No image IDs provided'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        images = Image.objects.filter(id__in=image_ids, is_active=False)
+        if not images.exists():
+            return Response(
+                {'error': 'No trashed images found with provided IDs'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        restored_count = images.update(is_active=True, deleted_at=None)
+
+        # Update batch stats and un-hide batches for affected batches
+        affected_batches = Batch.objects.filter(images__id__in=image_ids).distinct()
+        for batch in affected_batches:
+            if batch.is_deleted:
+                batch.is_deleted = False
+                batch.save(update_fields=['is_deleted'])
+            self._update_batch_stats(batch)
+
+        return Response({
+            'message': f'Successfully restored {restored_count} image(s)',
+            'restored_count': restored_count
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'])
+    def permanent_delete(self, request):
+        """Permanently delete trashed images (hard delete with file removal)"""
+        user_role = getattr(request.user, 'role', None)
+        if user_role not in ['ml_engineer', 'super_admin']:
+            return Response(
+                {'error': 'Only ML Engineers and Super Admins can permanently delete'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        image_ids = request.data.get('image_ids', [])
+        if not image_ids:
+            return Response(
+                {'error': 'No image IDs provided'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        images = Image.objects.filter(id__in=image_ids, is_active=False)
+        if not images.exists():
+            return Response(
+                {'error': 'No trashed images found with provided IDs'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Track affected batches before deletion
+        affected_batch_ids = list(images.values_list('batch_id', flat=True).distinct())
+        deleted_count = 0
+
+        for image in images:
+            # Delete from R2 storage
+            if image.s3_key:
+                try:
+                    r2_storage.delete_file(image.s3_key)
+                except Exception as e:
+                    logger.warning(f"Failed to delete image from R2 at {image.s3_key}: {e}")
+
+            # Delete local image file
+            if image.file_path and os.path.exists(image.file_path):
+                try:
+                    os.remove(image.file_path)
+                except Exception as e:
+                    logger.warning(f"Failed to delete image file at {image.file_path}: {e}")
+
+            # Delete local annotation file
+            if image.annotation_path and os.path.exists(image.annotation_path):
+                try:
+                    os.remove(image.annotation_path)
+                except Exception as e:
+                    logger.warning(f"Failed to delete annotation file at {image.annotation_path}: {e}")
+
+            image.delete()
+            deleted_count += 1
+
+        # Clean up batches with no images left
+        for batch_id in affected_batch_ids:
+            try:
+                batch = Batch.objects.get(id=batch_id)
+                if batch.images.count() == 0:
+                    # No images left at all — hard delete the batch
+                    if batch.local_path and os.path.exists(batch.local_path):
+                        try:
+                            shutil.rmtree(batch.local_path)
+                        except Exception as e:
+                            logger.warning(f"Failed to delete batch files at {batch.local_path}: {e}")
+                    batch_media_path = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch.id))
+                    if os.path.exists(batch_media_path):
+                        try:
+                            shutil.rmtree(batch_media_path)
+                        except Exception as e:
+                            logger.warning(f"Failed to delete batch media at {batch_media_path}: {e}")
+                    batch.delete()
+                else:
+                    batch.total_images = batch.images.filter(is_active=True).count()
+                    self._update_batch_stats(batch)
+            except Batch.DoesNotExist:
+                pass
+
+        return Response({
+            'message': f'Permanently deleted {deleted_count} image(s)',
+            'deleted_count': deleted_count
         }, status=status.HTTP_200_OK)
 
 

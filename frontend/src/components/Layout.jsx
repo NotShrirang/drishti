@@ -14,6 +14,7 @@ import {
   User,
   ChevronLeft,
   BarChart3,
+  Trash2,
 } from "lucide-react";
 
 export default function Layout() {
@@ -40,6 +41,11 @@ export default function Layout() {
   if (hasAdminAccess()) {
     navItems.push({ to: "/models", icon: Brain, label: "Models" });
     navItems.push({ to: "/users", icon: Users, label: "Users" });
+  }
+
+  // Trash for admins
+  if (hasAdminAccess()) {
+    navItems.push({ to: "/trash", icon: Trash2, label: "Trash" });
   }
 
   // Analytics only for ML Engineers and Super Admins

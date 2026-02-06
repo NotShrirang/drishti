@@ -95,6 +95,27 @@ class AnnotationCreateSerializer(serializers.ModelSerializer):
         fields = ['id', 'image', 'class_label', 'x_center', 'y_center', 'width', 'height']
 
 
+class TrashImageSerializer(serializers.ModelSerializer):
+    """Serializer for trashed images"""
+    batch_name = serializers.CharField(source='batch.name', read_only=True)
+    annotation_count = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Image
+        fields = ['id', 'filename', 'width', 'height', 'annotation_count',
+                  'deleted_at', 'batch', 'batch_name', 'image_url']
+
+    def get_annotation_count(self, obj):
+        return obj.annotations.count()
+
+    def get_image_url(self, obj):
+        if obj.s3_key:
+            from core.storage import r2_storage
+            return r2_storage.generate_presigned_url(obj.s3_key)
+        return None
+
+
 class ImageListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for image lists"""
     assigned_to_name = serializers.CharField(source='assigned_to.username', read_only=True)
@@ -193,7 +214,7 @@ class BatchListSerializer(serializers.ModelSerializer):
     def _get_user_images(self, obj):
         """Get the images queryset filtered for the current user if they're a data annotator"""
         request = self.context.get('request')
-        images = obj.images.all()
+        images = obj.images.filter(is_active=True)
         
         if request and hasattr(request, 'user') and request.user.is_authenticated:
             if getattr(request.user, 'role', None) == 'data_annotator':

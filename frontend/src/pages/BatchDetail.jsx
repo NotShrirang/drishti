@@ -494,7 +494,7 @@ export default function BatchDetail() {
   const handleDeleteImage = async (imageId) => {
     if (
       window.confirm(
-        "Are you sure you want to delete this image? This action cannot be undone.",
+        "Move this image to trash? You can restore it later from the Trash page.",
       )
     ) {
       try {
@@ -554,7 +554,7 @@ export default function BatchDetail() {
 
     if (
       !window.confirm(
-        `Are you sure you want to delete ${selectedImages.length} selected image(s)? This will mark them as inactive.`,
+        `Move ${selectedImages.length} selected image(s) to trash? You can restore them later from the Trash page.`,
       )
     ) {
       return;
@@ -2422,26 +2422,25 @@ export default function BatchDetail() {
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold text-slate-800">
-                    Delete Batch
+                    Move Batch to Trash
                   </h3>
                   <p className="text-sm text-slate-500">
-                    This action cannot be undone
+                    Images can be restored from the Trash page
                   </p>
                 </div>
               </div>
 
               <p className="text-slate-600 mb-4">
-                Are you sure you want to delete{" "}
-                <span className="font-semibold">"{batch.name}"</span>? This will
-                permanently remove the batch, all its images (
-                {batch.total_images}), and associated annotations.
+                Are you sure you want to move{" "}
+                <span className="font-semibold">"{batch.name}"</span> to trash?
+                This will move all {batch.total_images} image(s) to trash and
+                hide the batch from the list.
               </p>
 
-              <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4">
-                <p className="text-sm text-red-700">
-                  <strong>Warning:</strong> This will delete all data associated
-                  with this batch including annotator assignments and work
-                  progress.
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
+                <p className="text-sm text-amber-700">
+                  <strong>Note:</strong> You can restore images from the Trash
+                  page, which will also bring the batch back.
                 </p>
               </div>
             </div>
@@ -2462,12 +2461,12 @@ export default function BatchDetail() {
                 {isDeleting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    Deleting...
+                    Moving to Trash...
                   </>
                 ) : (
                   <>
                     <Trash2 className="w-4 h-4" />
-                    Delete Batch
+                    Move to Trash
                   </>
                 )}
               </button>

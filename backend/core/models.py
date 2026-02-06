@@ -107,13 +107,16 @@ class Batch(models.Model):
     #   'eta_seconds': 120
     # }
     
+    # Soft delete flag
+    is_deleted = models.BooleanField(default=False)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
     class Meta:
         db_table = 'batches'
         ordering = ['-created_at']
-    
+
     def __str__(self):
         return f"{self.name} ({self.total_images} images)"
 
@@ -210,7 +213,8 @@ class Image(models.Model):
     
     # Soft delete flag
     is_active = models.BooleanField(default=True)
-    
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     

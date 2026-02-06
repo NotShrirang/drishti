@@ -108,6 +108,9 @@ export const imagesAPI = {
   delete: (id) => api.delete(`/images/${id}/`),
   bulkDelete: (data) => api.post('/images/bulk_delete/', data),
   getMyWork: () => api.get('/images/my_work/'),
+  getTrash: (params) => api.get('/images/trash/', { params }),
+  restore: (data) => api.post('/images/restore/', data),
+  permanentDelete: (data) => api.post('/images/permanent_delete/', data),
 };
 
 // Assignments API
