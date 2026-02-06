@@ -48,6 +48,8 @@ import {
   ShieldAlertIcon,
   UserCog,
   ArrowLeftRight,
+  Download,
+  FolderDown,
 } from "lucide-react";
 
 export default function BatchDetail() {
@@ -98,6 +100,14 @@ export default function BatchDetail() {
   const [validationParams, setValidationParams] = useState(null);
   const [validationImageIds, setValidationImageIds] = useState([]);
   const [isResumedValidation, setIsResumedValidation] = useState(false);
+
+  // Server download state
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(null);
+  const [folderPath, setFolderPath] = useState("");
+  const [downloadError, setDownloadError] = useState("");
+  const downloadPollRef = useRef(null);
 
   // Annotator QA stats
   const [annotatorQAStats, setAnnotatorQAStats] = useState([]);
@@ -783,6 +793,17 @@ export default function BatchDetail() {
                 </button>
               )}
 
+              {hasAdminAccess() && (
+                <button
+                  onClick={() => setShowDownloadModal(true)}
+                  className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg font-medium transition-colors"
+                  title="Download to Server"
+                >
+                  <Download className="w-4 h-4" />
+                  Download
+                </button>
+              )}
+
               {hasAdminAccess() && batch.status !== "completed" && (
                 <button
                   onClick={handleMarkCompleted}
@@ -847,6 +868,16 @@ export default function BatchDetail() {
                 >
                   <ShieldAlertIcon className="w-5 h-5 mb-0.5" />
                   Validate
+                </button>
+              )}
+
+              {hasAdminAccess() && (
+                <button
+                  onClick={() => setShowDownloadModal(true)}
+                  className="flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-700 px-2 py-3 rounded-xl text-xs font-medium"
+                >
+                  <Download className="w-5 h-5 mb-0.5" />
+                  Download
                 </button>
               )}
 
@@ -2456,6 +2487,184 @@ export default function BatchDetail() {
           }}
           onStartBackground={handleStartBackgroundValidation}
         />
+      )}
+
+      {/* Server Download Modal */}
+      {showDownloadModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg mx-4">
+            <div className="p-6">
+              <div className="flex items-center gap-4 mb-4">
+                <div className="p-3 bg-blue-100 rounded-full">
+                  <FolderDown className="w-6 h-6 text-blue-600" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold text-slate-800">
+                    Download to Server
+                  </h3>
+                  <p className="text-sm text-slate-500">
+                    Save images and YOLO annotations to a server folder
+                  </p>
+                </div>
+              </div>
+
+              {!isDownloading && !downloadProgress?.export_stage?.match(/completed|failed/) && (
+                <>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    Export Name
+                  </label>
+                  <input
+                    type="text"
+                    value={folderPath}
+                    onChange={(e) => {
+                      setFolderPath(e.target.value);
+                      setDownloadError("");
+                    }}
+                    placeholder={batch.name}
+                    className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm"
+                  />
+                  {downloadError && (
+                    <p className="text-sm text-red-600 mt-1">{downloadError}</p>
+                  )}
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 mt-3">
+                    <p className="text-xs text-slate-500">
+                      Saved to <span className="font-mono font-medium">downloads/{folderPath || batch.name}_&lt;timestamp&gt;/</span> with{" "}
+                      <span className="font-mono font-medium">images/</span>,{" "}
+                      <span className="font-mono font-medium">labels/</span>, and{" "}
+                      <span className="font-mono font-medium">classes.txt</span> ({batch.total_images} images).
+                    </p>
+                  </div>
+                </>
+              )}
+
+              {/* Progress Display */}
+              {isDownloading && downloadProgress && downloadProgress.export_stage === "downloading" && (
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="w-4 h-4 text-blue-600 animate-spin" />
+                      <span className="text-sm font-medium text-slate-700">
+                        Downloading...
+                      </span>
+                    </div>
+                    <span className="text-sm font-medium text-slate-600">
+                      {downloadProgress.export_current} / {downloadProgress.export_total}
+                    </span>
+                  </div>
+                  <div className="w-full bg-slate-200 rounded-full h-2.5 mb-2 overflow-hidden">
+                    <div
+                      className="h-full bg-blue-600 transition-all duration-300 ease-out"
+                      style={{
+                        width: `${downloadProgress.export_total > 0 ? (downloadProgress.export_current / downloadProgress.export_total) * 100 : 0}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span className="truncate">
+                      {downloadProgress.export_current_file && `${downloadProgress.export_current_file}`}
+                    </span>
+                    <span>
+                      {downloadProgress.export_total > 0
+                        ? Math.round((downloadProgress.export_current / downloadProgress.export_total) * 100)
+                        : 0}%
+                    </span>
+                  </div>
+                  {downloadProgress.export_errors > 0 && (
+                    <p className="text-xs text-amber-600 mt-2">
+                      {downloadProgress.export_errors} error(s) encountered
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Completed */}
+              {downloadProgress?.export_stage === "completed" && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <CheckCircle className="w-5 h-5 text-emerald-600" />
+                    <span className="font-semibold text-emerald-800">Download Complete</span>
+                  </div>
+                  <p className="text-sm text-emerald-700">
+                    {downloadProgress.export_current} images saved to{" "}
+                    <span className="font-mono text-xs bg-emerald-100 px-1.5 py-0.5 rounded">
+                      {downloadProgress.export_folder}
+                    </span>
+                  </p>
+                  {downloadProgress.export_errors > 0 && (
+                    <p className="text-sm text-amber-600 mt-1">
+                      {downloadProgress.export_errors} image(s) had errors and were skipped.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Failed */}
+              {downloadProgress?.export_stage === "failed" && (
+                <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <AlertTriangle className="w-5 h-5 text-red-600" />
+                    <span className="font-semibold text-red-800">Download Failed</span>
+                  </div>
+                  <p className="text-sm text-red-700">
+                    {downloadProgress.export_error_message || "An unexpected error occurred."}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-3 p-4 border-t border-slate-200 bg-slate-50 rounded-b-xl">
+              <button
+                onClick={() => {
+                  if (downloadPollRef.current) {
+                    clearInterval(downloadPollRef.current);
+                    downloadPollRef.current = null;
+                  }
+                  setShowDownloadModal(false);
+                  setIsDownloading(false);
+                  setDownloadProgress(null);
+                  setDownloadError("");
+                }}
+                className="flex-1 px-4 py-2.5 border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors text-slate-700 font-medium"
+              >
+                {downloadProgress?.export_stage?.match(/completed|failed/) ? "Close" : "Cancel"}
+              </button>
+              {!isDownloading && !downloadProgress?.export_stage?.match(/completed|failed/) && (
+                <button
+                  onClick={async () => {
+                    setDownloadError("");
+                    setIsDownloading(true);
+                    try {
+                      await batchesAPI.downloadToServer(id, folderPath.trim());
+                      // Start polling
+                      downloadPollRef.current = setInterval(async () => {
+                        try {
+                          const res = await batchesAPI.getServerDownloadStatus(id);
+                          setDownloadProgress(res.data);
+                          if (res.data.export_stage === "completed" || res.data.export_stage === "failed") {
+                            clearInterval(downloadPollRef.current);
+                            downloadPollRef.current = null;
+                            setIsDownloading(false);
+                          }
+                        } catch (err) {
+                          console.error("Failed to poll download status:", err);
+                        }
+                      }, 1000);
+                    } catch (err) {
+                      setIsDownloading(false);
+                      setDownloadError(
+                        err.response?.data?.error || "Failed to start download"
+                      );
+                    }
+                  }}
+                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors font-medium"
+                >
+                  <Download className="w-4 h-4" />
+                  Download
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

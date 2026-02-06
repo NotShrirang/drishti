@@ -1700,7 +1700,189 @@ class BatchViewSet(viewsets.ModelViewSet):
                 'elapsed_seconds': progress.get('elapsed_seconds'),
             }
         })
-    
+
+    @action(detail=True, methods=['post'])
+    def download_to_server(self, request, pk=None):
+        """Download batch images and annotations to a server folder."""
+        batch = self.get_object()
+
+        # Only admins can download
+        if request.user.role not in ('super_admin', 'ml_engineer', 'data_admin'):
+            return Response(
+                {'error': 'Only admins can download batches to server'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        export_name = request.data.get('name', '').strip()
+        if not export_name:
+            export_name = batch.name
+
+        # Sanitize name: replace non-alphanumeric (except dash/underscore) with underscore
+        safe_name = re.sub(r'[^\w\-]', '_', export_name)
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        folder_name = f"{safe_name}_{timestamp}"
+        folder_path = os.path.join('/downloads', folder_name)
+
+        # Check batch has images
+        total_images = batch.images.filter(is_active=True).count()
+        if total_images == 0:
+            return Response(
+                {'error': 'Batch has no active images to download'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Check if an export is already in progress
+        progress = batch.processing_progress or {}
+        if progress.get('export_stage') == 'downloading':
+            return Response(
+                {'error': 'An export is already in progress for this batch'},
+                status=status.HTTP_409_CONFLICT
+            )
+
+        # Create target folder structure
+        try:
+            os.makedirs(os.path.join(folder_path, 'images'), exist_ok=True)
+            os.makedirs(os.path.join(folder_path, 'labels'), exist_ok=True)
+        except OSError as e:
+            return Response(
+                {'error': f'Cannot create folder: {e}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Initialize export progress
+        batch.processing_progress = {
+            **(batch.processing_progress or {}),
+            'export_stage': 'downloading',
+            'export_current': 0,
+            'export_total': total_images,
+            'export_current_file': '',
+            'export_folder': folder_path,
+            'export_errors': 0,
+        }
+        batch.save(update_fields=['processing_progress'])
+
+        # Start background thread
+        thread = threading.Thread(
+            target=self._download_batch_to_server_async,
+            args=(batch.id, folder_path)
+        )
+        thread.daemon = True
+        thread.start()
+
+        return Response({
+            'message': 'Export started',
+            'total_images': total_images,
+            'folder_path': folder_path,
+        })
+
+    def _download_batch_to_server_async(self, batch_id, folder_path):
+        """Background worker to download batch images and generate YOLO annotations."""
+        import django
+        django.db.connections.close_all()
+
+        try:
+            batch = Batch.objects.get(id=batch_id)
+            images_folder = os.path.join(folder_path, 'images')
+            labels_folder = os.path.join(folder_path, 'labels')
+
+            image_qs = batch.images.filter(is_active=True).order_by('filename')
+            total = image_qs.count()
+            errors = 0
+
+            # Phase 1: Download images and generate labels together
+            for idx, img in enumerate(image_qs.iterator()):
+                current_file = img.filename
+                try:
+                    dest_path = os.path.join(images_folder, img.filename)
+
+                    # Download image
+                    if img.s3_key and r2_storage.is_configured():
+                        if not r2_storage.download_file(img.s3_key, dest_path):
+                            logger.error(f"Failed to download from R2: {img.s3_key}")
+                            errors += 1
+                    elif img.file_path and os.path.exists(img.file_path):
+                        shutil.copy2(img.file_path, dest_path)
+                    else:
+                        logger.warning(f"No source for image: {img.filename}")
+                        errors += 1
+
+                    # Generate label file
+                    annotations = img.annotations.select_related('class_label').all()
+                    label_filename = os.path.splitext(img.filename)[0] + '.txt'
+                    label_path = os.path.join(labels_folder, label_filename)
+                    with open(label_path, 'w') as f:
+                        for ann in annotations:
+                            f.write(ann.to_yolo_format() + '\n')
+
+                except Exception as e:
+                    logger.error(f"Error processing {current_file}: {e}")
+                    errors += 1
+
+                # Update progress
+                batch.refresh_from_db(fields=['processing_progress'])
+                progress = batch.processing_progress or {}
+                progress.update({
+                    'export_stage': 'downloading',
+                    'export_current': idx + 1,
+                    'export_total': total,
+                    'export_current_file': current_file,
+                    'export_errors': errors,
+                })
+                batch.processing_progress = progress
+                batch.save(update_fields=['processing_progress'])
+
+            # Phase 2: Generate classes.txt
+            class_labels = batch.class_labels.all().order_by('class_id')
+            classes_path = os.path.join(folder_path, 'classes.txt')
+            with open(classes_path, 'w') as f:
+                for cl in class_labels:
+                    f.write(cl.name + '\n')
+
+            # Mark completed
+            batch.refresh_from_db(fields=['processing_progress'])
+            progress = batch.processing_progress or {}
+            progress.update({
+                'export_stage': 'completed',
+                'export_current': total,
+                'export_total': total,
+                'export_current_file': '',
+                'export_errors': errors,
+            })
+            batch.processing_progress = progress
+            batch.save(update_fields=['processing_progress'])
+            logger.info(f"Batch {batch_id} export completed to {folder_path} ({errors} errors)")
+
+        except Exception as e:
+            logger.error(f"Batch {batch_id} export failed: {e}")
+            try:
+                batch = Batch.objects.get(id=batch_id)
+                batch.refresh_from_db(fields=['processing_progress'])
+                progress = batch.processing_progress or {}
+                progress.update({
+                    'export_stage': 'failed',
+                    'export_error_message': str(e),
+                })
+                batch.processing_progress = progress
+                batch.save(update_fields=['processing_progress'])
+            except Exception:
+                pass
+
+    @action(detail=True, methods=['get'])
+    def server_download_status(self, request, pk=None):
+        """Get export/download-to-server progress."""
+        batch = self.get_object()
+        progress = batch.processing_progress or {}
+
+        return Response({
+            'export_stage': progress.get('export_stage', 'idle'),
+            'export_current': progress.get('export_current', 0),
+            'export_total': progress.get('export_total', 0),
+            'export_current_file': progress.get('export_current_file', ''),
+            'export_folder': progress.get('export_folder', ''),
+            'export_errors': progress.get('export_errors', 0),
+            'export_error_message': progress.get('export_error_message', ''),
+        })
+
     def _apply_image_filters(self, images, request):
         """Apply common filters to an image queryset"""
         # Filter by status

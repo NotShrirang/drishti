@@ -87,6 +87,10 @@ export const batchesAPI = {
   getQualityIssues: (id, params = {}) =>
     api.get(`/batches/${id}/quality_issues/`, { params }),
   getFlaggedImages: (id) => api.get(`/batches/${id}/flagged_images/`),
+  downloadToServer: (id, name) =>
+    api.post(`/batches/${id}/download_to_server/`, { name }),
+  getServerDownloadStatus: (id) =>
+    api.get(`/batches/${id}/server_download_status/`),
 };
 
 // Images API

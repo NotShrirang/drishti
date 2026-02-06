@@ -26,6 +26,7 @@ services:
       HOME: /opt
     volumes:
       - ./backend:/opt/:Z
+      - ./downloads:/downloads:Z
     ports:
       - "8000:8000"
     depends_on:
