@@ -703,10 +703,10 @@ export const useAnnotationStore = create((set, get) => ({
         height: ann.height,
       }));
 
-      // Only set status to 'annotated' if not already verified/completed
+      // Only set status to 'annotated' if not already verified
       // Verified images should stay verified unless explicitly changed
       const currentStatus = currentImage.status;
-      const preserveStatus = currentStatus === 'verified' || currentStatus === 'completed';
+      const preserveStatus = currentStatus === 'verified';
 
       const requestData = {
         image_id: currentImage.id,

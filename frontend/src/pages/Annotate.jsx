@@ -109,11 +109,7 @@ export default function Annotate() {
     // Find the last annotated image index
     let lastAnnotatedIndex = -1;
     for (let i = images.length - 1; i >= 0; i--) {
-      if (
-        images[i].status === "annotated" ||
-        images[i].status === "verified" ||
-        images[i].status === "completed"
-      ) {
+      if (images[i].status === "annotated" || images[i].status === "verified") {
         lastAnnotatedIndex = i;
         break;
       }
@@ -121,11 +117,7 @@ export default function Annotate() {
     // Return the index after the last annotated, or 0 if none found
     // But check sequentially from start to find first unannotated
     for (let i = 0; i < images.length; i++) {
-      if (
-        images[i].status !== "annotated" &&
-        images[i].status !== "verified" &&
-        images[i].status !== "completed"
-      ) {
+      if (images[i].status !== "annotated" && images[i].status !== "verified") {
         return i;
       }
     }
@@ -935,9 +927,7 @@ export default function Annotate() {
                 {
                   images.filter(
                     (img) =>
-                      img.status === "annotated" ||
-                      img.status === "verified" ||
-                      img.status === "completed",
+                      img.status === "annotated" || img.status === "verified",
                   ).length
                 }
                 /{totalImagesCount || images.length})
@@ -973,10 +963,7 @@ export default function Annotate() {
                       <AlertTriangle className="w-3.5 h-3.5 text-orange-400 flex-shrink-0" />
                     );
                     statusColor = "text-orange-400";
-                  } else if (
-                    img.status === "verified" ||
-                    img.status === "completed"
-                  ) {
+                  } else if (img.status === "verified") {
                     // Purple/violet for verified
                     statusIcon = (
                       <CheckCircle2 className="w-3.5 h-3.5 text-violet-400 flex-shrink-0" />

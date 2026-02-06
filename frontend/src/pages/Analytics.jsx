@@ -21,11 +21,54 @@ const TIME_RANGES = [
   { value: "month", label: "Last Year" },
 ];
 
+// Convert UTC ISO string to IST formatted string
+const toIST = (isoString, format = "short") => {
+  const date = new Date(isoString);
+  const options = {
+    timeZone: "Asia/Kolkata",
+  };
+
+  if (format === "hour") {
+    return date.toLocaleString("en-IN", {
+      ...options,
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
+  } else if (format === "day" || format === "short") {
+    return date.toLocaleString("en-IN", {
+      ...options,
+      day: "2-digit",
+      month: "short",
+    });
+  } else if (format === "week") {
+    return date.toLocaleString("en-IN", {
+      ...options,
+      day: "2-digit",
+      month: "short",
+      year: "2-digit",
+    });
+  }
+  return date.toLocaleString("en-IN", { ...options });
+};
+
 export default function Analytics() {
   const [data, setData] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [timeRange, setTimeRange] = useState("week");
   const [error, setError] = useState(null);
+
+  // Get format based on time range
+  const getDateFormat = () => {
+    if (timeRange === "hour") return "hour";
+    if (timeRange === "day" || timeRange === "week") return "day";
+    return "week";
+  };
+
+  // Format period for display
+  const formatPeriod = (period) => toIST(period, getDateFormat());
 
   useEffect(() => {
     loadAnalytics();
@@ -180,7 +223,7 @@ export default function Analytics() {
           <Plot
             data={[
               {
-                x: data.trends.annotations.map((d) => d.period),
+                x: data.trends.annotations.map((d) => formatPeriod(d.period)),
                 y: data.trends.annotations.map((d) => d.count),
                 type: "scatter",
                 mode: "lines+markers",
@@ -210,7 +253,7 @@ export default function Analytics() {
           <Plot
             data={[
               {
-                x: data.trends.images.map((d) => d.period),
+                x: data.trends.images.map((d) => formatPeriod(d.period)),
                 y: data.trends.images.map((d) => d.count),
                 type: "bar",
                 marker: {
@@ -239,7 +282,7 @@ export default function Analytics() {
           </h3>
           <Plot
             data={data.trends.by_annotator.map((annotator) => ({
-              x: annotator.data.map((d) => d.period),
+              x: annotator.data.map((d) => formatPeriod(d.period)),
               y: annotator.data.map((d) => d.count),
               type: "scatter",
               mode: "lines+markers",
@@ -372,7 +415,7 @@ export default function Analytics() {
           <Plot
             data={[
               {
-                x: data.trends.flagged.map((d) => d.period),
+                x: data.trends.flagged.map((d) => formatPeriod(d.period)),
                 y: data.trends.flagged.map((d) => d.count),
                 type: "scatter",
                 mode: "lines+markers",

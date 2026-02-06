@@ -311,8 +311,6 @@ export default function BatchDetail() {
         return <CheckCircle className="w-3 h-3" />;
       case "verified":
         return <Target className="w-3 h-3" />;
-      case "completed":
-        return <CheckCircle className="w-3 h-3" />;
       default:
         return <Clock className="w-3 h-3" />;
     }
@@ -1093,14 +1091,6 @@ export default function BatchDetail() {
                 bgColor: "bg-violet-50",
                 icon: CheckCircle,
               },
-              {
-                key: "completed",
-                label: "Completed",
-                iconBg: "bg-blue-500",
-                borderColor: "border-blue-400",
-                bgColor: "bg-blue-50",
-                icon: Target,
-              },
             ].map(
               ({ key, label, iconBg, borderColor, bgColor, icon: Icon }) => (
                 <div
@@ -1681,7 +1671,6 @@ export default function BatchDetail() {
                         <option value="being_annotated">In Progress</option>
                         <option value="annotated">Annotated</option>
                         <option value="verified">Verified</option>
-                        <option value="completed">Completed</option>
                       </select>
                     </div>
                     <div>
@@ -1820,7 +1809,6 @@ export default function BatchDetail() {
                           <option value="being_annotated">In Progress</option>
                           <option value="annotated">Annotated</option>
                           <option value="verified">Verified</option>
-                          <option value="completed">Completed</option>
                         </select>
                       </div>
                       <div>

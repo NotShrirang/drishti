@@ -283,12 +283,12 @@ class UserViewSet(viewsets.ModelViewSet):
         for annotator in annotators:
             assigned_images = Image.objects.filter(assigned_to=annotator, is_active=True)
             completed = assigned_images.filter(
-                status__in=['annotated', 'verified', 'completed']
+                status__in=['annotated', 'verified']
             ).count()
             
             # Count verified images separately
             verified = assigned_images.filter(
-                status__in=['verified', 'completed']
+                status='verified'
             ).count()
             
             # Count only annotated (not yet verified)
@@ -1823,9 +1823,9 @@ class BatchViewSet(viewsets.ModelViewSet):
                 'assigned_to__id', 'assigned_to__username', 'assigned_to__first_name'
             ).annotate(
                 total=Count('id'),
-                completed=Count('id', filter=Q(status__in=['annotated', 'verified', 'completed'])),
+                completed=Count('id', filter=Q(status__in=['annotated', 'verified'])),
                 annotated=Count('id', filter=Q(status='annotated')),
-                verified=Count('id', filter=Q(status__in=['verified', 'completed'])),
+                verified=Count('id', filter=Q(status='verified')),
                 pending=Count('id', filter=Q(status__in=['inferred', 'being_annotated']))
             )
             
@@ -1873,7 +1873,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         # Calculate counts for the user
         total_images = images.count()
-        annotated_images = images.filter(status__in=['annotated', 'verified', 'completed']).count()
+        annotated_images = images.filter(status__in=['annotated', 'verified']).count()
         
         # Calculate class distribution statistics
         class_distribution = []
@@ -2559,14 +2559,12 @@ class ImageViewSet(viewsets.ModelViewSet):
         # Update batch stats with single aggregate query
         batch = image.batch
         stats = batch.images.filter(is_active=True).aggregate(
-            annotated=Count('id', filter=Q(status__in=['annotated', 'verified', 'completed'])),
-            verified=Count('id', filter=Q(status__in=['verified', 'completed'])),
-            completed=Count('id', filter=Q(status='completed'))
+            annotated=Count('id', filter=Q(status__in=['annotated', 'verified'])),
+            verified=Count('id', filter=Q(status='verified'))
         )
         batch.annotated_images = stats['annotated']
         batch.verified_images = stats['verified']
-        batch.completed_images = stats['completed']
-        batch.save(update_fields=['annotated_images', 'verified_images', 'completed_images'])
+        batch.save(update_fields=['annotated_images', 'verified_images'])
         
         # Update annotator performance stats atomically
         # Only record stats once per image (when time_spent_seconds > 0 and stats not yet recorded)
@@ -2653,7 +2651,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         image = self.get_object()
         new_status = request.data.get('status')
         
-        valid_statuses = ['inferred', 'being_annotated', 'annotated', 'verified', 'completed']
+        valid_statuses = ['inferred', 'being_annotated', 'annotated', 'verified']
         if new_status not in valid_statuses:
             return Response(
                 {'error': f'Invalid status. Must be one of: {valid_statuses}'},
@@ -2767,14 +2765,12 @@ class ImageViewSet(viewsets.ModelViewSet):
     def _update_batch_stats(self, batch):
         """Update batch statistics - only count active images (single query)"""
         stats = batch.images.filter(is_active=True).aggregate(
-            annotated=Count('id', filter=Q(status__in=['annotated', 'verified', 'completed'])),
-            verified=Count('id', filter=Q(status__in=['verified', 'completed'])),
-            completed=Count('id', filter=Q(status='completed'))
+            annotated=Count('id', filter=Q(status__in=['annotated', 'verified'])),
+            verified=Count('id', filter=Q(status='verified'))
         )
         batch.annotated_images = stats['annotated']
         batch.verified_images = stats['verified']
-        batch.completed_images = stats['completed']
-        batch.save(update_fields=['annotated_images', 'verified_images', 'completed_images'])
+        batch.save(update_fields=['annotated_images', 'verified_images'])
     
     @action(detail=False, methods=['get'])
     def my_work(self, request):
@@ -2784,7 +2780,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         # Only show active images
         assigned = Image.objects.filter(assigned_to=user, is_active=True)
         pending = assigned.filter(status__in=['inferred', 'being_annotated'])
-        completed = assigned.filter(status__in=['annotated', 'verified', 'completed'])
+        completed = assigned.filter(status__in=['annotated', 'verified'])
         
         # Group by batch - only show batches with active assigned images
         batches = Batch.objects.filter(images__assigned_to=user, images__is_active=True).distinct()
@@ -2796,7 +2792,7 @@ class ImageViewSet(viewsets.ModelViewSet):
                 'batch': BatchListSerializer(batch).data,
                 'total': batch_images.count(),
                 'pending': batch_images.filter(status__in=['inferred', 'being_annotated']).count(),
-                'completed': batch_images.filter(status__in=['annotated', 'verified', 'completed']).count()
+                'completed': batch_images.filter(status__in=['annotated', 'verified']).count()
             })
         
         return Response({
@@ -3343,7 +3339,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
         ).annotate(
             total_assigned=Count('id'),
             pending=Count('id', filter=Q(status__in=['inferred', 'being_annotated'])),
-            completed=Count('id', filter=Q(status__in=['annotated', 'verified', 'completed']))
+            completed=Count('id', filter=Q(status__in=['annotated', 'verified']))
         ).order_by('-total_assigned')
         
         # Get unassigned count
@@ -3633,11 +3629,11 @@ class AnalyticsView(APIView):
         total_images = Image.objects.filter(is_active=True).count()
         annotated_images = Image.objects.filter(
             is_active=True,
-            status__in=['annotated', 'verified', 'completed']
+            status__in=['annotated', 'verified']
         ).count()
         verified_images = Image.objects.filter(
             is_active=True,
-            status__in=['verified', 'completed']
+            status='verified'
         ).count()
         
         # === Quality Stats ===
@@ -3747,7 +3743,7 @@ class AnalyticsView(APIView):
             active_images=Count('images', filter=Q(images__is_active=True)),
             done_images=Count('images', filter=Q(
                 images__is_active=True,
-                images__status__in=['annotated', 'verified', 'completed']
+                images__status__in=['annotated', 'verified']
             ))
         ).values('id', 'name', 'active_images', 'done_images')[:10]
         

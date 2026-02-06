@@ -33,16 +33,16 @@ export default function Dashboard() {
       const batches = batchesRes.data;
 
       const totalImages = batches.reduce((sum, b) => sum + b.total_images, 0);
-      const completedImages = batches.reduce(
-        (sum, b) => sum + b.completed_images,
+      const verifiedImages = batches.reduce(
+        (sum, b) => sum + b.verified_images,
         0,
       );
 
       setStats({
         totalBatches: batches.length,
         totalImages,
-        completedImages,
-        pendingImages: totalImages - completedImages,
+        completedImages: verifiedImages,
+        pendingImages: totalImages - verifiedImages,
       });
 
       setRecentBatches(batches.slice(0, 5));
@@ -110,7 +110,7 @@ export default function Dashboard() {
         />
         <StatCard
           icon={CheckCircle}
-          label="Completed"
+          label="Verified"
           value={stats.completedImages.toLocaleString()}
           color="bg-green-500"
           subtext={`${stats.totalImages > 0 ? Math.round((stats.completedImages / stats.totalImages) * 100) : 0}% complete`}

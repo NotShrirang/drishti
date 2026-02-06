@@ -179,7 +179,6 @@ class BatchListSerializer(serializers.ModelSerializer):
     total_images = serializers.SerializerMethodField()
     annotated_images = serializers.SerializerMethodField()
     verified_images = serializers.SerializerMethodField()
-    completed_images = serializers.SerializerMethodField()
     yolo_model_name = serializers.CharField(source='yolo_model.name', read_only=True)
     qa_issues = serializers.SerializerMethodField()
     
@@ -187,7 +186,7 @@ class BatchListSerializer(serializers.ModelSerializer):
         model = Batch
         fields = ['id', 'name', 'status', 'progress_message', 'error_message',
                   'total_images', 'annotated_images', 'verified_images', 
-                  'completed_images', 'downloaded_by', 'downloaded_by_name', 
+                  'downloaded_by', 'downloaded_by_name', 
                   'downloaded_at', 'progress_percentage', 'batch_type',
                   'yolo_model', 'yolo_model_name', 'total_videos', 'processed_videos', 'qa_issues']
     
@@ -207,16 +206,13 @@ class BatchListSerializer(serializers.ModelSerializer):
     
     def get_annotated_images(self, obj):
         return self._get_user_images(obj).filter(
-            status__in=['annotated', 'verified', 'completed']
+            status__in=['annotated', 'verified']
         ).count()
     
     def get_verified_images(self, obj):
         return self._get_user_images(obj).filter(
-            status__in=['verified', 'completed']
+            status='verified'
         ).count()
-    
-    def get_completed_images(self, obj):
-        return self._get_user_images(obj).filter(status='completed').count()
     
     def get_progress_percentage(self, obj):
         total = self.get_total_images(obj)
@@ -250,7 +246,7 @@ class BatchDetailSerializer(serializers.ModelSerializer):
         model = Batch
         fields = ['id', 'name', 'gdrive_link', 'gdrive_id', 'local_path', 'status',
                   'progress_message', 'error_message', 'total_images', 'annotated_images', 
-                  'verified_images', 'completed_images', 'downloaded_by', 'downloaded_by_name', 
+                  'verified_images', 'downloaded_by', 'downloaded_by_name', 
                   'downloaded_at', 'class_labels', 'created_at', 'updated_at', 'batch_type',
                   'extract_every_n_frames', 'yolo_model', 'yolo_model_name', 
                   'total_videos', 'processed_videos', 'processing_progress']

@@ -86,7 +86,6 @@ class Batch(models.Model):
     total_images = models.IntegerField(default=0)
     annotated_images = models.IntegerField(default=0)
     verified_images = models.IntegerField(default=0)
-    completed_images = models.IntegerField(default=0)
     
     # Video stats
     total_videos = models.IntegerField(default=0)
@@ -143,7 +142,6 @@ class Image(models.Model):
         ('being_annotated', 'Being Annotated'),
         ('annotated', 'Annotated'),
         ('verified', 'Verified'),
-        ('completed', 'Completed'),
     ]
     
     VERIFICATION_STATUS_CHOICES = [
