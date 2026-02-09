@@ -2684,6 +2684,13 @@ class ImageViewSet(viewsets.ModelViewSet):
         # Update image status
         new_status = data.get('status', 'annotated')
         old_status = image.status
+
+        # Safety net: never downgrade from 'verified' to 'annotated' via save_annotations.
+        # This prevents race conditions where a concurrent auto-save overwrites a verify action.
+        # Un-verification should only happen through explicit endpoints (flag, update_status).
+        if old_status == 'verified' and new_status == 'annotated':
+            new_status = 'verified'
+
         image.status = new_status
         if new_status == 'annotated' and old_status != 'annotated':
             image.annotated_by = request.user
@@ -2817,6 +2824,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         return Response(ImageDetailSerializer(image).data)
     
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def verify(self, request, pk=None):
         """Verify image annotations (for data admins and ML engineers)"""
         image = self.get_object()
@@ -2848,6 +2856,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         return Response(ImageDetailSerializer(image).data)
     
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def flag(self, request, pk=None):
         """Flag image annotations as wrong (for data admins and ML engineers)"""
         image = self.get_object()
@@ -2877,6 +2886,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         return Response(ImageDetailSerializer(image).data)
     
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def rectify(self, request, pk=None):
         """Mark flagged image as rectified (for data annotators)"""
         image = self.get_object()

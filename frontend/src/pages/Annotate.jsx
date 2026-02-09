@@ -170,10 +170,20 @@ export default function Annotate() {
     setIsVerifying(true);
     try {
       const currentImageId = currentImage.id;
+
+      // Cancel and flush any pending auto-save BEFORE verify to prevent race condition.
+      // Without this, the debounced auto-save can fire during the verify await and
+      // overwrite status back to 'annotated' on the backend.
+      const store = useAnnotationStore.getState();
+      store.cancelPendingSave();
+      await store.flushPendingSave();
+
       const response = await imagesAPI.verify(currentImageId);
 
       // Use the verify response directly — no extra fetch needed
+      // Also reset save flags so goToImage's flushPendingSave doesn't trigger a redundant save
       useAnnotationStore.getState().updateImageInListDirect(response.data);
+      useAnnotationStore.setState({ hasUnsavedChanges: false, imageModified: false });
 
       // Find next annotated but not verified image
       const nextIndex = getNextUnverifiedIndex();
@@ -329,9 +339,15 @@ export default function Annotate() {
 
     setIsVerifying(true);
     try {
+      // Cancel and flush any pending auto-save BEFORE verify to prevent race condition
+      const store = useAnnotationStore.getState();
+      store.cancelPendingSave();
+      await store.flushPendingSave();
+
       const response = await imagesAPI.verify(currentImage.id);
       // Use the verify response directly — no extra fetch needed
       useAnnotationStore.getState().updateImageInListDirect(response.data);
+      useAnnotationStore.setState({ hasUnsavedChanges: false, imageModified: false });
       alert("Image annotations verified successfully!");
     } catch (error) {
       console.error("Failed to verify image:", error);
