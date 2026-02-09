@@ -27,12 +27,20 @@ INSTALLED_APPS = [
     # Third party
     'rest_framework',
     'corsheaders',
+    'silk',
     # Local
     'core',
 ]
 
+# Add debug toolbar in development
+if DEBUG:
+    INSTALLED_APPS += ['debug_toolbar']
+
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
+    # Profiling — must be early to wrap the full request lifecycle
+    'silk.middleware.SilkyMiddleware',
+    'core.middleware.RequestTimingMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -42,6 +50,10 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+# Add debug toolbar middleware in development
+if DEBUG:
+    MIDDLEWARE.insert(0, 'debug_toolbar.middleware.DebugToolbarMiddleware')
 
 ROOT_URLCONF = 'drishti.urls'
 
@@ -63,7 +75,7 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'drishti.wsgi.application'
 
-# Database - SQLite3
+# Database
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
@@ -113,6 +125,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # CORS settings
 CORS_ALLOW_ALL_ORIGINS = True  # For development
 CORS_ALLOW_CREDENTIALS = True
+CORS_EXPOSE_HEADERS = ['X-Request-Duration-Ms', 'X-Query-Count']
 
 # REST Framework settings
 REST_FRAMEWORK = {
@@ -132,3 +145,99 @@ R2_SECRET_ACCESS_KEY = os.getenv('R2_SECRET_ACCESS_KEY', '')
 R2_BUCKET_NAME = os.getenv('R2_BUCKET_NAME', 'drishti-bucket')
 R2_ENDPOINT = os.getenv('R2_ENDPOINT', '')
 R2_PRESIGNED_URL_EXPIRY = int(os.getenv('R2_PRESIGNED_URL_EXPIRY', '14400'))  # 4 hours default
+
+# ─── Django Silk — API Profiling ────────────────────────────────────────────
+SILKY_PYTHON_PROFILER = True               # Enable cProfile on each request
+SILKY_PYTHON_PROFILER_BINARY = True        # Store binary profile data (for analysis)
+SILKY_MAX_RECORDED_REQUESTS = 10_000       # Keep last 10K requests in DB
+SILKY_MAX_RECORDED_REQUESTS_CHECK_PERCENT = 10  # Check cleanup every 10% of requests
+SILKY_META = True                          # Record Silk's own overhead
+SILKY_INTERCEPT_PERCENT = 100              # Profile 100% of requests (reduce in prod)
+SILKY_MAX_REQUEST_BODY_SIZE = 1024         # Cap stored request body at 1KB
+SILKY_MAX_RESPONSE_BODY_SIZE = 1024        # Cap stored response body at 1KB
+SILKY_AUTHENTICATION = False               # No Django session auth required (app uses JWT)
+SILKY_AUTHORISATION = False                # Access controlled by nginx/network instead
+
+# ─── Django Debug Toolbar ───────────────────────────────────────────────────
+INTERNAL_IPS = ['127.0.0.1', '172.0.0.0/8']
+DEBUG_TOOLBAR_CONFIG = {
+    'SHOW_TOOLBAR_CALLBACK': lambda request: DEBUG,
+    'RESULTS_CACHE_SIZE': 100,
+}
+
+# ─── Structured Logging ────────────────────────────────────────────────────
+LOG_DIR = BASE_DIR / 'logs'
+os.makedirs(LOG_DIR, exist_ok=True)
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'verbose': {
+            'format': '[{asctime}] {levelname} {name} {message}',
+            'style': '{',
+            'datefmt': '%Y-%m-%d %H:%M:%S',
+        },
+        'api_timing': {
+            'format': '[{asctime}] [API] {message}',
+            'style': '{',
+            'datefmt': '%Y-%m-%d %H:%M:%S',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'verbose',
+        },
+        'app_file': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': str(LOG_DIR / 'app.log'),
+            'maxBytes': 10 * 1024 * 1024,  # 10 MB
+            'backupCount': 5,
+            'formatter': 'verbose',
+        },
+        'api_timing_file': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': str(LOG_DIR / 'api_timing.log'),
+            'maxBytes': 10 * 1024 * 1024,  # 10 MB
+            'backupCount': 5,
+            'formatter': 'api_timing',
+        },
+        'error_file': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': str(LOG_DIR / 'error.log'),
+            'maxBytes': 10 * 1024 * 1024,  # 10 MB
+            'backupCount': 5,
+            'formatter': 'verbose',
+            'level': 'ERROR',
+        },
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console', 'app_file', 'error_file'],
+            'level': 'WARNING',
+        },
+        'django.request': {
+            'handlers': ['console', 'app_file', 'error_file'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        'core': {
+            'handlers': ['console', 'app_file', 'error_file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'core.middleware.timing': {
+            'handlers': ['console', 'api_timing_file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
+}
+
+# Enable SQL query logging in DEBUG mode (shows every query in console)
+if DEBUG:
+    LOGGING['loggers']['django.db.backends'] = {
+        'handlers': ['console'],
+        'level': 'WARNING',  # Set to DEBUG to see all SQL queries
+    }

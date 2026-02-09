@@ -9,7 +9,13 @@ from django.conf.urls.static import static
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/', include('core.urls')),
+    path('silk/', include('silk.urls', namespace='silk')),
 ]
+
+# Debug toolbar in development
+if settings.DEBUG:
+    import debug_toolbar
+    urlpatterns += [path('__debug__/', include(debug_toolbar.urls))]
 
 # Serve static and media files in development
 if settings.DEBUG:

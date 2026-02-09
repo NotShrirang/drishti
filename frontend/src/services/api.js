@@ -33,7 +33,25 @@ const handleAuthError = (error) => {
   return Promise.reject(error);
 };
 
-api.interceptors.response.use((response) => response, handleAuthError);
+// Log API performance metrics from backend timing headers
+const logPerformance = (response) => {
+  if (import.meta.env.DEV) {
+    const duration = response.headers['x-request-duration-ms'];
+    const queries = response.headers['x-query-count'];
+    if (duration && queries) {
+      const method = response.config.method.toUpperCase();
+      const url = response.config.url;
+      const isWarn = parseInt(duration) > 500 || parseInt(queries) > 20;
+      const logFn = isWarn ? console.warn : console.debug;
+      logFn(
+        `[API] ${method} ${url} → ${duration}ms, ${queries} queries, status=${response.status}`
+      );
+    }
+  }
+  return response;
+};
+
+api.interceptors.response.use(logPerformance, handleAuthError);
 
 // Auth API
 export const authAPI = {
