@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams, Link } from "react-router-dom";
 import { useAnnotationStore } from "../stores/annotationStore";
 import { useAuthImage } from "../hooks/useAuthImage";
 import { useAuthStore } from "../stores/authStore";
@@ -37,6 +37,7 @@ import {
 export default function Annotate() {
   const { batchId, imageId } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { hasAdminAccess } = useAuthStore();
 
   const {
@@ -157,10 +158,23 @@ export default function Annotate() {
     return currentImageIndex;
   };
 
-  // Load batch on mount with optional specific image
+  // Build filter query string for back navigation links
+  const filterQueryString = searchParams.toString();
+  const backToUrl = `/batches/${batchId}${filterQueryString ? `?${filterQueryString}` : ""}`;
+
+  // Load batch on mount with optional specific image and filter params
   useEffect(() => {
     const startImageId = imageId ? parseInt(imageId) : null;
-    loadBatch(batchId, startImageId);
+    // Read filter params from URL search params
+    const filterKeys = ["status", "assignment", "assigned_to", "annotation_count", "class_ids", "quality"];
+    const filterParams = {};
+    filterKeys.forEach((key) => {
+      const value = searchParams.get(key);
+      if (value) filterParams[key] = value;
+    });
+    const hasFilters = Object.keys(filterParams).length > 0;
+    loadBatch(batchId, startImageId, hasFilters ? filterParams : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batchId, imageId]);
 
   // Handler for verify and next (defined before useEffect that uses it)
@@ -411,7 +425,7 @@ export default function Annotate() {
       <div className="flex flex-col items-center justify-center h-full bg-slate-900 text-white p-6">
         <h2 className="text-2xl font-bold mb-4">No images in this batch</h2>
         <Link
-          to={`/batches/${batchId}`}
+          to={backToUrl}
           className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg transition-colors flex items-center gap-2"
         >
           <ArrowLeft className="w-5 h-5" />
@@ -432,7 +446,7 @@ export default function Annotate() {
           <div className="flex items-center px-4 py-3 border-b border-slate-700/50 gap-3">
             {/* Left: Back */}
             <Link
-              to={`/batches/${batchId}`}
+              to={backToUrl}
               className="p-1 -ml-1 text-slate-400 hover:text-white transition-colors flex-shrink-0"
             >
               <ArrowLeft className="w-6 h-6" />
@@ -567,7 +581,7 @@ export default function Annotate() {
           {/* Left: Navigation & Context */}
           <div className="flex items-center gap-3">
             <Link
-              to={`/batches/${batchId}`}
+              to={backToUrl}
               className="text-slate-400 hover:text-white transition-colors p-1"
               title="Back to Batch"
             >

@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
 import {
   batchesAPI,
@@ -55,6 +55,7 @@ import {
 export default function BatchDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { hasAdminAccess, isMLEngineer, isSuperAdmin, user } = useAuthStore();
   const [batch, setBatch] = useState(null);
   const [images, setImages] = useState([]);
@@ -66,11 +67,14 @@ export default function BatchDetail() {
   const [showReallocationModal, setShowReallocationModal] = useState(false);
   const [showReassignModal, setShowReassignModal] = useState(false);
   const [showStats, setShowStats] = useState(false);
-  const [imageFilter, setImageFilter] = useState("all"); // all, assigned, unassigned
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [annotationCountFilter, setAnnotationCountFilter] = useState("all"); // all, 0, 1-5, 6-10, 11-20, 21+
-  const [classFilter, setClassFilter] = useState([]); // array of selected class_ids
-  const [annotatorFilter, setAnnotatorFilter] = useState("all"); // filter by annotator
+  const [imageFilter, setImageFilter] = useState(() => searchParams.get("assignment") || "all");
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get("status") || "all");
+  const [annotationCountFilter, setAnnotationCountFilter] = useState(() => searchParams.get("annotation_count") || "all");
+  const [classFilter, setClassFilter] = useState(() => {
+    const ids = searchParams.get("class_ids");
+    return ids ? ids.split(",").map(Number) : [];
+  });
+  const [annotatorFilter, setAnnotatorFilter] = useState(() => searchParams.get("assigned_to") || "all");
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [annotators, setAnnotators] = useState([]); // list of annotators
@@ -86,7 +90,7 @@ export default function BatchDetail() {
   const [showValidationModal, setShowValidationModal] = useState(false);
   const [isValidating, setIsValidating] = useState(false);
   const [validationResults, setValidationResults] = useState(null);
-  const [qualityFilter, setQualityFilter] = useState("all"); // all, issues, okay
+  const [qualityFilter, setQualityFilter] = useState(() => searchParams.get("quality") || "all");
 
   // Background validation state
   const [isValidatingBackground, setIsValidatingBackground] = useState(false);
@@ -241,6 +245,32 @@ export default function BatchDetail() {
     classFilter,
     qualityFilter,
   ]);
+
+  // Sync filter state → URL search params
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    if (imageFilter !== "all") params.set("assignment", imageFilter);
+    if (annotatorFilter !== "all") params.set("assigned_to", annotatorFilter);
+    if (annotationCountFilter !== "all") params.set("annotation_count", annotationCountFilter);
+    if (classFilter.length > 0) params.set("class_ids", classFilter.join(","));
+    if (qualityFilter !== "all") params.set("quality", qualityFilter);
+    setSearchParams(params, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusFilter, imageFilter, annotatorFilter, annotationCountFilter, classFilter, qualityFilter]);
+
+  // Build query string for annotate links (carries filters forward)
+  const filterQueryString = useMemo(() => {
+    const params = new URLSearchParams();
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    if (imageFilter !== "all") params.set("assignment", imageFilter);
+    if (annotatorFilter !== "all") params.set("assigned_to", annotatorFilter);
+    if (annotationCountFilter !== "all") params.set("annotation_count", annotationCountFilter);
+    if (classFilter.length > 0) params.set("class_ids", classFilter.join(","));
+    if (qualityFilter !== "all") params.set("quality", qualityFilter);
+    const str = params.toString();
+    return str ? `?${str}` : "";
+  }, [statusFilter, imageFilter, annotatorFilter, annotationCountFilter, classFilter, qualityFilter]);
 
   const loadImagesInternal = async (page = 1, reset = false) => {
     if (isLoadingMore && !reset) return;
@@ -2229,7 +2259,7 @@ export default function BatchDetail() {
                     </div>
 
                     <Link
-                      to={`/annotate/${batch.id}/${image.id}`}
+                      to={`/annotate/${batch.id}/${image.id}${filterQueryString}`}
                       className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-transparent hover:border-blue-400 transition-all shadow-sm hover:shadow-lg block"
                       ref={
                         index === filteredImages.length - 5 && hasNextPage

@@ -73,6 +73,7 @@ export const useAnnotationStore = create((set, get) => ({
   totalImagesCount: 0, // Total images in batch (from API count)
   currentImageIndex: 0,
   currentImage: null,
+  filterParams: null, // Filter params from URL for filtered annotation navigation
 
   // Annotations for current image
   annotations: [],
@@ -106,12 +107,15 @@ export const useAnnotationStore = create((set, get) => ({
   HISTORY_TIMEOUT: 5 * 60 * 1000, // 5 minutes in milliseconds
 
   // Load batch with images
-  loadBatch: async (batchId, startImageId = null) => {
+  loadBatch: async (batchId, startImageId = null, filterParams = null) => {
     // Prevent concurrent batch loads
-    const { isLoading, currentBatch } = get();
+    const { isLoading, currentBatch, filterParams: currentFilterParams } = get();
 
-    // If the same batch is already loaded, just navigate to the specific image if provided
-    if (currentBatch && currentBatch.id === parseInt(batchId)) {
+    // Check if filters changed (compare serialized to handle object reference differences)
+    const filtersChanged = JSON.stringify(filterParams || null) !== JSON.stringify(currentFilterParams || null);
+
+    // If the same batch is already loaded with same filters, just navigate to the specific image if provided
+    if (currentBatch && currentBatch.id === parseInt(batchId) && !filtersChanged) {
       console.log('Batch already loaded');
       if (startImageId) {
         console.log('Navigating to specific image:', startImageId);
@@ -136,9 +140,11 @@ export const useAnnotationStore = create((set, get) => ({
       const batchRes = await batchesAPI.getById(batchId);
 
       // Fetch ONLY the first page initially for instant loading
+      // Include filter params if provided (for filtered annotation navigation)
       const firstPageRes = await batchesAPI.getImages(batchId, {
         page: 1,
-        page_size: 100
+        page_size: 100,
+        ...(filterParams || {}),
       });
 
       const firstPageImages = firstPageRes.data.results;
@@ -153,6 +159,7 @@ export const useAnnotationStore = create((set, get) => ({
         classLabels: batchRes.data.class_labels || [],
         currentImageIndex: 0,
         isLoading: false,
+        filterParams: filterParams || null,
       });
 
       // Load the first image immediately so user sees something right away
@@ -176,12 +183,14 @@ export const useAnnotationStore = create((set, get) => ({
   loadRemainingImages: async (batchId, totalPages) => {
     try {
       let allRemainingImages = [];
+      const { filterParams } = get();
 
       // Load all remaining pages
       for (let page = 2; page <= totalPages; page++) {
         const imagesRes = await batchesAPI.getImages(batchId, {
           page,
-          page_size: 100
+          page_size: 100,
+          ...(filterParams || {}),
         });
         allRemainingImages = [...allRemainingImages, ...imagesRes.data.results];
 
