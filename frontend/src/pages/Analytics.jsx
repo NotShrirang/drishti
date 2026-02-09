@@ -15,20 +15,85 @@ import {
 import { analyticsAPI } from "../services/api";
 
 const TIME_RANGES = [
-  { value: "hour", label: "Last 24 Hours" },
-  { value: "day", label: "Last 7 Days" },
-  { value: "week", label: "Last 4 Weeks" },
-  { value: "month", label: "Last Year" },
+  { value: "1h", label: "Last 1 Hour" },
+  { value: "6h", label: "Last 6 Hours" },
+  { value: "12h", label: "Last 12 Hours" },
+  { value: "24h", label: "Last 24 Hours" },
+  { value: "48h", label: "Last 48 Hours" },
+  { value: "7d", label: "Last 7 Days" },
+  { value: "14d", label: "Last 14 Days" },
+  { value: "30d", label: "Last 30 Days" },
+  { value: "90d", label: "Last 3 Months" },
+  { value: "180d", label: "Last 6 Months" },
+  { value: "1y", label: "Last 1 Year" },
+  { value: "2y", label: "Last 2 Years" },
+  { value: "5y", label: "Last 5 Years" },
+  { value: "10y", label: "Last 10 Years" },
+  { value: "all", label: "All Time" },
 ];
 
-// Convert UTC ISO string to IST formatted string
-const toIST = (isoString, format = "short") => {
-  const date = new Date(isoString);
-  const options = {
-    timeZone: "Asia/Kolkata",
-  };
+const AGGREGATIONS = [
+  {
+    group: "Minutes",
+    options: [
+      { value: "1min", label: "1 Minute" },
+      { value: "2min", label: "2 Minutes" },
+      { value: "5min", label: "5 Minutes" },
+      { value: "10min", label: "10 Minutes" },
+      { value: "15min", label: "15 Minutes" },
+      { value: "30min", label: "30 Minutes" },
+    ],
+  },
+  {
+    group: "Hours",
+    options: [
+      { value: "1hour", label: "1 Hour" },
+      { value: "2hour", label: "2 Hours" },
+      { value: "3hour", label: "3 Hours" },
+      { value: "6hour", label: "6 Hours" },
+      { value: "12hour", label: "12 Hours" },
+      { value: "24hour", label: "24 Hours" },
+    ],
+  },
+  {
+    group: "Days",
+    options: [{ value: "1day", label: "1 Day" }],
+  },
+  {
+    group: "Weeks",
+    options: [
+      { value: "1week", label: "1 Week" },
+      { value: "2week", label: "2 Weeks" },
+      { value: "4week", label: "4 Weeks" },
+    ],
+  },
+  {
+    group: "Months",
+    options: [
+      { value: "1month", label: "1 Month" },
+      { value: "2month", label: "2 Months" },
+      { value: "3month", label: "3 Months" },
+      { value: "4month", label: "4 Months" },
+      { value: "6month", label: "6 Months" },
+    ],
+  },
+  {
+    group: "Years",
+    options: [
+      { value: "1year", label: "1 Year" },
+      { value: "2year", label: "2 Years" },
+      { value: "5year", label: "5 Years" },
+      { value: "10year", label: "10 Years" },
+    ],
+  },
+];
 
-  if (format === "hour") {
+// Convert UTC ISO string to IST formatted string based on aggregation unit
+const toIST = (isoString, aggregation = "1day") => {
+  const date = new Date(isoString);
+  const options = { timeZone: "Asia/Kolkata" };
+
+  if (aggregation.includes("min")) {
     return date.toLocaleString("en-IN", {
       ...options,
       day: "2-digit",
@@ -37,18 +102,32 @@ const toIST = (isoString, format = "short") => {
       minute: "2-digit",
       hour12: true,
     });
-  } else if (format === "day" || format === "short") {
+  } else if (aggregation.includes("hour")) {
     return date.toLocaleString("en-IN", {
       ...options,
       day: "2-digit",
       month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
     });
-  } else if (format === "week") {
+  } else if (aggregation.includes("day") || aggregation.includes("week")) {
     return date.toLocaleString("en-IN", {
       ...options,
       day: "2-digit",
       month: "short",
       year: "2-digit",
+    });
+  } else if (aggregation.includes("month")) {
+    return date.toLocaleString("en-IN", {
+      ...options,
+      month: "short",
+      year: "numeric",
+    });
+  } else if (aggregation.includes("year")) {
+    return date.toLocaleString("en-IN", {
+      ...options,
+      year: "numeric",
     });
   }
   return date.toLocaleString("en-IN", { ...options });
@@ -57,28 +136,22 @@ const toIST = (isoString, format = "short") => {
 export default function Analytics() {
   const [data, setData] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [timeRange, setTimeRange] = useState("week");
+  const [timeRange, setTimeRange] = useState("30d");
+  const [aggregation, setAggregation] = useState("1day");
   const [error, setError] = useState(null);
 
-  // Get format based on time range
-  const getDateFormat = () => {
-    if (timeRange === "hour") return "hour";
-    if (timeRange === "day" || timeRange === "week") return "day";
-    return "week";
-  };
-
-  // Format period for display
-  const formatPeriod = (period) => toIST(period, getDateFormat());
+  // Format period for display based on aggregation
+  const formatPeriod = (period) => toIST(period, aggregation);
 
   useEffect(() => {
     loadAnalytics();
-  }, [timeRange]);
+  }, [timeRange, aggregation]);
 
   const loadAnalytics = async () => {
     try {
       setIsLoading(true);
       setError(null);
-      const res = await analyticsAPI.get({ range: timeRange });
+      const res = await analyticsAPI.get({ range: timeRange, aggregate: aggregation });
       setData(res.data);
     } catch (err) {
       console.error("Failed to load analytics:", err);
@@ -162,12 +235,27 @@ export default function Analytics() {
           <select
             value={timeRange}
             onChange={(e) => setTimeRange(e.target.value)}
-            className="px-4 py-2 border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="px-4 py-2 border border-slate-300 rounded-lg bg-white text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             {TIME_RANGES.map((range) => (
               <option key={range.value} value={range.value}>
                 {range.label}
               </option>
+            ))}
+          </select>
+          <select
+            value={aggregation}
+            onChange={(e) => setAggregation(e.target.value)}
+            className="px-4 py-2 border border-slate-300 rounded-lg bg-white text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            {AGGREGATIONS.map((group) => (
+              <optgroup key={group.group} label={group.group}>
+                {group.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
           <button

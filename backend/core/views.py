@@ -1935,7 +1935,10 @@ class BatchViewSet(viewsets.ModelViewSet):
         images = batch.images.filter(is_active=True).select_related(
             'assigned_to',
             'annotated_by',
-            'verified_by'
+            'verified_by',
+            'flagged_by',
+        ).prefetch_related(
+            'annotations', 'annotations__class_label',
         ).order_by('id')
         
         # Data annotators can only see their assigned images
@@ -2505,6 +2508,8 @@ class BatchViewSet(viewsets.ModelViewSet):
             verification_status__in=['flagged', 'rectified']
         ).select_related(
             'assigned_to', 'annotated_by', 'flagged_by', 'rectified_by'
+        ).prefetch_related(
+            'annotations', 'annotations__class_label',
         ).order_by('-flagged_at')
         
         # For data annotators, only show their assigned images
@@ -3887,51 +3892,126 @@ class YOLOModelViewSet(viewsets.ModelViewSet):
 
 class AnalyticsView(APIView):
     """Analytics endpoints for ML Engineers"""
-    
+
+    RANGE_MAP = {
+        '1h': timedelta(hours=1),
+        '6h': timedelta(hours=6),
+        '12h': timedelta(hours=12),
+        '24h': timedelta(hours=24),
+        '48h': timedelta(hours=48),
+        '7d': timedelta(days=7),
+        '14d': timedelta(days=14),
+        '30d': timedelta(days=30),
+        '90d': timedelta(days=90),
+        '180d': timedelta(days=180),
+        '1y': timedelta(days=365),
+        '2y': timedelta(days=730),
+        '5y': timedelta(days=1825),
+        '10y': timedelta(days=3650),
+    }
+
+    AGGREGATE_MAP = {
+        '1min': ('minute', 1), '2min': ('minute', 2), '5min': ('minute', 5),
+        '10min': ('minute', 10), '15min': ('minute', 15), '30min': ('minute', 30),
+        '1hour': ('hour', 1), '2hour': ('hour', 2), '3hour': ('hour', 3),
+        '6hour': ('hour', 6), '12hour': ('hour', 12), '24hour': ('hour', 24),
+        '1day': ('day', 1),
+        '1week': ('week', 1), '2week': ('week', 2), '4week': ('week', 4),
+        '1month': ('month', 1), '2month': ('month', 2), '3month': ('month', 3),
+        '4month': ('month', 4), '6month': ('month', 6),
+        '1year': ('year', 1), '2year': ('year', 2), '5year': ('year', 5), '10year': ('year', 10),
+    }
+
+    def _floor_period(self, period, base_unit, multiplier):
+        """Floor a datetime to the nearest N-unit boundary for multi-unit aggregation."""
+        if base_unit == 'minute':
+            return period.replace(minute=(period.minute // multiplier) * multiplier, second=0, microsecond=0)
+        elif base_unit == 'hour':
+            return period.replace(hour=(period.hour // multiplier) * multiplier, minute=0, second=0, microsecond=0)
+        elif base_unit == 'week':
+            ref = datetime(2000, 1, 3, tzinfo=timezone.utc)
+            total_weeks = (period - ref).days // 7
+            floored = (total_weeks // multiplier) * multiplier
+            return ref + timedelta(weeks=floored)
+        elif base_unit == 'month':
+            total_months = period.year * 12 + (period.month - 1)
+            floored_total = (total_months // multiplier) * multiplier
+            return period.replace(
+                year=floored_total // 12,
+                month=floored_total % 12 + 1,
+                day=1, hour=0, minute=0, second=0, microsecond=0
+            )
+        elif base_unit == 'year':
+            return period.replace(
+                year=(period.year // multiplier) * multiplier,
+                month=1, day=1, hour=0, minute=0, second=0, microsecond=0
+            )
+        return period
+
+    def _aggregate_trend(self, queryset_data, base_unit, multiplier):
+        """Aggregate trend query results, merging periods for multi-unit intervals."""
+        if multiplier == 1:
+            return [
+                {'period': item['period'].isoformat(), 'count': item['count']}
+                for item in queryset_data
+            ]
+
+        merged = {}
+        for item in queryset_data:
+            floored = self._floor_period(item['period'], base_unit, multiplier)
+            key = floored.isoformat()
+            if key in merged:
+                merged[key]['count'] += item['count']
+            else:
+                merged[key] = {'period': key, 'count': item['count']}
+
+        return sorted(merged.values(), key=lambda x: x['period'])
+
     def get(self, request):
         user = request.user
         if not user.is_authenticated:
             return Response({'error': 'Authentication required'}, status=status.HTTP_401_UNAUTHORIZED)
-        
+
         if getattr(user, 'role', None) not in ['ml_engineer', 'super_admin']:
             return Response({'error': 'Only ML Engineers can access analytics'}, status=status.HTTP_403_FORBIDDEN)
-        
-        # Get time range from query params
-        time_range = request.query_params.get('range', 'week')  # hour, day, week, month
-        
-        from django.db.models.functions import TruncHour, TruncDay, TruncWeek, TruncMonth
+
+        # Get time range and aggregation from query params
+        time_range = request.query_params.get('range', '30d')
+        aggregate = request.query_params.get('aggregate', '1day')
+
+        from django.db.models.functions import TruncMinute, TruncHour, TruncDay, TruncWeek, TruncMonth, TruncYear
         from django.db.models import Sum, Avg
-        
-        # Determine time truncation and filter based on range
+
+        trunc_funcs = {
+            'minute': TruncMinute, 'hour': TruncHour, 'day': TruncDay,
+            'week': TruncWeek, 'month': TruncMonth, 'year': TruncYear,
+        }
+
+        # Determine time filter
         now = timezone.now()
-        if time_range == 'hour':
-            trunc_func = TruncHour
-            time_filter = now - timedelta(hours=24)
-        elif time_range == 'day':
-            trunc_func = TruncDay
-            time_filter = now - timedelta(days=7)
-        elif time_range == 'week':
-            trunc_func = TruncDay
-            time_filter = now - timedelta(weeks=4)
-        else:  # month
-            trunc_func = TruncWeek
-            time_filter = now - timedelta(days=365)
+        td = self.RANGE_MAP.get(time_range)
+        time_filter = (now - td) if td else None  # None = all time
+
+        # Determine aggregation
+        base_unit, multiplier = self.AGGREGATE_MAP.get(aggregate, ('day', 1))
+        trunc_func = trunc_funcs[base_unit]
         
         # === Annotation Trends ===
         # Annotations created over time (boxes created)
-        annotation_trend = Annotation.objects.filter(
-            created_at__gte=time_filter
-        ).annotate(
+        ann_qs = Annotation.objects.all()
+        if time_filter:
+            ann_qs = ann_qs.filter(created_at__gte=time_filter)
+        annotation_trend = ann_qs.annotate(
             period=trunc_func('created_at')
         ).values('period').annotate(
             count=Count('id')
         ).order_by('period')
-        
+
         # Images annotated over time
-        image_trend = Image.objects.filter(
-            annotated_at__gte=time_filter,
-            annotated_at__isnull=False
-        ).annotate(
+        img_qs = Image.objects.filter(annotated_at__isnull=False)
+        if time_filter:
+            img_qs = img_qs.filter(annotated_at__gte=time_filter)
+        image_trend = img_qs.annotate(
             period=trunc_func('annotated_at')
         ).values('period').annotate(
             count=Count('id')
@@ -3972,25 +4052,27 @@ class AnalyticsView(APIView):
         ).count()
         
         # Flagged images trend
-        flagged_trend = Image.objects.filter(
-            flagged_at__gte=time_filter,
-            flagged_at__isnull=False
-        ).annotate(
+        flagged_qs = Image.objects.filter(flagged_at__isnull=False)
+        if time_filter:
+            flagged_qs = flagged_qs.filter(flagged_at__gte=time_filter)
+        flagged_trend = flagged_qs.annotate(
             period=trunc_func('flagged_at')
         ).values('period').annotate(
             count=Count('id')
         ).order_by('period')
-        
+
         # === Per-Annotator Trend (Images completed over time by annotator) ===
-        annotator_trend_raw = Image.objects.filter(
-            annotated_at__gte=time_filter,
+        ann_trend_qs = Image.objects.filter(
             annotated_at__isnull=False,
             annotated_by__isnull=False
-        ).annotate(
+        )
+        if time_filter:
+            ann_trend_qs = ann_trend_qs.filter(annotated_at__gte=time_filter)
+        annotator_trend_raw = ann_trend_qs.annotate(
             period=trunc_func('annotated_at')
         ).values(
-            'period', 
-            'annotated_by__id', 
+            'period',
+            'annotated_by__id',
             'annotated_by__username',
             'annotated_by__first_name',
             'annotated_by__last_name'
@@ -4005,22 +4087,31 @@ class AnalyticsView(APIView):
             '#ec4899', '#06b6d4', '#84cc16', '#f97316', '#6366f1'
         ]
         color_idx = 0
+        # First pass: group raw data by annotator
+        annotator_raw = {}
         for item in annotator_trend_raw:
             annotator_id = item['annotated_by__id']
-            if annotator_id not in annotator_trends:
+            if annotator_id not in annotator_raw:
                 name = f"{item['annotated_by__first_name'] or ''} {item['annotated_by__last_name'] or ''}".strip()
                 if not name:
                     name = item['annotated_by__username']
-                annotator_trends[annotator_id] = {
+                annotator_raw[annotator_id] = {
                     'name': name,
                     'color': annotator_colors[color_idx % len(annotator_colors)],
                     'data': []
                 }
                 color_idx += 1
-            annotator_trends[annotator_id]['data'].append({
-                'period': item['period'].isoformat(),
+            annotator_raw[annotator_id]['data'].append({
+                'period': item['period'],
                 'count': item['count']
             })
+        # Second pass: aggregate each annotator's data for multi-unit intervals
+        for annotator_id, info in annotator_raw.items():
+            annotator_trends[annotator_id] = {
+                'name': info['name'],
+                'color': info['color'],
+                'data': self._aggregate_trend(info['data'], base_unit, multiplier)
+            }
         
         # === Class Distribution ===
         class_distribution = Annotation.objects.values(
@@ -4099,6 +4190,7 @@ class AnalyticsView(APIView):
         
         return Response({
             'time_range': time_range,
+            'aggregate': aggregate,
             'overview': {
                 'total_annotations': total_annotations,
                 'total_images': total_images,
@@ -4116,18 +4208,9 @@ class AnalyticsView(APIView):
                 'rectified_images': rectified_images,
             },
             'trends': {
-                'annotations': [
-                    {'period': item['period'].isoformat(), 'count': item['count']}
-                    for item in annotation_trend
-                ],
-                'images': [
-                    {'period': item['period'].isoformat(), 'count': item['count']}
-                    for item in image_trend
-                ],
-                'flagged': [
-                    {'period': item['period'].isoformat(), 'count': item['count']}
-                    for item in flagged_trend
-                ],
+                'annotations': self._aggregate_trend(annotation_trend, base_unit, multiplier),
+                'images': self._aggregate_trend(image_trend, base_unit, multiplier),
+                'flagged': self._aggregate_trend(flagged_trend, base_unit, multiplier),
                 'by_annotator': list(annotator_trends.values()),
             },
             'class_distribution': [

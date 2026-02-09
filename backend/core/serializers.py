@@ -134,16 +134,22 @@ class ImageListSerializer(serializers.ModelSerializer):
                   'annotation_count', 'width', 'height', 'class_ids', 'quality_issues', 'image_url']
     
     def get_annotation_count(self, obj):
+        # Use prefetched annotations if available (avoids N+1 query)
+        if hasattr(obj, '_prefetched_objects_cache') and 'annotations' in obj._prefetched_objects_cache:
+            return len(obj._prefetched_objects_cache['annotations'])
         return obj.annotations.count()
-    
+
     def get_class_ids(self, obj):
         """Return unique class IDs present in this image's annotations"""
+        if hasattr(obj, '_prefetched_objects_cache') and 'annotations' in obj._prefetched_objects_cache:
+            return list(set(a.class_label.class_id for a in obj._prefetched_objects_cache['annotations']))
         return list(obj.annotations.values_list('class_label__class_id', flat=True).distinct())
-    
+
     def get_quality_issues(self, obj):
         """Return count of annotations with quality issues"""
-        issues = obj.annotations.exclude(quality_status__in=['okay', 'unknown']).count()
-        return issues
+        if hasattr(obj, '_prefetched_objects_cache') and 'annotations' in obj._prefetched_objects_cache:
+            return sum(1 for a in obj._prefetched_objects_cache['annotations'] if a.quality_status not in ('okay', 'unknown'))
+        return obj.annotations.exclude(quality_status__in=['okay', 'unknown']).count()
     
     def get_image_url(self, obj):
         """Return presigned URL for R2 storage, or None to fall back to /serve/ endpoint"""
