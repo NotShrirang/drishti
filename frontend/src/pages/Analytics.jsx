@@ -274,21 +274,21 @@ export default function Analytics() {
           icon={Box}
           label="Total Annotations"
           value={data.overview.total_annotations.toLocaleString()}
-          subtext={`+${data.overview.recent_annotations_24h.toLocaleString()} in 24h`}
+          subtext={`+${data.overview.recent_annotations_24h.toLocaleString()} in last 24h`}
           color="purple"
         />
         <StatCard
           icon={Image}
           label="Images Annotated"
           value={data.overview.annotated_images.toLocaleString()}
-          subtext={`${data.overview.completion_rate}% of ${data.overview.total_images.toLocaleString()}`}
+          subtext={`of ${data.overview.total_images.toLocaleString()} total images`}
           color="blue"
         />
         <StatCard
           icon={CheckCircle}
           label="Verified Images"
           value={data.overview.verified_images.toLocaleString()}
-          subtext={`+${data.overview.recent_images_24h.toLocaleString()} in 24h`}
+          subtext={`+${data.overview.recent_images_24h.toLocaleString()} in last 24h`}
           color="green"
         />
         <StatCard

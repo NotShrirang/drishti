@@ -4017,20 +4017,35 @@ class AnalyticsView(APIView):
             count=Count('id')
         ).order_by('period')
         
-        # === Overall Stats ===
-        total_annotations = Annotation.objects.count()
+        # === Overall Stats (filtered by time range) ===
+        ann_stats_qs = Annotation.objects.all()
+        if time_filter:
+            ann_stats_qs = ann_stats_qs.filter(created_at__gte=time_filter)
+        total_annotations = ann_stats_qs.count()
+
         total_images = Image.objects.filter(is_active=True).count()
-        annotated_images = Image.objects.filter(
+
+        annotated_qs = Image.objects.filter(
             is_active=True,
             status__in=['annotated', 'verified']
-        ).count()
-        verified_images = Image.objects.filter(
+        )
+        if time_filter:
+            annotated_qs = annotated_qs.filter(annotated_at__gte=time_filter)
+        annotated_images = annotated_qs.count()
+
+        verified_qs = Image.objects.filter(
             is_active=True,
             status='verified'
-        ).count()
-        
-        # === Quality Stats ===
-        quality_distribution = Annotation.objects.values('quality_status').annotate(
+        )
+        if time_filter:
+            verified_qs = verified_qs.filter(verified_at__gte=time_filter)
+        verified_images = verified_qs.count()
+
+        # === Quality Stats (filtered by time range) ===
+        quality_ann_qs = Annotation.objects.all()
+        if time_filter:
+            quality_ann_qs = quality_ann_qs.filter(created_at__gte=time_filter)
+        quality_distribution = quality_ann_qs.values('quality_status').annotate(
             count=Count('id')
         )
         quality_dict = {item['quality_status']: item['count'] for item in quality_distribution}
