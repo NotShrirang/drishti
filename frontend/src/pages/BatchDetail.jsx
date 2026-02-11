@@ -111,7 +111,9 @@ export default function BatchDetail() {
   const [downloadProgress, setDownloadProgress] = useState(null);
   const [folderPath, setFolderPath] = useState("");
   const [downloadError, setDownloadError] = useState("");
+  const [serverOnly, setServerOnly] = useState(false);
   const downloadPollRef = useRef(null);
+  const serverOnlyRef = useRef(false);
 
   // Annotator QA stats
   const [annotatorQAStats, setAnnotatorQAStats] = useState([]);
@@ -2529,10 +2531,10 @@ export default function BatchDetail() {
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold text-slate-800">
-                    Download to Server
+                    Download Batch
                   </h3>
                   <p className="text-sm text-slate-500">
-                    Save images and YOLO annotations to a server folder
+                    Export images and YOLO annotations
                   </p>
                 </div>
               </div>
@@ -2563,6 +2565,20 @@ export default function BatchDetail() {
                       <span className="font-mono font-medium">classes.txt</span> ({batch.total_images} images).
                     </p>
                   </div>
+                  <label className="flex items-center gap-2 mt-3 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={serverOnly}
+                      onChange={(e) => {
+                        setServerOnly(e.target.checked);
+                        serverOnlyRef.current = e.target.checked;
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-sm text-slate-700">
+                      Save to server only <span className="text-slate-400">(skip local download)</span>
+                    </span>
+                  </label>
                 </>
               )}
 
@@ -2606,6 +2622,19 @@ export default function BatchDetail() {
                 </div>
               )}
 
+              {/* Zipping stage */}
+              {isDownloading && downloadProgress?.export_stage === "zipping" && (
+                <div className="flex items-center gap-3 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                  <Loader2 className="w-5 h-5 text-blue-600 animate-spin flex-shrink-0" />
+                  <div>
+                    <span className="text-sm font-medium text-blue-800">Creating zip archive...</span>
+                    <p className="text-xs text-blue-600 mt-0.5">
+                      Packing {downloadProgress.export_current} files. This may take a few minutes for large batches.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Completed */}
               {downloadProgress?.export_stage === "completed" && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4">
@@ -2623,6 +2652,18 @@ export default function BatchDetail() {
                     <p className="text-sm text-amber-600 mt-1">
                       {downloadProgress.export_errors} image(s) had errors and were skipped.
                     </p>
+                  )}
+                  {downloadProgress.export_zip_ready && (
+                    <button
+                      onClick={() => {
+                        const downloadUrl = batchesAPI.getDownloadZipUrl(id);
+                        window.open(downloadUrl, "_blank");
+                      }}
+                      className="mt-3 flex items-center gap-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm rounded-lg transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download to Local Machine
+                    </button>
                   )}
                 </div>
               )}
@@ -2652,6 +2693,8 @@ export default function BatchDetail() {
                   setIsDownloading(false);
                   setDownloadProgress(null);
                   setDownloadError("");
+                  setServerOnly(false);
+                  serverOnlyRef.current = false;
                 }}
                 className="flex-1 px-4 py-2.5 border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors text-slate-700 font-medium"
               >
@@ -2663,7 +2706,8 @@ export default function BatchDetail() {
                     setDownloadError("");
                     setIsDownloading(true);
                     try {
-                      await batchesAPI.downloadToServer(id, folderPath.trim());
+                      const downloadLocally = !serverOnlyRef.current;
+                      await batchesAPI.downloadToServer(id, folderPath.trim(), downloadLocally);
                       // Start polling
                       downloadPollRef.current = setInterval(async () => {
                         try {
@@ -2673,6 +2717,11 @@ export default function BatchDetail() {
                             clearInterval(downloadPollRef.current);
                             downloadPollRef.current = null;
                             setIsDownloading(false);
+                            // Auto-trigger local download if zip is ready
+                            if (res.data.export_stage === "completed" && res.data.export_zip_ready) {
+                              const downloadUrl = batchesAPI.getDownloadZipUrl(id);
+                              window.open(downloadUrl, "_blank");
+                            }
                           }
                         } catch (err) {
                           console.error("Failed to poll download status:", err);

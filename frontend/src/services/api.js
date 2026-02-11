@@ -105,10 +105,14 @@ export const batchesAPI = {
   getQualityIssues: (id, params = {}) =>
     api.get(`/batches/${id}/quality_issues/`, { params }),
   getFlaggedImages: (id) => api.get(`/batches/${id}/flagged_images/`),
-  downloadToServer: (id, name) =>
-    api.post(`/batches/${id}/download_to_server/`, { name }),
+  downloadToServer: (id, name, downloadLocally = true) =>
+    api.post(`/batches/${id}/download_to_server/`, { name, download_locally: downloadLocally }),
   getServerDownloadStatus: (id) =>
     api.get(`/batches/${id}/server_download_status/`),
+  getDownloadZipUrl: (id) => {
+    const token = localStorage.getItem('token');
+    return `${BACKEND_URL}/batches/${id}/download_zip/?token=${encodeURIComponent(token)}`;
+  },
 };
 
 // Images API

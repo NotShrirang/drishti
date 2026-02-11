@@ -33,16 +33,18 @@ class JWTAuthenticationMiddleware:
             if request.path.startswith(path):
                 return self.get_response(request)
         
-        # Get token from header
+        # Get token from header, or from query param for file download endpoints
         auth_header = request.headers.get('Authorization', '')
-        
-        if not auth_header or not auth_header.startswith('Bearer '):
+
+        if auth_header and auth_header.startswith('Bearer '):
+            token = auth_header[7:]  # Remove 'Bearer ' prefix
+        elif '/download_zip/' in request.path and request.GET.get('token'):
+            token = request.GET['token']
+        else:
             return JsonResponse(
                 {'error': 'Authentication required'},
                 status=401
             )
-        
-        token = auth_header[7:]  # Remove 'Bearer ' prefix
         
         if not token:
             return JsonResponse(

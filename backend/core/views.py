@@ -1700,6 +1700,9 @@ class BatchViewSet(viewsets.ModelViewSet):
         if not export_name:
             export_name = batch.name
 
+        # Whether to also create a zip for local download
+        download_locally = request.data.get('download_locally', True)
+
         # Sanitize name: replace non-alphanumeric (except dash/underscore) with underscore
         safe_name = re.sub(r'[^\w\-]', '_', export_name)
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -1716,7 +1719,7 @@ class BatchViewSet(viewsets.ModelViewSet):
 
         # Check if an export is already in progress
         progress = batch.processing_progress or {}
-        if progress.get('export_stage') == 'downloading':
+        if progress.get('export_stage') in ('downloading', 'zipping'):
             return Response(
                 {'error': 'An export is already in progress for this batch'},
                 status=status.HTTP_409_CONFLICT
@@ -1741,13 +1744,14 @@ class BatchViewSet(viewsets.ModelViewSet):
             'export_current_file': '',
             'export_folder': folder_path,
             'export_errors': 0,
+            'export_zip_path': '',
         }
         batch.save(update_fields=['processing_progress'])
 
         # Start background thread
         thread = threading.Thread(
             target=self._download_batch_to_server_async,
-            args=(batch.id, folder_path)
+            args=(batch.id, folder_path, download_locally)
         )
         thread.daemon = True
         thread.start()
@@ -1758,7 +1762,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             'folder_path': folder_path,
         })
 
-    def _download_batch_to_server_async(self, batch_id, folder_path):
+    def _download_batch_to_server_async(self, batch_id, folder_path, create_zip=False):
         """Background worker to download batch images and generate YOLO annotations."""
         import django
         django.db.connections.close_all()
@@ -1821,6 +1825,28 @@ class BatchViewSet(viewsets.ModelViewSet):
                 for cl in class_labels:
                     f.write(cl.name + '\n')
 
+            # Phase 3: Create zip if requested (for local download)
+            zip_path = ''
+            if create_zip:
+                batch.refresh_from_db(fields=['processing_progress'])
+                progress = batch.processing_progress or {}
+                progress.update({
+                    'export_stage': 'zipping',
+                    'export_current_file': 'Creating zip archive...',
+                })
+                batch.processing_progress = progress
+                batch.save(update_fields=['processing_progress'])
+
+                zip_path = folder_path.rstrip('/') + '.zip'
+                with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_STORED) as zf:
+                    for root, dirs, files in os.walk(folder_path):
+                        for file in files:
+                            file_path = os.path.join(root, file)
+                            arcname = os.path.relpath(file_path, os.path.dirname(folder_path))
+                            zf.write(file_path, arcname)
+
+                logger.info(f"Batch {batch_id} zip created: {zip_path} ({os.path.getsize(zip_path)} bytes)")
+
             # Mark completed
             batch.refresh_from_db(fields=['processing_progress'])
             progress = batch.processing_progress or {}
@@ -1830,6 +1856,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                 'export_total': total,
                 'export_current_file': '',
                 'export_errors': errors,
+                'export_zip_path': zip_path,
             })
             batch.processing_progress = progress
             batch.save(update_fields=['processing_progress'])
@@ -1864,7 +1891,48 @@ class BatchViewSet(viewsets.ModelViewSet):
             'export_folder': progress.get('export_folder', ''),
             'export_errors': progress.get('export_errors', 0),
             'export_error_message': progress.get('export_error_message', ''),
+            'export_zip_ready': bool(progress.get('export_zip_path')),
         })
+
+    @action(detail=True, methods=['get'])
+    def download_zip(self, request, pk=None):
+        """Stream the pre-built zip to the client for local download.
+        Accepts auth token via query param (?token=...) for direct browser downloads."""
+        from django.http import FileResponse
+
+        batch = self.get_object()
+
+        # Only admins can download
+        if request.user.role not in ('super_admin', 'ml_engineer', 'data_admin'):
+            return Response(
+                {'error': 'Only admins can download batches'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        progress = batch.processing_progress or {}
+        if progress.get('export_stage') != 'completed':
+            return Response(
+                {'error': 'Export is not completed yet'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        zip_path = progress.get('export_zip_path', '')
+        if not zip_path or not os.path.exists(zip_path):
+            return Response(
+                {'error': 'Zip file not found. Re-run export with local download enabled.'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        zip_filename = os.path.basename(zip_path)
+        response = FileResponse(
+            open(zip_path, 'rb'),
+            content_type='application/zip',
+        )
+        response['Content-Disposition'] = f'attachment; filename="{zip_filename}"'
+        response['Content-Length'] = os.path.getsize(zip_path)
+        # Disable nginx proxy buffering for large file streaming
+        response['X-Accel-Buffering'] = 'no'
+        return response
 
     def _apply_image_filters(self, images, request):
         """Apply common filters to an image queryset"""
