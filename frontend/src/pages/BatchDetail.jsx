@@ -112,6 +112,7 @@ export default function BatchDetail() {
   const [folderPath, setFolderPath] = useState("");
   const [downloadError, setDownloadError] = useState("");
   const [serverOnly, setServerOnly] = useState(false);
+  const [downloadScope, setDownloadScope] = useState("all"); // "all" | "filtered" | "selected"
   const downloadPollRef = useRef(null);
   const serverOnlyRef = useRef(false);
 
@@ -247,6 +248,30 @@ export default function BatchDetail() {
     classFilter,
     qualityFilter,
   ]);
+
+  // Whether any grid filters are active
+  const hasActiveFilters = useMemo(() => {
+    return (
+      statusFilter !== "all" ||
+      imageFilter !== "all" ||
+      annotatorFilter !== "all" ||
+      annotationCountFilter !== "all" ||
+      classFilter.length > 0 ||
+      qualityFilter !== "all"
+    );
+  }, [statusFilter, imageFilter, annotatorFilter, annotationCountFilter, classFilter, qualityFilter]);
+
+  // Human-readable summary of active filters
+  const activeFilterDescription = useMemo(() => {
+    const parts = [];
+    if (statusFilter !== "all") parts.push(`status: ${statusFilter}`);
+    if (imageFilter !== "all") parts.push(imageFilter);
+    if (annotatorFilter !== "all") parts.push("specific annotator");
+    if (annotationCountFilter !== "all") parts.push(`annotations: ${annotationCountFilter}`);
+    if (classFilter.length > 0) parts.push(`${classFilter.length} class(es)`);
+    if (qualityFilter !== "all") parts.push(`quality: ${qualityFilter}`);
+    return parts.join(", ");
+  }, [statusFilter, imageFilter, annotatorFilter, annotationCountFilter, classFilter, qualityFilter]);
 
   // Sync filter state → URL search params
   useEffect(() => {
@@ -581,6 +606,17 @@ export default function BatchDetail() {
     setSelectedImages([]);
   };
 
+  const openDownloadModal = () => {
+    if (selectedImages.length > 0) {
+      setDownloadScope("selected");
+    } else if (hasActiveFilters) {
+      setDownloadScope("filtered");
+    } else {
+      setDownloadScope("all");
+    }
+    setShowDownloadModal(true);
+  };
+
   const handleDeleteSelectedImages = async () => {
     if (selectedImages.length === 0) return;
 
@@ -827,7 +863,7 @@ export default function BatchDetail() {
 
               {hasAdminAccess() && (
                 <button
-                  onClick={() => setShowDownloadModal(true)}
+                  onClick={openDownloadModal}
                   className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg font-medium transition-colors"
                   title="Download to Server"
                 >
@@ -905,7 +941,7 @@ export default function BatchDetail() {
 
               {hasAdminAccess() && (
                 <button
-                  onClick={() => setShowDownloadModal(true)}
+                  onClick={openDownloadModal}
                   className="flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-700 px-2 py-3 rounded-xl text-xs font-medium"
                 >
                   <Download className="w-5 h-5 mb-0.5" />
@@ -2557,12 +2593,64 @@ export default function BatchDetail() {
                   {downloadError && (
                     <p className="text-sm text-red-600 mt-1">{downloadError}</p>
                   )}
+
+                  {/* Download scope selection */}
+                  <div className="mt-3 space-y-2">
+                    <label className="block text-sm font-medium text-slate-700">
+                      Export Scope
+                    </label>
+                    {[
+                      { value: "all", label: "All Images", count: batch.total_images, show: true },
+                      { value: "annotated", label: "Annotated Images", count: stats?.status_distribution?.annotated || 0, show: true },
+                      { value: "verified", label: "Verified Images", count: stats?.status_distribution?.verified || 0, show: true },
+                      { value: "filtered", label: "Filtered Images", count: totalImagesCount, show: hasActiveFilters, description: activeFilterDescription },
+                      { value: "selected", label: "Selected Images", count: selectedImages.length, show: selectedImages.length > 0 },
+                    ].filter(opt => opt.show).map(opt => (
+                      <label
+                        key={opt.value}
+                        className={`flex items-center gap-3 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                          downloadScope === opt.value
+                            ? "border-blue-500 bg-blue-50"
+                            : "border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="downloadScope"
+                          value={opt.value}
+                          checked={downloadScope === opt.value}
+                          onChange={() => setDownloadScope(opt.value)}
+                          className="w-4 h-4 text-blue-600 focus:ring-blue-500"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <span className="text-sm font-medium text-slate-700">
+                            {opt.label}
+                          </span>
+                          <span className="text-xs text-slate-500 ml-1">
+                            ({opt.count})
+                          </span>
+                          {opt.description && (
+                            <p className="text-xs text-slate-400 truncate mt-0.5">
+                              {opt.description}
+                            </p>
+                          )}
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+
                   <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 mt-3">
                     <p className="text-xs text-slate-500">
                       Saved to <span className="font-mono font-medium">downloads/{folderPath || batch.name}_&lt;timestamp&gt;/</span> with{" "}
                       <span className="font-mono font-medium">images/</span>,{" "}
                       <span className="font-mono font-medium">labels/</span>, and{" "}
-                      <span className="font-mono font-medium">classes.txt</span> ({batch.total_images} images).
+                      <span className="font-mono font-medium">classes.txt</span> ({{
+                        all: batch.total_images,
+                        annotated: stats?.status_distribution?.annotated || 0,
+                        verified: stats?.status_distribution?.verified || 0,
+                        filtered: totalImagesCount,
+                        selected: selectedImages.length,
+                      }[downloadScope]} images).
                     </p>
                   </div>
                   <label className="flex items-center gap-2 mt-3 cursor-pointer select-none">
@@ -2694,6 +2782,7 @@ export default function BatchDetail() {
                   setDownloadProgress(null);
                   setDownloadError("");
                   setServerOnly(false);
+                  setDownloadScope("all");
                   serverOnlyRef.current = false;
                 }}
                 className="flex-1 px-4 py-2.5 border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors text-slate-700 font-medium"
@@ -2707,7 +2796,17 @@ export default function BatchDetail() {
                     setIsDownloading(true);
                     try {
                       const downloadLocally = !serverOnlyRef.current;
-                      await batchesAPI.downloadToServer(id, folderPath.trim(), downloadLocally);
+                      const scopeOpts = {};
+                      if (downloadScope === "selected") {
+                        scopeOpts.imageIds = selectedImages;
+                      } else if (downloadScope === "filtered") {
+                        scopeOpts.filters = getFilterParams();
+                      } else if (downloadScope === "annotated") {
+                        scopeOpts.filters = { status: "annotated" };
+                      } else if (downloadScope === "verified") {
+                        scopeOpts.filters = { status: "verified" };
+                      }
+                      await batchesAPI.downloadToServer(id, folderPath.trim(), downloadLocally, scopeOpts);
                       // Start polling
                       downloadPollRef.current = setInterval(async () => {
                         try {

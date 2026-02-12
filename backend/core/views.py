@@ -1703,17 +1703,30 @@ class BatchViewSet(viewsets.ModelViewSet):
         # Whether to also create a zip for local download
         download_locally = request.data.get('download_locally', True)
 
+        # Optional: selective download by image IDs or filters
+        image_ids = request.data.get('image_ids')
+        filters = request.data.get('filters')
+
         # Sanitize name: replace non-alphanumeric (except dash/underscore) with underscore
         safe_name = re.sub(r'[^\w\-]', '_', export_name)
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         folder_name = f"{safe_name}_{timestamp}"
         folder_path = os.path.join('/downloads', folder_name)
 
-        # Check batch has images
-        total_images = batch.images.filter(is_active=True).count()
+        # Build image queryset based on scope
+        image_qs = batch.images.filter(is_active=True)
+        if image_ids:
+            image_qs = image_qs.filter(id__in=image_ids)
+        elif filters:
+            image_qs = self._apply_image_filters_from_dict(image_qs, filters)
+
+        # Resolve IDs upfront before spawning thread
+        resolved_image_ids = list(image_qs.values_list('id', flat=True))
+        total_images = len(resolved_image_ids)
+
         if total_images == 0:
             return Response(
-                {'error': 'Batch has no active images to download'},
+                {'error': 'No matching images to download'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -1751,7 +1764,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         # Start background thread
         thread = threading.Thread(
             target=self._download_batch_to_server_async,
-            args=(batch.id, folder_path, download_locally)
+            args=(batch.id, folder_path, download_locally, resolved_image_ids)
         )
         thread.daemon = True
         thread.start()
@@ -1762,7 +1775,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             'folder_path': folder_path,
         })
 
-    def _download_batch_to_server_async(self, batch_id, folder_path, create_zip=False):
+    def _download_batch_to_server_async(self, batch_id, folder_path, create_zip=False, image_ids=None):
         """Background worker to download batch images and generate YOLO annotations."""
         import django
         django.db.connections.close_all()
@@ -1772,7 +1785,10 @@ class BatchViewSet(viewsets.ModelViewSet):
             images_folder = os.path.join(folder_path, 'images')
             labels_folder = os.path.join(folder_path, 'labels')
 
-            image_qs = batch.images.filter(is_active=True).order_by('filename')
+            image_qs = batch.images.filter(is_active=True)
+            if image_ids is not None:
+                image_qs = image_qs.filter(id__in=image_ids)
+            image_qs = image_qs.order_by('filename')
             total = image_qs.count()
             errors = 0
 
@@ -1934,27 +1950,27 @@ class BatchViewSet(viewsets.ModelViewSet):
         response['X-Accel-Buffering'] = 'no'
         return response
 
-    def _apply_image_filters(self, images, request):
-        """Apply common filters to an image queryset"""
+    def _apply_image_filters_from_dict(self, images, filters):
+        """Apply common filters to an image queryset using a plain dict."""
         # Filter by status
-        status_filter = request.query_params.get('status')
+        status_filter = filters.get('status')
         if status_filter and status_filter != 'all':
             images = images.filter(status=status_filter)
-        
+
         # Filter by assignment status (assigned/unassigned)
-        assignment_filter = request.query_params.get('assignment')
+        assignment_filter = filters.get('assignment')
         if assignment_filter == 'assigned':
             images = images.filter(assigned_to__isnull=False)
         elif assignment_filter == 'unassigned':
             images = images.filter(assigned_to__isnull=True)
-        
+
         # Filter by assigned_to (specific annotator) - for admins filtering
-        assigned_to = request.query_params.get('assigned_to')
-        if assigned_to and assigned_to != 'all' and request.user.role != 'data_annotator':
+        assigned_to = filters.get('assigned_to')
+        if assigned_to and assigned_to != 'all':
             images = images.filter(assigned_to_id=assigned_to)
-        
+
         # Filter by annotation count ranges
-        annotation_count_filter = request.query_params.get('annotation_count')
+        annotation_count_filter = filters.get('annotation_count')
         if annotation_count_filter and annotation_count_filter != 'all':
             # Annotate with count
             images = images.annotate(ann_count=Count('annotations'))
@@ -1968,18 +1984,21 @@ class BatchViewSet(viewsets.ModelViewSet):
                 images = images.filter(ann_count__gte=11, ann_count__lte=20)
             elif annotation_count_filter == '21+':
                 images = images.filter(ann_count__gte=21)
-        
+
         # Filter by class IDs (images containing annotations of specific classes)
-        class_ids = request.query_params.get('class_ids')
+        class_ids = filters.get('class_ids')
         if class_ids:
-            class_id_list = [int(cid) for cid in class_ids.split(',') if cid.strip()]
+            if isinstance(class_ids, str):
+                class_id_list = [int(cid) for cid in class_ids.split(',') if cid.strip()]
+            else:
+                class_id_list = [int(cid) for cid in class_ids]
             if class_id_list:
                 images = images.filter(
                     annotations__class_label__class_id__in=class_id_list
                 ).distinct()
-        
+
         # Filter by quality issues
-        quality_filter = request.query_params.get('quality')
+        quality_filter = filters.get('quality')
         if quality_filter and quality_filter != 'all':
             # Annotate with count of annotations that have quality issues
             images = images.annotate(
@@ -1992,8 +2011,12 @@ class BatchViewSet(viewsets.ModelViewSet):
                 images = images.filter(quality_issue_count__gt=0)
             elif quality_filter == 'okay':
                 images = images.filter(quality_issue_count=0)
-        
+
         return images
+
+    def _apply_image_filters(self, images, request):
+        """Apply common filters to an image queryset from request query params."""
+        return self._apply_image_filters_from_dict(images, request.query_params)
     
     @action(detail=True, methods=['get'])
     def images(self, request, pk=None):
