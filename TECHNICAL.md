@@ -213,6 +213,10 @@ class BatchViewSet(viewsets.ModelViewSet):
     def download_status(self, request, pk=None):
         """Real-time processing progress"""
 
+    @action(detail=True, methods=['post'])
+    def download_to_server(self, request, pk=None):
+        """Export images + YOLO annotations with selective download"""
+
 class ImageViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def smart_assign(self, request):
@@ -776,6 +780,78 @@ services:
   ]
 }
 ```
+
+---
+
+## Batch Export System
+
+### Server-Side Download
+
+The batch export system allows admins to download images and YOLO-format annotations to the server filesystem. Downloads run as background threads with real-time progress tracking.
+
+```python
+@action(detail=True, methods=['post'])
+def download_to_server(self, request, pk=None):
+    """
+    Export images and YOLO annotations to /downloads/<name>_<timestamp>/
+
+    POST body options:
+    - name: Export folder name (default: batch name)
+    - download_locally: Whether to create zip for browser download (default: true)
+    - image_ids: List of specific image IDs to export
+    - filters: Dict of filter params (status, assignment, annotation_count, etc.)
+
+    Scope resolution order:
+    1. image_ids provided → export only those images
+    2. filters provided → apply filters to batch images
+    3. Neither → export all active images (default)
+    """
+```
+
+### Selective Download
+
+The download endpoint supports three export modes:
+
+| Mode | Parameter | Use Case |
+|------|-----------|----------|
+| **All Images** | _(no extra params)_ | Full batch export |
+| **Selected Images** | `image_ids: [1, 2, 3]` | Manual checkbox selection |
+| **Filtered Images** | `filters: { status: "verified" }` | Status, assignment, class, quality filters |
+
+The backend uses `_apply_image_filters_from_dict()` to apply the same filtering logic used by the image grid API, but from a POST body dict instead of GET query params.
+
+### Export Output Structure
+
+```
+/downloads/<name>_<timestamp>/
+├── images/          # Original image files
+│   ├── frame_001.jpg
+│   └── frame_002.jpg
+├── labels/          # YOLO format annotation files
+│   ├── frame_001.txt
+│   └── frame_002.txt
+└── classes.txt      # Class label mapping
+```
+
+### Soft Delete System
+
+Batches and images support soft delete with trash management:
+
+```python
+# Batch soft delete
+class Batch(Model):
+    is_deleted = BooleanField(default=False)  # Soft delete flag
+
+# Image soft delete
+class Image(Model):
+    is_active = BooleanField(default=True)    # Soft delete flag
+    deleted_at = DateTimeField(null=True)     # Deletion timestamp
+```
+
+- Deleted batches/images are hidden from normal views but preserved in the database
+- Trash page (`/trash`) allows admins to restore or permanently delete items
+- Batch deletion cascades to all images (sets `is_active=False` and `deleted_at`)
+- Permanent deletion removes database records and storage files
 
 ---
 

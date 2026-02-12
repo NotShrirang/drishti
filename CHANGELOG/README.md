@@ -4,9 +4,9 @@ This directory contains the complete commit history for the Drishti YOLO Annotat
 
 ## Quick Summary
 
-**41 commits** across **11 days** of active development (Dec 22, 2025 - Feb 4, 2026)
+**53 commits** across **16 days** of active development (Dec 22, 2025 - Feb 12, 2026)
 
-📌 **[View Latest Commit Details](./LATEST.md)** - Enhanced annotation API with database optimization (Feb 4, 2026)
+📌 **[View Latest Commit Details](./LATEST.md)** - Selective image download for batch export (Feb 12, 2026)
 
 **Key Achievements:**
 
@@ -20,6 +20,8 @@ This directory contains the complete commit history for the Drishti YOLO Annotat
 - 👥 Built comprehensive role-based permission system (Super Admin, Data Admin, etc.)
 - 📊 Added detailed analytics dashboards for annotator productivity tracking
 - 🛠️ Enhanced with bulk operations, image flagging, and advanced filtering
+- 📦 Server-side batch export with selective image download and YOLO format output
+- 🗑️ Soft delete with trash management for batches and images
 
 ## Structure
 
@@ -38,6 +40,18 @@ Each changelog file follows this format:
 
 ### 2026
 
+- [February 12, 2026](./2026-02-12.md) - 1 commit
+  - Selective image download with export scope selection (all, annotated, verified, filtered, selected)
+- [February 11, 2026](./2026-02-11.md) - 1 commit
+  - Server-only download mode with optional zip creation
+- [February 10, 2026](./2026-02-10.md) - 1 commit
+  - Analytics KPI cards respect selected time range
+- [February 9, 2026](./2026-02-09.md) - 4 commits
+  - Verification race condition fix, API timing middleware, analytics time range overhaul, URL filter persistence
+- [February 6, 2026](./2026-02-06.md) - 4 commits
+  - Server download functionality, soft delete with trash page, removed completed status, verification flow improvements
+- [February 5, 2026](./2026-02-05.md) - 1 commit
+  - Analytics dashboard, sidebar collapse, verified status preservation, nested box selection
 - [February 4, 2026](./2026-02-04.md) - 3 commits
   - Enhanced annotation API with database indexes and debounced auto-save for better performance
   - Server-side image filtering with multiple criteria for better batch management
@@ -96,22 +110,37 @@ Each changelog file follows this format:
 
 ## Total Statistics
 
-- **Total Commits**: 40
-- **Date Range**: December 22, 2025 - February 4, 2026
+- **Total Commits**: 52
+- **Date Range**: December 22, 2025 - February 12, 2026
 - **Authors**: shrirang-skylark
-- **Total Days with Activity**: 11
+- **Total Days with Activity**: 16
 
 ## All Commits (Chronological)
 
 ### February 2026 (Latest)
 
-1. **Enhanced annotation API** - Optimized with database indexes, atomic transactions, and debounced auto-save
-2. **Server-side image filtering** - Implemented comprehensive filtering by status, assignment, annotations, classes, and quality
-3. **Annotator performance stats** - Added detailed dashboard showing productivity metrics for each team member
+1. **Selective image download** - Export scope selection (all, annotated, verified, filtered, selected) with dict-based filter refactor
+2. **Server-only download mode** - Optional zip creation, server-only export for large batches
+3. **Analytics time range on KPIs** - Overview stats cards respect selected time period
+4. **URL filter persistence** - Filters carry forward between batch detail and annotation pages
+5. **Analytics time range overhaul** - Custom date ranges, smart aggregation, optimized batch images API
+6. **API timing middleware** - Request duration logging, structured logging config, nginx timing
+7. **Verification race condition fix** - Prevent auto-save from overwriting verification status changes
+8. **Soft delete with trash** - Batch and image soft delete, trash page with restore/permanent delete
+9. **Server download** - Background export of images + YOLO annotations to server filesystem
+10. **Verification flow cleanup** - Streamlined state management for verify-and-next workflow
+11. **Remove completed status** - Simplified image status flow to end at verified
+12. **Analytics dashboard** - Comprehensive charts, KPIs, and annotator performance tables
 
 ### February 2026 (Early)
 
-4. **API endpoint fix** - Resolved nginx and API routing configuration issues
+13. **Enhanced annotation API** - Optimized with database indexes, atomic transactions, and debounced auto-save
+14. **Server-side image filtering** - Implemented comprehensive filtering by status, assignment, annotations, classes, and quality
+15. **Annotator performance stats** - Added detailed dashboard showing productivity metrics for each team member
+
+### February 2026 (Start)
+
+16. **API endpoint fix** - Resolved nginx and API routing configuration issues
 
 ### February 2026 (Start)
 
@@ -198,6 +227,12 @@ Each changelog file follows this format:
 - Annotator progress and performance statistics
 - API configuration improvements
 - R2 storage enhancements
+- Comprehensive analytics dashboard with flexible time ranges
+- Server-side batch export with YOLO format output
+- Soft delete with trash management for batches and images
+- Selective image download (by status, filters, or manual selection)
+- API performance monitoring with request timing middleware
+- URL filter persistence across page navigation
 
 ## File Modification Types
 
@@ -214,4 +249,4 @@ Each changelog file follows this format:
 
 ---
 
-_Last Updated: February 4, 2026_
+_Last Updated: February 12, 2026_

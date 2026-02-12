@@ -15,6 +15,9 @@ A powerful, production-ready web-based YOLO data annotation tool with advanced u
 - **Auto-save**: Real-time automatic saving of annotations to prevent data loss.
 - **Class Management**: Support for custom class labels with color coding, including `classes.txt` import.
 - **Image Soft Delete**: Bulk delete multiple images with soft-delete for data recovery.
+- **Trash Management**: Dedicated trash page for restoring or permanently deleting batches and images.
+- **Batch Export**: Download images and YOLO annotations to server with background progress tracking.
+- **Selective Download**: Export all images, only annotated/verified images, filtered subsets, or manually selected images.
 
 ### 🤖 AI-Powered Workflow
 
@@ -66,6 +69,7 @@ A powerful, production-ready web-based YOLO data annotation tool with advanced u
 - **Batch-Specific Stats**: Performance metrics tracked both per-batch and overall.
 - **Annotator QA Statistics**: Quality assurance metrics per annotator showing issue rates and quality distribution.
 - **Interactive Statistics Dashboard**: Charts and graphs powered by Plotly.js for progress tracking and quality monitoring.
+- **Flexible Time Ranges**: Analyze metrics over 24h, 7 days, 4 weeks, 1 year, or custom date ranges with smart aggregation.
 - **Quality Distribution Analytics**: Visual breakdown of quality status across all annotations.
 
 ### 🔎 Advanced Filtering & Search
@@ -252,6 +256,9 @@ Inferred → Being Annotated → Annotated → Verified → Completed
 - `POST /api/batches/{id}/mark_completed/` - Mark batch as completed
 - `POST /api/batches/{id}/update_labels/` - Update class labels for batch
 - `GET /api/batches/{id}/download_status/` - Get processing status with detailed progress
+- `POST /api/batches/{id}/download_to_server/` - Export images and YOLO annotations to server (supports selective download)
+- `GET /api/batches/{id}/server_download_status/` - Get export progress
+- `GET /api/batches/{id}/download_zip/` - Download exported zip file
 
 ### Quality Validation
 
@@ -315,6 +322,7 @@ drishti-annotation-tool/
 │   │   │   ├── Models.jsx
 │   │   │   ├── MyWork.jsx
 │   │   │   ├── Profile.jsx
+│   │   │   ├── Trash.jsx
 │   │   │   └── Users.jsx
 │   │   ├── services/
 │   │   │   ├── api.js          # API client
