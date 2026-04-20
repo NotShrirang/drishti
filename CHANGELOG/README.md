@@ -112,7 +112,7 @@ Each changelog file follows this format:
 
 - **Total Commits**: 52
 - **Date Range**: December 22, 2025 - February 12, 2026
-- **Authors**: shrirang-skylark
+- **Authors**: NotShrirang
 - **Total Days with Activity**: 16
 
 ## All Commits (Chronological)
