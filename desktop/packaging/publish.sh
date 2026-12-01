@@ -15,16 +15,17 @@ DEST="${1:?Usage: $0 <user@host:/path/to/backend/desktop_releases | local folder
 U=dist/update
 [ -f "$U/latest.json" ] || { echo "No $U/latest.json. Run ./packaging/build.sh first."; exit 1; }
 VERSION=$(grep -o '"version": *"[^"]*"' "$U/latest.json" | cut -d'"' -f4)
+FILES=("$U/drishti-desktop-${VERSION}.gz" "$U"/*.deb "$U"/*.tar.gz)
 
 if [[ "$DEST" == *:* ]]; then
     HOST="${DEST%%:*}"
     DIR="${DEST#*:}"
     ssh "$HOST" "mkdir -p '$DIR'"
-    scp "$U"/*.gz "$U"/*.deb "$U"/*.tar.gz "$DEST/"
+    scp "${FILES[@]}" "$DEST/"
     scp "$U/latest.json" "$DEST/"
 else
     mkdir -p "$DEST"
-    cp "$U"/*.gz "$U"/*.deb "$U"/*.tar.gz "$DEST/"
+    cp "${FILES[@]}" "$DEST/"
     cp "$U/latest.json" "$DEST/latest.json.tmp"
     mv "$DEST/latest.json.tmp" "$DEST/latest.json"
 fi
