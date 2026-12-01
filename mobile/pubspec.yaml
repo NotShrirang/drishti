@@ -1,0 +1,29 @@
+name: drishti_mobile
+description: Drishti annotator app for Android. Talks to the Drishti webapp backend.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  http: ^1.6.0
+  path_provider: ^2.1.6
+  dynamic_color: ^2.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    # Google Sans Flex, variable font from Google Fonts (OFL licence, see assets/fonts).
+    # One file covers every weight, width and roundness.
+    - family: GoogleSansFlex
+      fonts:
+        - asset: assets/fonts/GoogleSansFlex.ttf

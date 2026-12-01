@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Drishti mark: four chamfered corner brackets and a centre dot, inside the
+     66dp safe zone of a 108dp adaptive icon. Same shape as MarkPainter in brand.dart. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#1F5C99"
+        android:pathData="M34.96,34.96 L50.08,34.96 L45.04,40 L40,40 L40,45.04 L34.96,50.08 Z" />
+    <path android:fillColor="#1F5C99"
+        android:pathData="M73.04,34.96 L73.04,50.08 L68,45.04 L68,40 L62.96,40 L57.92,34.96 Z" />
+    <path android:fillColor="#1F5C99"
+        android:pathData="M73.04,73.04 L57.92,73.04 L62.96,68 L68,68 L68,62.96 L73.04,57.92 Z" />
+    <path android:fillColor="#1F5C99"
+        android:pathData="M34.96,73.04 L34.96,57.92 L40,62.96 L40,68 L45.04,68 L50.08,73.04 Z" />
+    <path android:fillColor="#1F5C99"
+        android:pathData="M54,50.36 A3.64,3.64 0 1,1 54,57.64 A3.64,3.64 0 1,1 54,50.36 Z" />
+</vector>

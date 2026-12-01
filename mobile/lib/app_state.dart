@@ -1,0 +1,1002 @@
+// App state and all non-drawing logic. Port of desktop/src/app.rs.
+
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'data/backend.dart';
+import 'data/models.dart';
+import 'data/store.dart';
+
+enum Screen { login, work, images, annotate }
+
+class ListState {
+  final MyWorkBatch mb;
+  List<ClassLabel> classes;
+  String? filter;
+  int page = 1;
+  ImagePage? data;
+  Set<int> cached = {};
+  bool loading = false;
+  bool fromCache = false;
+  String? error;
+  int total, completed;
+
+  ListState(this.mb, this.classes) : total = mb.total, completed = mb.completed;
+  BatchSummary get batch => mb.batch;
+}
+
+sealed class AfterPage {
+  const AfterPage();
+}
+
+class OpenFirst extends AfterPage {
+  const OpenFirst();
+}
+
+class OpenLast extends AfterPage {
+  const OpenLast();
+}
+
+/// The same page was reloaded under a status filter. Open the first image not seen before.
+class OpenFirstNew extends AfterPage {
+  final Set<int> seen;
+  const OpenFirstNew(this.seen);
+}
+
+class Toast {
+  final String text;
+  final bool error;
+  final int seq;
+  const Toast(this.text, this.error, this.seq);
+}
+
+const _undoLimit = 100;
+const _autosaveDelay = Duration(milliseconds: 1500);
+const _idleCutoffSecs = 60.0;
+
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
+  Config cfg = Config.load();
+  Screen screen = Screen.login;
+
+  /// +1 when going deeper (work to list to annotate), -1 when going back. Drives the slide direction.
+  int navDirection = 1;
+
+  // ----- login -----
+  bool loginBusy = false;
+  String? loginError;
+
+  // ----- session -----
+  Session? session;
+  Backend? backend;
+
+  // ----- my work -----
+  MyWork? work;
+  bool workFromCache = false, workLoading = false;
+  String? workError;
+  Map<int, int> offlineCounts = {};
+  final Map<int, DownloadProgress> downloads = {};
+  int cacheSize = 0;
+
+  // ----- image list -----
+  ListState? list;
+
+  // ----- annotate -----
+  int index = 0;
+  int? imageId;
+  ImageDetail? detail;
+  List<Annotation> boxes = [];
+  bool dirty = false, modifiedSinceOpen = false;
+  final List<List<Annotation>> _undo = [], _redo = [];
+  List<Annotation> clipboard = [];
+  ui.Image? image;
+  bool imageLoading = false;
+  String? imageError;
+  bool imageErrorOffline = false;
+  final Map<int, ImageLoad> _mem = {};
+  final Set<int> _inflight = {};
+  int? selected;
+  bool boxesVisible = true, labelsVisible = true;
+  int? currentClass;
+  AfterPage? _afterPage;
+  double _activeSecs = 0;
+  DateTime? _lastActivity;
+  Timer? _autosave;
+
+  /// True while a finger is drawing, moving or resizing. Auto save waits for it.
+  bool canvasBusy = false;
+
+  /// Increments whenever a new image is shown. The canvas uses it to reset zoom.
+  int imageSeq = 0;
+
+  /// Last save time, for the "Saved" indicator.
+  DateTime? savedAt;
+
+  // ----- overlays -----
+  bool needRelogin = false, reloginBusy = false;
+  String? reloginError;
+  Toast? toast;
+  int _toastSeq = 0;
+  String? hint;
+  Timer? _hintTimer;
+
+  AppState() {
+    WidgetsBinding.instance.addObserver(this);
+    final s = cfg.session;
+    if (s != null) _startSession(s);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _set() => notifyListeners();
+
+  // -------------------------------------------------------------------------
+  // Lifecycle: never lose work when the app goes to the background.
+  // -------------------------------------------------------------------------
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      saveCurrent(withTime: true);
+    } else if (state == AppLifecycleState.resumed) {
+      _lastActivity = DateTime.now();
+      backend?.kickSync();
+      if (screen == Screen.work) refreshWork();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Session
+  // -------------------------------------------------------------------------
+
+  void _startSession(Session s) {
+    final b = Backend(s);
+    _wasOnline = true;
+    b.onChanged = _onBackendChanged;
+    b.onSynced = _onSynced;
+    b.onRejected = (id, err) => showToast('The server refused a change for image $id ($err). It is kept under "Not sent" on My Work.', error: true);
+    b.onUnauthorized = () {
+      needRelogin = true;
+      _set();
+    };
+    backend = b;
+    session = s;
+    work = null;
+    workError = null;
+    downloads.clear();
+    screen = Screen.work;
+    navDirection = 1;
+    refreshWork();
+    b.store.cacheSize().then((v) {
+      cacheSize = v;
+      _set();
+    });
+  }
+
+  bool _wasOnline = true;
+
+  /// Runs when the backend goes online or offline, or the outbox changes.
+  void _onBackendChanged() {
+    final now = online;
+    if (now && !_wasOnline) {
+      // Back online: the outbox sends by itself. Refresh what is on screen.
+      showToast('Back online. Syncing your work.');
+      if (screen == Screen.work) refreshWork();
+      if (screen == Screen.images) requestPage();
+      if (screen == Screen.annotate && imageErrorOffline) retryImage();
+    }
+    _wasOnline = now;
+    _set();
+  }
+
+  /// Change the server address after login. Checks the new address with the current
+  /// login first, so the offline data and unsynced work stay with the right account.
+  /// Returns null on success, else a message for the user.
+  Future<String?> changeServer(String input, {bool force = false}) async {
+    final s = session, b = backend;
+    if (s == null || b == null) return 'Not signed in.';
+    final (result, base) = await checkServer(input, s.token, s.user.id);
+    if (base.isEmpty) return 'Enter a server address.';
+    switch (result) {
+      case ServerCheck.sameUser:
+        break;
+      case ServerCheck.unreachable when force:
+        break;
+      case ServerCheck.unreachable:
+        return 'unreachable';
+      case ServerCheck.otherUser:
+        return 'This server does not know your login. Log out, then sign in on the new server.';
+      case ServerCheck.notDrishti:
+        return 'That address answered, but it is not a Drishti server. Check the address.';
+    }
+    final ns = s.copyWith(server: base);
+    session = ns;
+    cfg
+      ..session = ns
+      ..serverUrl = base;
+    cfg.save();
+    b.setServer(base);
+    showToast('Now using $base');
+    refreshWork();
+    return null;
+  }
+
+  Future<void> login(String server, String username, String password) async {
+    if (username.trim().isEmpty || password.isEmpty) {
+      loginError = 'Enter your username and password.';
+      _set();
+      return;
+    }
+    loginBusy = true;
+    loginError = null;
+    _set();
+    try {
+      final s = await signIn(server, username.trim(), password);
+      loginBusy = false;
+      cfg
+        ..lastUsername = username.trim()
+        ..serverUrl = s.server
+        ..session = s;
+      cfg.save();
+      if (s.user.role != 'data_annotator') {
+        showToast('Signed in as ${s.user.username} (${s.user.role}). This app shows annotator work only.');
+      }
+      _startSession(s);
+    } catch (e) {
+      loginBusy = false;
+      loginError = '$e';
+      _set();
+    }
+  }
+
+  /// Log in again after the token expired. Must be the same user, so the outbox stays valid.
+  Future<void> relogin(String password) async {
+    final cur = session;
+    if (cur == null) return;
+    reloginBusy = true;
+    reloginError = null;
+    _set();
+    try {
+      final fresh = await signIn(cur.server, cur.user.username, password);
+      reloginBusy = false;
+      // Keep the original storeKey, so the cache and outbox stay in place.
+      final s = cur.copyWith(token: fresh.token);
+      if (fresh.user.id != cur.user.id) {
+        reloginError = 'That is a different user. Use Log out to switch users.';
+        _set();
+        return;
+      }
+      backend?.setToken(s.token);
+      cfg.session = s;
+      cfg.save();
+      session = s;
+      needRelogin = false;
+      refreshWork();
+      showToast('Signed in again. Sync resumed.');
+    } catch (e) {
+      reloginBusy = false;
+      reloginError = '$e';
+      _set();
+    }
+  }
+
+  void logout() {
+    saveCurrent(withTime: true);
+    backend?.shutdown();
+    backend = null;
+    session = null;
+    cfg.session = null;
+    cfg.save();
+    list = null;
+    _resetAnnotate();
+    work = null;
+    needRelogin = false;
+    loginError = null;
+    navDirection = -1;
+    screen = Screen.login;
+    _set();
+  }
+
+  /// Light, dark or follow the phone. A separate notifier, so only the app root rebuilds.
+  late final ValueNotifier<String> theme = ValueNotifier(cfg.theme);
+
+  void setTheme(String v) {
+    cfg.theme = v;
+    cfg.save();
+    theme.value = v;
+    _set();
+  }
+
+  void setAutoSave(bool v) {
+    cfg.autoSave = v;
+    cfg.save();
+    _set();
+  }
+
+  bool get online => backend?.online ?? false;
+  int get pendingCount => backend?.outbox.items.length ?? 0;
+  List<FailedItem> get failed => backend?.outbox.failed ?? const [];
+
+  // -------------------------------------------------------------------------
+  // Toasts and hints
+  // -------------------------------------------------------------------------
+
+  void showToast(String text, {bool error = false}) {
+    toast = Toast(text, error, ++_toastSeq);
+    _set();
+  }
+
+  /// Short status line on the annotate screen ("Undo", "Copied 2 boxes").
+  void showHint(String text) {
+    hint = text;
+    _hintTimer?.cancel();
+    _hintTimer = Timer(const Duration(milliseconds: 2200), () {
+      hint = null;
+      _set();
+    });
+    _set();
+  }
+
+  // -------------------------------------------------------------------------
+  // My Work
+  // -------------------------------------------------------------------------
+
+  Future<void> refreshWork() async {
+    final b = backend;
+    if (b == null) return;
+    workLoading = true;
+    _set();
+    final (w, fromCache, err) = await b.myWork();
+    if (b != backend) return;
+    workLoading = false;
+    if (w != null) {
+      work = w;
+      workError = null;
+    } else {
+      workError = err;
+    }
+    workFromCache = fromCache;
+    _set();
+    if (w != null) {
+      final counts = <int, int>{};
+      for (final mb in w.batches) {
+        counts[mb.batch.id] = await b.store.countCached(mb.batch.id);
+      }
+      offlineCounts = counts;
+      _set();
+    }
+  }
+
+  Future<void> downloadBatch(int batchId) async {
+    final b = backend;
+    if (b == null || (downloads[batchId] != null && !downloads[batchId]!.finished)) return;
+    downloads[batchId] = const DownloadProgress(0, 0, 0);
+    _set();
+    await for (final p in b.downloadBatch(batchId)) {
+      if (b != backend) return;
+      downloads[batchId] = p;
+      if (p.finished) {
+        if (p.error != null) {
+          showToast('Download stopped: ${p.error}', error: true);
+        } else {
+          showToast('${p.done - p.failed} images are now on this phone.');
+        }
+        cacheSize = await b.store.cacheSize();
+        refreshWork();
+      }
+      _set();
+    }
+  }
+
+  void cancelDownload(int batchId) => backend?.cancelDownload(batchId);
+
+  /// Images opened while annotating are kept too, so measure again before showing the size.
+  Future<void> refreshCacheSize() async {
+    final b = backend;
+    if (b == null) return;
+    cacheSize = await b.store.cacheSize();
+    _set();
+  }
+
+  Future<void> clearCache() async {
+    final b = backend;
+    if (b == null) return;
+    await b.store.clearCache();
+    cacheSize = 0;
+    offlineCounts = {};
+    showToast('Downloaded images removed from this phone.');
+    refreshWork();
+  }
+
+  void clearFailed() {
+    backend?.outbox.clearFailed();
+    _set();
+  }
+
+  // -------------------------------------------------------------------------
+  // Image list
+  // -------------------------------------------------------------------------
+
+  Future<void> openBatch(MyWorkBatch mb) async {
+    final b = backend;
+    if (b == null) return;
+    final cachedClasses = (await b.store.loadBatch(mb.batch.id))?.classLabels.toList() ?? [];
+    cachedClasses.sort((a, c) => a.classId.compareTo(c.classId));
+    list = ListState(mb, cachedClasses);
+    _resetAnnotate(keepClipboard: true);
+    navDirection = 1;
+    screen = Screen.images;
+    _set();
+    requestPage();
+    final d = await b.batch(mb.batch.id);
+    final l = list;
+    if (d != null && l != null && l.batch.id == d.id) {
+      l.classes = [...d.classLabels]..sort((a, c) => a.classId.compareTo(c.classId));
+      _set();
+    }
+  }
+
+  void closeBatch() {
+    navDirection = -1;
+    screen = Screen.work;
+    list = null;
+    _set();
+    refreshWork();
+  }
+
+  void setFilter(String? f) {
+    final l = list;
+    if (l == null || l.filter == f) return;
+    l.filter = f;
+    l.page = 1;
+    requestPage();
+  }
+
+  void goToPage(int page) {
+    final l = list;
+    if (l == null) return;
+    l.page = page;
+    requestPage();
+  }
+
+  Future<void> requestPage() async {
+    final b = backend, l = list;
+    if (b == null || l == null) return;
+    l.loading = true;
+    l.error = null;
+    _set();
+    final (filter, page) = (l.filter, l.page);
+    final (p, fromCache, err) = await b.page(l.batch.id, filter, page);
+    // Stale answer for a page we already left.
+    if (list != l || l.filter != filter || l.page != page) return;
+    l.loading = false;
+    l.fromCache = fromCache;
+    l.data = p;
+    l.error = p == null ? err : null;
+    l.cached = {for (final i in p?.results ?? <ImageListItem>[]) if (b.store.isCached(i.id)) i.id};
+    _set();
+
+    final after = _afterPage;
+    _afterPage = null;
+    if (screen == Screen.annotate) {
+      final n = pageItems.length;
+      if (n == 0) {
+        _leaveAnnotateQuiet();
+        return;
+      }
+      switch (after) {
+        case OpenFirst():
+          openIndex(0);
+        case OpenLast():
+          openIndex(n - 1);
+        case OpenFirstNew(:final seen):
+          final i = pageItems.indexWhere((it) => !seen.contains(it.id));
+          openIndex(i < 0 ? 0 : i);
+        case null:
+          break;
+      }
+    }
+  }
+
+  List<ImageListItem> get pageItems => list?.data?.results ?? const [];
+  int get batchId => list?.batch.id ?? 0;
+  List<ClassLabel> get classes => list?.classes ?? const [];
+
+  // -------------------------------------------------------------------------
+  // Annotate: loading images
+  // -------------------------------------------------------------------------
+
+  void _resetAnnotate({bool keepClipboard = false}) {
+    _autosave?.cancel();
+    final old = image;
+    image = null;
+    if (old != null) _disposeLater(old);
+    for (final m in _mem.values) {
+      m.image?.dispose();
+    }
+    _mem.clear();
+    _inflight.clear();
+    imageId = null;
+    detail = null;
+    boxes = [];
+    _undo.clear();
+    _redo.clear();
+    if (!keepClipboard) clipboard = [];
+    selected = null;
+    dirty = false;
+    imageLoading = false;
+    imageError = null;
+  }
+
+  /// Free a GPU image once the slide-out animation that still shows it has finished.
+  void _disposeLater(ui.Image img) => Timer(const Duration(milliseconds: 900), img.dispose);
+
+  void enterAnnotate(int i) {
+    navDirection = 1;
+    screen = Screen.annotate;
+    imageId = null;
+    openIndex(i);
+  }
+
+  /// Direction of the last image change: +1 next, -1 previous. Drives the image slide.
+  int imageDirection = 1;
+
+  /// Switch to the image at [i] on the current page. Saves the current one first.
+  void openIndex(int i) {
+    final items = pageItems;
+    if (i < 0 || i >= items.length) return;
+    final id = items[i].id;
+    if (imageId == id && !imageLoading) {
+      index = i;
+      _set();
+      return;
+    }
+    saveCurrent(withTime: true);
+    imageDirection = i >= index ? 1 : -1;
+    index = i;
+    imageId = id;
+    imageError = null;
+    imageErrorOffline = false;
+    selected = null;
+    _autosave?.cancel();
+
+    final pre = _mem.remove(id);
+    if (pre != null && pre.image != null && pre.detail != null) {
+      _apply(pre.detail!, pre.image!);
+    } else {
+      pre?.image?.dispose();
+      imageLoading = true;
+      final old = image;
+      image = null;
+      if (old != null) _disposeLater(old);
+      detail = null;
+      boxes = [];
+      _load(id, current: true);
+    }
+    _prefetchAround(i);
+    // Keep only nearby images in memory. Each one can be many megabytes.
+    final keep = {for (var k = (i - 2).clamp(0, items.length); k < (i + 3).clamp(0, items.length); k++) items[k].id};
+    _mem.removeWhere((k, v) {
+      if (keep.contains(k)) return false;
+      v.image?.dispose();
+      return true;
+    });
+    _set();
+  }
+
+  void _prefetchAround(int i) {
+    final items = pageItems;
+    for (final j in [i + 1, i - 1, i + 2]) {
+      if (j >= 0 && j < items.length) {
+        final id = items[j].id;
+        if (!_mem.containsKey(id)) _load(id, current: false);
+      }
+    }
+  }
+
+  Future<void> _load(int id, {required bool current}) async {
+    final b = backend;
+    if (b == null || !_inflight.add(id)) return;
+    final bid = batchId;
+    final r = await b.loadImage(id, bid);
+    _inflight.remove(id);
+    if (b != backend) {
+      r.image?.dispose();
+      return;
+    }
+    if (imageId == id && screen == Screen.annotate) {
+      if (r.detail != null && r.image != null) {
+        _apply(r.detail!, r.image!);
+      } else {
+        imageLoading = false;
+        imageError = r.error ?? 'Could not load this image.';
+        imageErrorOffline = r.offline;
+        if (r.detail != null) {
+          detail = r.detail;
+          boxes = r.detail!.annotations.map((a) => a.copy()).toList();
+        }
+        r.image?.dispose();
+      }
+      _set();
+    } else if (r.detail != null && r.image != null && screen == Screen.annotate) {
+      _mem[id]?.image?.dispose();
+      _mem[id] = r;
+    } else {
+      r.image?.dispose();
+    }
+  }
+
+  void retryImage() {
+    final id = imageId;
+    if (id == null) return;
+    imageError = null;
+    imageLoading = true;
+    _set();
+    _load(id, current: true);
+  }
+
+  void _apply(ImageDetail d, ui.Image img) {
+    final old = image;
+    image = img;
+    if (old != null && old != img) _disposeLater(old);
+    boxes = d.annotations.map((a) => a.copy()).toList();
+    _undo.clear();
+    _redo.clear();
+    dirty = false;
+    modifiedSinceOpen = false;
+    imageLoading = false;
+    selected = null;
+    imageSeq++;
+    _activeSecs = 0;
+    _lastActivity = DateTime.now();
+
+    final l = list;
+    if (d.classLabels.isNotEmpty && l != null) {
+      final c = [...d.classLabels]..sort((a, b) => a.classId.compareTo(b.classId));
+      if (!_sameClasses(c, l.classes)) l.classes = c;
+    }
+    // Same as the webapp: opening an untouched image marks it "being annotated".
+    if (d.status == 'inferred') {
+      backend?.outbox.pushStatus(d.id, batchId, 'being_annotated');
+      backend?.kickSync();
+      d.status = 'being_annotated';
+      _updateRow(d.id, (r) => r.status = 'being_annotated');
+    }
+    detail = d;
+  }
+
+  bool _sameClasses(List<ClassLabel> a, List<ClassLabel> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  void _updateRow(int id, void Function(ImageListItem) f) {
+    final r = list?.data?.results.where((r) => r.id == id).firstOrNull;
+    if (r != null) f(r);
+  }
+
+  void _onSynced(int id, ImageDetail? d) {
+    // Update the row with the server's view, unless newer local edits are waiting.
+    if (d == null || (backend?.outbox.hasPending(id) ?? false)) return;
+    _updateRow(id, (r) {
+      r.status = d.status;
+      r.verificationStatus = d.verificationStatus;
+      r.annotationCount = d.annotations.length;
+      r.annotatedByName = d.annotatedByName;
+    });
+    if (list != null) list!.cached.add(id);
+    _set();
+  }
+
+  // -------------------------------------------------------------------------
+  // Annotate: editing
+  // -------------------------------------------------------------------------
+
+  void _trackActivity() {
+    final now = DateTime.now();
+    final last = _lastActivity;
+    if (last != null) {
+      final e = now.difference(last).inMilliseconds / 1000.0;
+      if (e < _idleCutoffSecs) _activeSecs += e;
+    }
+    _lastActivity = now;
+  }
+
+  /// Call before every change to the boxes.
+  void pushUndo() {
+    _undo.add(boxes.map((b) => b.copy()).toList());
+    if (_undo.length > _undoLimit) _undo.removeAt(0);
+    _redo.clear();
+  }
+
+  /// Call after every change to the boxes.
+  void markChanged() {
+    dirty = true;
+    modifiedSinceOpen = true;
+    _trackActivity();
+    if (cfg.autoSave) _scheduleAutosave();
+    _set();
+  }
+
+  void _scheduleAutosave() {
+    _autosave?.cancel();
+    _autosave = Timer(_autosaveDelay, () {
+      if (canvasBusy) {
+        _scheduleAutosave();
+      } else if (saveCurrent(withTime: false)) {
+        _set();
+      }
+    });
+  }
+
+  bool get canUndo => _undo.isNotEmpty;
+  bool get canRedo => _redo.isNotEmpty;
+
+  void undo() {
+    if (_undo.isEmpty) return showHint('Nothing to undo');
+    _redo.add(boxes);
+    boxes = _undo.removeLast();
+    selected = null;
+    markChanged();
+    showHint('Undone');
+  }
+
+  void redo() {
+    if (_redo.isEmpty) return showHint('Nothing to redo');
+    _undo.add(boxes);
+    boxes = _redo.removeLast();
+    selected = null;
+    markChanged();
+    showHint('Redone');
+  }
+
+  void select(int? i) {
+    if (selected == i) return;
+    selected = i;
+    if (i != null) HapticFeedback.selectionClick();
+    _set();
+  }
+
+  /// [r] is a normalised rect (0-1). Adds a box of class [ci].
+  void addBox(Rect r, int ci) {
+    if (ci < 0 || ci >= classes.length) return;
+    final c = classes[ci];
+    pushUndo();
+    boxes = [
+      ...boxes,
+      Annotation(
+        classLabel: c.id,
+        classId: c.classId,
+        className: c.name,
+        classColor: c.color,
+        xCenter: r.center.dx,
+        yCenter: r.center.dy,
+        width: r.width,
+        height: r.height,
+      ),
+    ];
+    selected = boxes.length - 1;
+    currentClass = ci;
+    HapticFeedback.lightImpact();
+    markChanged();
+  }
+
+  /// Tap on a class chip. With a box selected it relabels the box. Either way it
+  /// becomes the class for new boxes.
+  void pickClass(int ci) {
+    currentClass = ci;
+    final s = selected;
+    if (s != null) {
+      setBoxClass(s, ci);
+    } else {
+      HapticFeedback.selectionClick();
+      _set();
+    }
+  }
+
+  void setBoxClass(int idx, int ci) {
+    if (ci < 0 || ci >= classes.length || idx < 0 || idx >= boxes.length) return;
+    final c = classes[ci];
+    if (boxes[idx].classLabel == c.id) return;
+    pushUndo();
+    final b = boxes[idx].copy()
+      ..classLabel = c.id
+      ..classId = c.classId
+      ..className = c.name
+      ..classColor = c.color
+      // A relabelled box is a new judgement. Old QA flags no longer apply.
+      ..qualityStatus = '';
+    boxes = [...boxes]..[idx] = b;
+    HapticFeedback.selectionClick();
+    markChanged();
+  }
+
+  void deleteSelected() {
+    final i = selected;
+    if (i == null || i >= boxes.length) return;
+    pushUndo();
+    boxes = [...boxes]..removeAt(i);
+    selected = null;
+    HapticFeedback.mediumImpact();
+    markChanged();
+    showHint('Box deleted');
+  }
+
+  void clearAll() {
+    if (boxes.isEmpty) return;
+    pushUndo();
+    boxes = [];
+    selected = null;
+    markChanged();
+    showHint('All boxes removed. Undo brings them back.');
+  }
+
+  /// Copy the selected box, or all boxes when none is selected.
+  void copyBoxes() {
+    final s = selected;
+    if (s != null && s < boxes.length) {
+      clipboard = [boxes[s].copy()];
+      showHint('Copied 1 box (${boxes[s].className})');
+    } else if (boxes.isNotEmpty) {
+      clipboard = boxes.map((b) => b.copy()).toList();
+      showHint('Copied ${boxes.length} ${boxes.length == 1 ? 'box' : 'boxes'}');
+    } else {
+      showHint('No boxes to copy');
+    }
+  }
+
+  /// Paste replaces the current boxes, like the desktop app.
+  void pasteBoxes() {
+    if (clipboard.isEmpty) return showHint('Nothing copied yet');
+    final valid = {for (final c in classes) c.id};
+    final pasted = clipboard.where((b) => valid.isEmpty || valid.contains(b.classLabel)).map((b) => b.copy()).toList();
+    if (pasted.isEmpty) return showHint('The copied boxes use classes that are not in this batch');
+    pushUndo();
+    boxes = pasted;
+    selected = null;
+    markChanged();
+    showHint('Pasted ${pasted.length} ${pasted.length == 1 ? 'box' : 'boxes'}');
+  }
+
+  void toggleBoxes() {
+    boxesVisible = !boxesVisible;
+    if (!boxesVisible) selected = null;
+    _set();
+  }
+
+  void toggleLabels() {
+    labelsVisible = !labelsVisible;
+    _set();
+  }
+
+  /// Save the current image to the local outbox. The sync loop sends it.
+  /// [withTime] is true for manual save and navigation, false for auto save.
+  bool saveCurrent({required bool withTime}) {
+    final id = imageId, d = detail, b = backend;
+    if (id == null || d == null || b == null || imageLoading) return false;
+    final wasDone = isDone(d.status);
+    _trackActivity();
+    final sendTime = withTime && _activeSecs > 0.5;
+    // Save when there are edits, or to report time spent on an image edited earlier.
+    if (!(dirty || (sendTime && modifiedSinceOpen))) return false;
+    // The backend only accepts "annotated" or "being_annotated" here, and keeps "verified" as is.
+    b.outbox.pushSave(id, batchId, boxes.map((a) => a.toSave()).toList(), 'annotated', sendTime ? _activeSecs : 0);
+    b.kickSync();
+    if (sendTime) {
+      _activeSecs = 0;
+      modifiedSinceOpen = false;
+    }
+    dirty = false;
+    _autosave?.cancel();
+    savedAt = DateTime.now();
+
+    if (d.status != 'verified') d.status = 'annotated';
+    d.annotations = boxes.map((a) => a.copy()).toList();
+    final n = boxes.length;
+    _updateRow(id, (r) {
+      if (r.status != 'verified') r.status = 'annotated';
+      r.annotationCount = n;
+    });
+    final l = list;
+    if (!wasDone && l != null) l.completed = (l.completed + 1).clamp(0, l.total);
+    return true;
+  }
+
+  /// Manual save. Always marks the image as annotated, even with no edits, so an
+  /// annotator can confirm that the model's boxes are right.
+  void manualSave() {
+    if (detail == null || imageLoading) return;
+    dirty = true;
+    if (saveCurrent(withTime: true)) {
+      HapticFeedback.mediumImpact();
+      showHint(online ? 'Saved' : 'Saved on this phone. It will sync when the server is back.');
+    }
+  }
+
+  void rectify() {
+    final id = imageId;
+    if (id == null) return;
+    saveCurrent(withTime: true);
+    backend?.outbox.pushRectify(id, batchId);
+    backend?.kickSync();
+    detail?.verificationStatus = 'rectified';
+    _updateRow(id, (r) => r.verificationStatus = 'rectified');
+    showHint('Marked as fixed');
+  }
+
+  bool get hasNext => index + 1 < pageItems.length || (list?.data?.hasNext ?? false);
+  bool get hasPrev => index > 0 || (list?.page ?? 1) > 1;
+
+  void nextImage() {
+    final n = pageItems.length;
+    if (index + 1 < n) {
+      openIndex(index + 1);
+    } else if (list?.data?.hasNext ?? false) {
+      saveCurrent(withTime: true);
+      imageDirection = 1;
+      // With a status filter, finished images drop out of the server's list, so the next
+      // images are now on this same page number. Reload it instead of skipping ahead.
+      final f = list!.filter;
+      final shifted = f != null && pageItems.any((i) => i.status != f);
+      if (shifted) {
+        _afterPage = OpenFirstNew({for (final i in pageItems) i.id});
+      } else {
+        list!.page += 1;
+        _afterPage = const OpenFirst();
+      }
+      _showLoadingForPageChange();
+      requestPage();
+    } else {
+      showHint('This is the last image');
+    }
+  }
+
+  void prevImage() {
+    if (index > 0) {
+      openIndex(index - 1);
+    } else if ((list?.page ?? 1) > 1) {
+      saveCurrent(withTime: true);
+      imageDirection = -1;
+      list!.page -= 1;
+      _afterPage = const OpenLast();
+      _showLoadingForPageChange();
+      requestPage();
+    } else {
+      showHint('This is the first image');
+    }
+  }
+
+  void _showLoadingForPageChange() {
+    imageLoading = true;
+    final old = image;
+    image = null;
+    if (old != null) _disposeLater(old);
+    imageId = null;
+    detail = null;
+    boxes = [];
+    _set();
+  }
+
+  void leaveAnnotate() {
+    saveCurrent(withTime: true);
+    _leaveAnnotateQuiet();
+    // Statuses changed while annotating. Reload so the list (and any filter) is correct.
+    requestPage();
+  }
+
+  void _leaveAnnotateQuiet() {
+    _resetAnnotate(keepClipboard: true);
+    navDirection = -1;
+    screen = Screen.images;
+    _set();
+  }
+}
