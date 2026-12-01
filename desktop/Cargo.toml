@@ -1,0 +1,50 @@
+[package]
+name = "drishti-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Drishti annotator desktop client. Talks to the Drishti webapp backend."
+license = "MIT"
+
+[[bin]]
+name = "drishti-desktop"
+path = "src/main.rs"
+
+[dependencies]
+# GUI. "glow" is the OpenGL backend. It is much lighter than wgpu and works on old Intel iGPUs.
+# accesskit is turned off to save memory and CPU.
+eframe = { version = "0.31", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+egui_extras = { version = "0.31", default-features = false }
+
+# Blocking HTTP client with rustls. No tokio runtime, no OpenSSL version issues across distros.
+ureq = { version = "2", default-features = false, features = ["json", "tls", "gzip"] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Only the decoders we need. jpeg uses zune-jpeg which is fast on weak CPUs.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp"] }
+
+# Auto update: checks the signature of a downloaded update (tiny, no deps) and unpacks the
+# gzip file. flate2 is already pulled in by ureq and png, so it adds nothing.
+ed25519-compact = { version = "2.6.1", default-features = false }
+flate2 = "1.1.11"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Image decoding is slow in debug builds. Optimise dependencies even in dev builds.
+[profile.dev.package."*"]
+opt-level = 2
+
+[package.metadata.deb]
+# Used by build-deb.sh only as documentation. We build the .deb with dpkg-deb directly.
+maintainer = "Skylark Labs"

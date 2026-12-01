@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Drishti
+GenericName=Annotation Tool
+Comment=Drishti annotator desktop app
+Exec=drishti-desktop
+Icon=drishti-desktop
+Terminal=false
+Categories=Graphics;Science;
+StartupWMClass=drishti-desktop

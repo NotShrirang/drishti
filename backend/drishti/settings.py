@@ -119,6 +119,9 @@ MEDIA_ROOT = BASE_DIR / 'media'
 # Create media directory if it doesn't exist
 os.makedirs(MEDIA_ROOT / 'batches', exist_ok=True)
 
+# Auto update files for the desktop annotator app (see core/desktop_views.py)
+DESKTOP_RELEASES_DIR = Path(os.environ.get('DESKTOP_RELEASES_DIR', BASE_DIR / 'desktop_releases'))
+
 # Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

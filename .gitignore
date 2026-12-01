@@ -233,6 +233,7 @@ __marimo__/
 
 
 backend/media/
+backend/desktop_releases/
 staticfiles/
 frontend/dev-dist/
 *.bash_history

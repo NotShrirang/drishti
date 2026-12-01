@@ -1,0 +1,1013 @@
+//! App state and all non-drawing logic. The screens live in ui/*.rs as `impl App` blocks.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::Instant;
+
+use eframe::egui::{self, Color32};
+
+use crate::models::*;
+use crate::store::*;
+use crate::ui::canvas::Canvas;
+use crate::ui::class_popup::ClassPopup;
+use crate::update::{self, Updater};
+use crate::worker::{self, Job, Msg, Shared};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Screen {
+    Login,
+    Work,
+    Images,
+    Annotate,
+}
+
+#[derive(Default)]
+pub struct LoginState {
+    pub username: String,
+    pub password: String,
+    pub server: String,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct WorkState {
+    pub data: Option<MyWork>,
+    pub from_cache: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub offline_counts: HashMap<i64, usize>,
+    /// batch_id -> (done, total, failed, finished, error)
+    pub downloads: HashMap<i64, (usize, usize, usize, bool, Option<String>)>,
+    pub cache_size: u64,
+    pub confirm_clear_cache: bool,
+    pub show_failed: bool,
+}
+
+pub struct ListState {
+    pub batch: BatchSummary,
+    pub classes: Vec<ClassLabel>,
+    pub filter: Option<String>,
+    pub page: i64,
+    pub data: Option<ImagePage>,
+    pub cached: Vec<bool>,
+    pub loading: bool,
+    pub from_cache: bool,
+    pub error: Option<String>,
+    pub selected_row: Option<usize>,
+    /// Batch level counts for the progress bar (from my_work).
+    pub total: i64,
+    pub completed: i64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum AfterPage {
+    Nothing,
+    OpenFirst,
+    OpenLast,
+    /// Same page was reloaded under a status filter. Open the first image not in this list.
+    OpenFirstNew(Vec<i64>),
+}
+
+pub struct Prefetched {
+    pub detail: ImageDetail,
+    pub pixels: Arc<egui::ColorImage>,
+}
+
+pub struct AnnotateState {
+    pub index: usize,
+    pub image_id: Option<i64>,
+    pub detail: Option<ImageDetail>,
+    pub boxes: Vec<Annotation>,
+    pub dirty: bool,
+    pub modified_since_open: bool,
+    pub undo: Vec<Vec<Annotation>>,
+    pub redo: Vec<Vec<Annotation>>,
+    pub clipboard: Vec<Annotation>,
+    pub texture: Option<egui::TextureHandle>,
+    pub image_size: [usize; 2],
+    pub loading: bool,
+    pub error: Option<String>,
+    pub mem: HashMap<i64, Prefetched>,
+    pub inflight: HashSet<i64>,
+    pub canvas: Canvas,
+    pub popup: Option<ClassPopup>,
+    pub pending_box: Option<egui::Rect>,
+    pub boxes_visible: bool,
+    pub labels_visible: bool,
+    pub filter_class: Option<i64>,
+    pub current_class: Option<usize>,
+    pub confirm_clear: bool,
+    pub after_page: AfterPage,
+    pub status_msg: Option<(String, f64)>,
+    pub active_secs: f64,
+    pub last_activity: Option<Instant>,
+    pub autosave_at: Option<f64>,
+}
+
+impl Default for AnnotateState {
+    fn default() -> Self {
+        Self {
+            index: 0,
+            image_id: None,
+            detail: None,
+            boxes: vec![],
+            dirty: false,
+            modified_since_open: false,
+            undo: vec![],
+            redo: vec![],
+            clipboard: vec![],
+            texture: None,
+            image_size: [0, 0],
+            loading: false,
+            error: None,
+            mem: HashMap::new(),
+            inflight: HashSet::new(),
+            canvas: Canvas::default(),
+            popup: None,
+            pending_box: None,
+            boxes_visible: true,
+            labels_visible: true,
+            filter_class: None,
+            current_class: None,
+            confirm_clear: false,
+            after_page: AfterPage::Nothing,
+            status_msg: None,
+            active_secs: 0.0,
+            last_activity: None,
+            autosave_at: None,
+        }
+    }
+}
+
+pub struct App {
+    pub cfg: Config,
+    pub tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    pub screen: Screen,
+    pub login: LoginState,
+    pub session: Option<Session>,
+    pub backend: Option<Arc<Shared>>,
+    pub work: WorkState,
+    pub list: Option<ListState>,
+    pub ann: AnnotateState,
+    pub relogin: Option<LoginState>,
+    pub confirm_logout: bool,
+    pub logo: Option<egui::TextureHandle>,
+    pub toast: Option<(String, f64, bool)>,
+    pub updater: Updater,
+}
+
+const UNDO_LIMIT: usize = 100;
+const AUTOSAVE_DELAY: f64 = 1.5;
+const IDLE_CUTOFF_SECS: f64 = 60.0;
+
+/// Fallback colours from the PyQt tool, used when a class has no colour in the backend.
+const FALLBACK: [Color32; 10] = [
+    Color32::from_rgb(255, 0, 0),
+    Color32::from_rgb(0, 255, 0),
+    Color32::from_rgb(0, 0, 255),
+    Color32::from_rgb(255, 255, 0),
+    Color32::from_rgb(255, 0, 255),
+    Color32::from_rgb(0, 255, 255),
+    Color32::from_rgb(255, 128, 0),
+    Color32::from_rgb(128, 0, 255),
+    Color32::from_rgb(0, 255, 128),
+    Color32::from_rgb(255, 0, 128),
+];
+
+pub fn parse_color(hex: &str, class_id: i64) -> Color32 {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() == 6 {
+        if let Ok(v) = u32::from_str_radix(h, 16) {
+            return Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        }
+    }
+    FALLBACK[(class_id.rem_euclid(10)) as usize]
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let (tx, rx) = channel();
+        let cfg = Config::load();
+        let login = LoginState { username: cfg.last_username.clone(), server: cfg.server_url.clone(), ..Default::default() };
+        let ann = AnnotateState::default();
+        let updater = Updater::start(cc.egui_ctx.clone(), cfg.server_url.clone());
+        let mut app = Self {
+            cfg,
+            tx,
+            rx,
+            screen: Screen::Login,
+            login,
+            session: None,
+            backend: None,
+            work: WorkState::default(),
+            list: None,
+            ann,
+            relogin: None,
+            confirm_logout: false,
+            logo: None,
+            toast: None,
+            updater,
+        };
+        app.logo = load_logo(&cc.egui_ctx);
+        // Saved session: go straight in, like the webapp does with localStorage.
+        if let Some(s) = app.cfg.session.clone() {
+            app.start_session(s, &cc.egui_ctx);
+        }
+        app
+    }
+
+    pub fn start_session(&mut self, s: Session, ctx: &egui::Context) {
+        let backend = worker::start(&s, self.tx.clone(), ctx.clone());
+        self.work = WorkState { cache_size: backend.store.cache_size(), ..Default::default() };
+        self.backend = Some(backend);
+        self.session = Some(s);
+        self.screen = Screen::Work;
+        self.refresh_work();
+    }
+
+    pub fn logout(&mut self) {
+        self.save_current(true);
+        if let Some(b) = self.backend.take() {
+            b.shutdown();
+        }
+        self.session = None;
+        self.cfg.session = None;
+        self.cfg.save();
+        self.list = None;
+        self.ann = AnnotateState::default();
+        self.work = WorkState::default();
+        self.login.password.clear();
+        self.login.error = None;
+        self.screen = Screen::Login;
+    }
+
+    pub fn now(ctx: &egui::Context) -> f64 {
+        ctx.input(|i| i.time)
+    }
+
+    pub fn toast(&mut self, ctx: &egui::Context, msg: impl Into<String>, error: bool) {
+        self.toast = Some((msg.into(), Self::now(ctx) + if error { 8.0 } else { 3.0 }, error));
+    }
+
+    pub fn status(&mut self, ctx: &egui::Context, msg: impl Into<String>) {
+        self.ann.status_msg = Some((msg.into(), Self::now(ctx) + 2.5));
+    }
+
+    pub fn is_online(&self) -> bool {
+        self.backend.as_ref().map(|b| b.is_online()).unwrap_or(false)
+    }
+
+    pub fn outbox_counts(&self) -> (usize, usize) {
+        match &self.backend {
+            Some(b) => {
+                let ob = b.outbox.lock().unwrap();
+                (ob.items.len(), ob.failed.len())
+            }
+            None => (0, 0),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Requests
+    // -----------------------------------------------------------------------
+
+    pub fn refresh_work(&mut self) {
+        if let Some(b) = &self.backend {
+            self.work.loading = true;
+            b.submit(Job::MyWork, true);
+        }
+    }
+
+    pub fn open_batch(&mut self, mb: &MyWorkBatch) {
+        let Some(b) = &self.backend else { return };
+        let cached_classes = b.store.load_batch(mb.batch.id).map(|d| d.class_labels).unwrap_or_default();
+        let mut classes = cached_classes;
+        classes.sort_by_key(|c| c.class_id);
+        self.list = Some(ListState {
+            batch: mb.batch.clone(),
+            classes,
+            filter: None,
+            page: 1,
+            data: None,
+            cached: vec![],
+            loading: false,
+            from_cache: false,
+            error: None,
+            selected_row: None,
+            total: mb.total,
+            completed: mb.completed,
+        });
+        b.submit(Job::Batch { batch_id: mb.batch.id }, true);
+        self.request_page();
+        self.ann = AnnotateState { clipboard: std::mem::take(&mut self.ann.clipboard), ..Default::default() };
+        self.screen = Screen::Images;
+    }
+
+    pub fn request_page(&mut self) {
+        let (Some(b), Some(l)) = (&self.backend, self.list.as_mut()) else { return };
+        l.loading = true;
+        l.error = None;
+        b.submit(Job::Page { batch_id: l.batch.id, filter: l.filter.clone(), page: l.page }, true);
+    }
+
+    // -----------------------------------------------------------------------
+    // Messages from workers
+    // -----------------------------------------------------------------------
+
+    pub fn handle_messages(&mut self, ctx: &egui::Context) {
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                Msg::LoginOk(s) => self.on_login_ok(s, ctx),
+                Msg::LoginErr(e) => {
+                    if let Some(r) = self.relogin.as_mut() {
+                        r.busy = false;
+                        r.error = Some(e);
+                    } else {
+                        self.login.busy = false;
+                        self.login.error = Some(e);
+                    }
+                }
+                Msg::MyWork { work, from_cache, offline_counts } => {
+                    self.work.loading = false;
+                    match work {
+                        Ok(w) => {
+                            self.work.data = Some(w);
+                            self.work.error = None;
+                        }
+                        Err(e) => self.work.error = Some(e),
+                    }
+                    self.work.from_cache = from_cache;
+                    self.work.offline_counts = offline_counts;
+                }
+                Msg::Batch(d) => {
+                    if let Some(l) = self.list.as_mut() {
+                        if l.batch.id == d.id {
+                            let mut c = d.class_labels;
+                            c.sort_by_key(|c| c.class_id);
+                            l.classes = c;
+                        }
+                    }
+                }
+                Msg::Page { batch_id, filter, page, result, from_cache, cached } => self.on_page(ctx, batch_id, filter, page, result, from_cache, cached),
+                Msg::Image { image_id, detail, pixels, error, prefetch } => self.on_image(ctx, image_id, detail, pixels, error, prefetch),
+                Msg::Download { batch_id, done, total, failed, finished, error } => {
+                    if let Some(e) = &error {
+                        self.toast(ctx, format!("Download stopped: {e}"), true);
+                    } else if finished {
+                        self.toast(ctx, format!("Download finished: {} images ready offline", done - failed), false);
+                    }
+                    self.work.downloads.insert(batch_id, (done, total, failed, finished, error));
+                    if finished {
+                        if let Some(b) = &self.backend {
+                            self.work.cache_size = b.store.cache_size();
+                        }
+                        self.refresh_work();
+                    }
+                }
+                Msg::Dropped(image_id) => {
+                    self.ann.inflight.remove(&image_id);
+                }
+                Msg::Synced { image_id, detail } => {
+                    // Update the list row with the server's view, unless the user has newer local edits.
+                    let pending = self.backend.as_ref().map(|b| b.outbox.lock().unwrap().has_pending(image_id)).unwrap_or(false);
+                    if let (Some(d), false) = (detail, pending) {
+                        if let Some(row) = self.list.as_mut().and_then(|l| l.data.as_mut()).and_then(|p| p.results.iter_mut().find(|r| r.id == image_id)) {
+                            row.status = d.status.clone();
+                            row.verification_status = d.verification_status.clone();
+                            row.annotation_count = d.annotations.len() as i64;
+                            row.annotated_by_name = d.annotated_by_name.clone();
+                        }
+                    }
+                }
+                Msg::SyncRejected { image_id, error } => {
+                    self.toast(ctx, format!("Server rejected a change for image {image_id}: {error}. It is kept in the failed list on My Work."), true);
+                }
+                Msg::Unauthorized => {
+                    if let (None, Some(s)) = (&self.relogin, &self.session) {
+                        self.relogin = Some(LoginState { username: s.user.username.clone(), server: s.server.clone(), ..Default::default() });
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_login_ok(&mut self, s: Session, ctx: &egui::Context) {
+        if let Some(r) = self.relogin.take() {
+            // Re-login after token expiry. Must be the same user, so the outbox stays valid.
+            let same = self.session.as_ref().map(|cur| cur.user.id == s.user.id).unwrap_or(false);
+            if same {
+                if let Some(b) = &self.backend {
+                    b.set_token(s.token.clone());
+                }
+                self.cfg.session = Some(s.clone());
+                self.cfg.save();
+                self.session = Some(s);
+                self.refresh_work();
+                self.toast(ctx, "Logged in again. Sync resumed.", false);
+            } else {
+                self.relogin = Some(LoginState { error: Some("That is a different user. Use Logout to switch users.".into()), ..r });
+            }
+            return;
+        }
+        if s.user.role != "data_annotator" {
+            // This app is the annotator view only. Admins use the webapp.
+            self.toast(ctx, format!("Logged in as {} ({}). This app shows annotator work only.", s.user.username, s.user.role), false);
+        }
+        self.login.busy = false;
+        self.login.password.clear();
+        self.cfg.last_username = self.login.username.clone();
+        self.cfg.server_url = s.server.clone();
+        self.cfg.session = Some(s.clone());
+        self.cfg.save();
+        self.updater.check(&s.server);
+        self.start_session(s, ctx);
+    }
+
+    /// "Restart to update": save, start the new version, close this window. The new copy
+    /// waits until this one has fully exited, so the outbox file is never shared.
+    pub fn restart_for_update(&mut self, ctx: &egui::Context) {
+        self.save_current(true);
+        match update::spawn_new_version() {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => self.toast(ctx, format!("Could not start the new version: {e}"), true),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn on_page(&mut self, ctx: &egui::Context, batch_id: i64, filter: Option<String>, page: i64, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool>) {
+        let Some(l) = self.list.as_mut() else { return };
+        if l.batch.id != batch_id || l.filter != filter || l.page != page {
+            return; // stale
+        }
+        l.loading = false;
+        l.from_cache = from_cache;
+        match result {
+            Ok(p) => {
+                l.data = Some(p);
+                l.cached = cached;
+                l.error = None;
+            }
+            Err(e) => {
+                l.error = Some(e);
+                l.data = None;
+            }
+        }
+        let after = std::mem::replace(&mut self.ann.after_page, AfterPage::Nothing);
+        if self.screen == Screen::Annotate {
+            let n = self.list.as_ref().and_then(|l| l.data.as_ref()).map(|d| d.results.len()).unwrap_or(0);
+            if n == 0 {
+                self.screen = Screen::Images;
+                return;
+            }
+            match after {
+                AfterPage::OpenFirst => self.open_index(ctx, 0),
+                AfterPage::OpenLast => self.open_index(ctx, n - 1),
+                AfterPage::OpenFirstNew(seen) => {
+                    let i = self.page_items().iter().position(|it| !seen.contains(&it.id)).unwrap_or(0);
+                    self.open_index(ctx, i);
+                }
+                AfterPage::Nothing => {}
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Annotate: loading images
+    // -----------------------------------------------------------------------
+
+    pub fn page_items(&self) -> &[ImageListItem] {
+        self.list.as_ref().and_then(|l| l.data.as_ref()).map(|d| d.results.as_slice()).unwrap_or(&[])
+    }
+
+    pub fn batch_id(&self) -> i64 {
+        self.list.as_ref().map(|l| l.batch.id).unwrap_or(0)
+    }
+
+    pub fn enter_annotate(&mut self, ctx: &egui::Context, index: usize) {
+        self.screen = Screen::Annotate;
+        self.ann.image_id = None;
+        self.open_index(ctx, index);
+    }
+
+    /// Switch to the image at `index` on the current page. Saves the current one first.
+    pub fn open_index(&mut self, ctx: &egui::Context, index: usize) {
+        let items = self.page_items();
+        if index >= items.len() {
+            return;
+        }
+        let id = items[index].id;
+        if self.ann.image_id == Some(id) && !self.ann.loading {
+            self.ann.index = index;
+            return;
+        }
+        self.save_current(true);
+        self.ann.index = index;
+        self.ann.image_id = Some(id);
+        self.ann.error = None;
+        self.ann.popup = None;
+        self.ann.pending_box = None;
+        self.ann.canvas.pending = None;
+        self.ann.autosave_at = None;
+        if let Some(l) = self.list.as_mut() {
+            l.selected_row = Some(index);
+        }
+
+        if let Some(p) = self.ann.mem.remove(&id) {
+            self.apply_image(ctx, p.detail, p.pixels);
+        } else {
+            self.ann.loading = true;
+            self.ann.texture = None;
+            self.ann.detail = None;
+            self.ann.boxes.clear();
+            // Always ask. The worker skips it if this image is already loading or queued.
+            self.ann.inflight.insert(id);
+            let batch_id = self.batch_id();
+            if let Some(b) = &self.backend {
+                b.submit(Job::Image { image_id: id, batch_id, prefetch: false }, true);
+            }
+        }
+        self.prefetch_around(index);
+        // Keep only nearby images in memory. Each one can be 8 MB or more.
+        let keep: HashSet<i64> = {
+            let items = self.page_items();
+            let lo = index.saturating_sub(2);
+            let hi = (index + 3).min(items.len());
+            items[lo..hi].iter().map(|i| i.id).collect()
+        };
+        self.ann.mem.retain(|k, _| keep.contains(k));
+    }
+
+    fn prefetch_around(&mut self, index: usize) {
+        let items = self.page_items();
+        let mut ids = vec![];
+        if index + 1 < items.len() {
+            ids.push(items[index + 1].id);
+        }
+        if index > 0 {
+            ids.push(items[index - 1].id);
+        }
+        let batch_id = self.batch_id();
+        for id in ids {
+            if !self.ann.mem.contains_key(&id) && self.ann.inflight.insert(id) {
+                if let Some(b) = &self.backend {
+                    b.submit(Job::Image { image_id: id, batch_id, prefetch: true }, false);
+                }
+            }
+        }
+    }
+
+    fn on_image(&mut self, ctx: &egui::Context, image_id: i64, detail: Option<ImageDetail>, pixels: Option<Arc<egui::ColorImage>>, error: Option<String>, _prefetch: bool) {
+        self.ann.inflight.remove(&image_id);
+        if self.ann.image_id == Some(image_id) && self.screen == Screen::Annotate {
+            match (detail, pixels) {
+                (Some(d), Some(p)) => self.apply_image(ctx, d, p),
+                (d, _) => {
+                    self.ann.loading = false;
+                    self.ann.error = Some(error.unwrap_or_else(|| "Could not load image".into()));
+                    if let Some(d) = d {
+                        self.ann.boxes = d.annotations.clone();
+                        self.ann.detail = Some(d);
+                    }
+                }
+            }
+        } else if let (Some(d), Some(p)) = (detail, pixels) {
+            self.ann.mem.insert(image_id, Prefetched { detail: d, pixels: p });
+        }
+    }
+
+    fn apply_image(&mut self, ctx: &egui::Context, d: ImageDetail, pixels: Arc<egui::ColorImage>) {
+        let size = pixels.size;
+        // Upload to the GPU. The old texture is freed when its handle is dropped.
+        let tex = ctx.load_texture(format!("img-{}", d.id), egui::ImageData::Color(pixels), egui::TextureOptions::LINEAR);
+        self.ann.texture = Some(tex);
+        self.ann.image_size = size;
+        self.ann.boxes = d.annotations.clone();
+        self.ann.undo.clear();
+        self.ann.redo.clear();
+        self.ann.dirty = false;
+        self.ann.modified_since_open = false;
+        self.ann.loading = false;
+        self.ann.canvas.reset_view();
+        self.ann.active_secs = 0.0;
+        self.ann.last_activity = Some(Instant::now());
+
+        if !d.class_labels.is_empty() {
+            if let Some(l) = self.list.as_mut() {
+                let mut c = d.class_labels.clone();
+                c.sort_by_key(|c| c.class_id);
+                if c != l.classes {
+                    l.classes = c;
+                }
+            }
+        }
+        // Same as the webapp: opening an untouched image marks it "being annotated".
+        let mut d = d;
+        if d.status == "inferred" {
+            if let Some(b) = &self.backend {
+                b.outbox.lock().unwrap().push_status(d.id, self.batch_id(), "being_annotated");
+                b.kick_sync();
+            }
+            d.status = "being_annotated".into();
+            self.update_row(d.id, |r| r.status = "being_annotated".into());
+        }
+        self.ann.detail = Some(d);
+    }
+
+    fn update_row(&mut self, id: i64, f: impl FnOnce(&mut ImageListItem)) {
+        if let Some(r) = self.list.as_mut().and_then(|l| l.data.as_mut()).and_then(|p| p.results.iter_mut().find(|r| r.id == id)) {
+            f(r);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Annotate: editing
+    // -----------------------------------------------------------------------
+
+    pub fn track_activity(&mut self) {
+        let now = Instant::now();
+        if let Some(last) = self.ann.last_activity {
+            let e = now.duration_since(last).as_secs_f64();
+            if e < IDLE_CUTOFF_SECS {
+                self.ann.active_secs += e;
+            }
+        }
+        self.ann.last_activity = Some(now);
+    }
+
+    /// Call before every change to the boxes.
+    pub fn push_undo(&mut self) {
+        self.ann.undo.push(self.ann.boxes.clone());
+        if self.ann.undo.len() > UNDO_LIMIT {
+            self.ann.undo.remove(0);
+        }
+        self.ann.redo.clear();
+    }
+
+    /// Call after every change to the boxes.
+    pub fn mark_changed(&mut self, ctx: &egui::Context) {
+        self.ann.dirty = true;
+        self.ann.modified_since_open = true;
+        self.track_activity();
+        if self.cfg.auto_save {
+            self.ann.autosave_at = Some(Self::now(ctx) + AUTOSAVE_DELAY);
+        }
+    }
+
+    pub fn undo(&mut self, ctx: &egui::Context) {
+        if let Some(prev) = self.ann.undo.pop() {
+            self.ann.redo.push(std::mem::replace(&mut self.ann.boxes, prev));
+            self.ann.canvas.selected = None;
+            self.mark_changed(ctx);
+            self.status(ctx, "Undo");
+        } else {
+            self.status(ctx, "Nothing to undo");
+        }
+    }
+
+    pub fn redo(&mut self, ctx: &egui::Context) {
+        if let Some(next) = self.ann.redo.pop() {
+            self.ann.undo.push(std::mem::replace(&mut self.ann.boxes, next));
+            self.ann.canvas.selected = None;
+            self.mark_changed(ctx);
+            self.status(ctx, "Redo");
+        } else {
+            self.status(ctx, "Nothing to redo");
+        }
+    }
+
+    pub fn classes(&self) -> &[ClassLabel] {
+        self.list.as_ref().map(|l| l.classes.as_slice()).unwrap_or(&[])
+    }
+
+    pub fn make_annotation(c: &ClassLabel, r: egui::Rect) -> Annotation {
+        Annotation {
+            class_label: c.id,
+            class_id: c.class_id,
+            class_name: c.name.clone(),
+            class_color: c.color.clone(),
+            x_center: (r.min.x + r.max.x) / 2.0,
+            y_center: (r.min.y + r.max.y) / 2.0,
+            width: r.width(),
+            height: r.height(),
+            quality_status: String::new(),
+        }
+    }
+
+    pub fn set_box_class(&mut self, ctx: &egui::Context, idx: usize, ci: usize) {
+        let Some(c) = self.classes().get(ci).cloned() else { return };
+        if idx >= self.ann.boxes.len() || self.ann.boxes[idx].class_label == c.id {
+            return;
+        }
+        self.push_undo();
+        let b = &mut self.ann.boxes[idx];
+        b.class_label = c.id;
+        b.class_id = c.class_id;
+        b.class_name = c.name;
+        b.class_color = c.color;
+        // A relabelled box is a new judgement. Old QA flags no longer apply.
+        b.quality_status.clear();
+        self.mark_changed(ctx);
+    }
+
+    pub fn delete_selected(&mut self, ctx: &egui::Context) {
+        if let Some(i) = self.ann.canvas.selected {
+            if i < self.ann.boxes.len() {
+                self.push_undo();
+                self.ann.boxes.remove(i);
+                self.ann.canvas.selected = None;
+                self.mark_changed(ctx);
+            }
+        }
+    }
+
+    pub fn clear_all(&mut self, ctx: &egui::Context) {
+        if !self.ann.boxes.is_empty() {
+            self.push_undo();
+            self.ann.boxes.clear();
+            self.ann.canvas.selected = None;
+            self.mark_changed(ctx);
+        }
+    }
+
+    pub fn copy_boxes(&mut self, ctx: &egui::Context) {
+        match self.ann.canvas.selected.filter(|&i| i < self.ann.boxes.len()) {
+            Some(i) => {
+                self.ann.clipboard = vec![self.ann.boxes[i].clone()];
+                let n = self.ann.boxes[i].class_name.clone();
+                self.status(ctx, format!("Copied 1 box ({n})"));
+            }
+            None if !self.ann.boxes.is_empty() => {
+                self.ann.clipboard = self.ann.boxes.clone();
+                let n = self.ann.clipboard.len();
+                self.status(ctx, format!("Copied all {n} box{}", if n == 1 { "" } else { "es" }));
+            }
+            None => {
+                self.status(ctx, "No boxes to copy");
+                return;
+            }
+        }
+        // egui only sends a Paste event when the system clipboard has text, so we always put
+        // the boxes there too, as YOLO lines ("class_id xc yc w h").
+        let yolo: Vec<String> = self
+            .ann
+            .clipboard
+            .iter()
+            .map(|b| format!("{} {:.6} {:.6} {:.6} {:.6}", b.class_id, b.x_center, b.y_center, b.width, b.height))
+            .collect();
+        ctx.copy_text(yolo.join("\n"));
+    }
+
+    /// Paste REPLACES the current boxes, like the PyQt tool.
+    pub fn paste_boxes(&mut self, ctx: &egui::Context) {
+        if self.ann.clipboard.is_empty() {
+            self.status(ctx, "Clipboard is empty (use Ctrl+C to copy boxes)");
+            return;
+        }
+        // Only paste classes that exist in this batch.
+        let valid: HashSet<i64> = self.classes().iter().map(|c| c.id).collect();
+        let boxes: Vec<Annotation> = self.ann.clipboard.iter().filter(|b| valid.is_empty() || valid.contains(&b.class_label)).cloned().collect();
+        if boxes.is_empty() {
+            self.status(ctx, "Copied boxes use classes that are not in this batch");
+            return;
+        }
+        self.push_undo();
+        let n = boxes.len();
+        self.ann.boxes = boxes;
+        self.ann.canvas.selected = None;
+        self.mark_changed(ctx);
+        self.status(ctx, format!("Pasted {n} box{} (replaced existing)", if n == 1 { "" } else { "es" }));
+    }
+
+    /// Save the current image to the local outbox. The sync thread sends it.
+    /// `with_time` is true for manual save and navigation, false for auto-save.
+    pub fn save_current(&mut self, with_time: bool) -> bool {
+        let Some(id) = self.ann.image_id else { return false };
+        let Some(was_done) = self.ann.detail.as_ref().map(|d| is_done(&d.status)) else { return false };
+        if self.ann.loading {
+            return false;
+        }
+        self.track_activity();
+        let send_time = with_time && self.ann.active_secs > 0.5;
+        // Save when there are edits, or to report time spent on an image that was edited earlier.
+        if !(self.ann.dirty || (send_time && self.ann.modified_since_open)) {
+            return false;
+        }
+        let Some(b) = self.backend.clone() else { return false };
+        let boxes: Vec<SaveBox> = self
+            .ann
+            .boxes
+            .iter()
+            .map(|a| SaveBox { class_label_id: a.class_label, x_center: a.x_center, y_center: a.y_center, width: a.width, height: a.height })
+            .collect();
+        let time = if send_time { self.ann.active_secs } else { 0.0 };
+        // The backend only accepts "annotated" or "being_annotated" here, and keeps "verified" as is.
+        b.outbox.lock().unwrap().push_save(id, self.batch_id(), boxes, "annotated".into(), time);
+        b.kick_sync();
+        if send_time {
+            self.ann.active_secs = 0.0;
+            self.ann.modified_since_open = false;
+        }
+        self.ann.dirty = false;
+        self.ann.autosave_at = None;
+
+        let n =self.ann.boxes.len() as i64;
+        if let Some(d) = self.ann.detail.as_mut() {
+            if d.status != "verified" {
+                d.status = "annotated".into();
+            }
+            d.annotations = self.ann.boxes.clone();
+        }
+        self.update_row(id, |r| {
+            if r.status != "verified" {
+                r.status = "annotated".into();
+            }
+            r.annotation_count = n;
+        });
+        if !was_done {
+            if let Some(l) = self.list.as_mut() {
+                l.completed = (l.completed + 1).min(l.total);
+            }
+        }
+        true
+    }
+
+    /// Manual save (button / Ctrl+S). Always records the image as annotated, even with no edits,
+    /// so an annotator can confirm that the model's boxes are correct.
+    pub fn manual_save(&mut self, ctx: &egui::Context) {
+        if self.ann.detail.is_none() || self.ann.loading {
+            return;
+        }
+        self.ann.dirty = true;
+        if self.save_current(true) {
+            let online = self.is_online();
+            self.status(ctx, if online { "Saved" } else { "Saved on this PC (offline). Will sync when the server is back." });
+        }
+    }
+
+    pub fn rectify(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.ann.image_id else { return };
+        self.save_current(true);
+        if let Some(b) = &self.backend {
+            b.outbox.lock().unwrap().push_rectify(id, self.batch_id());
+            b.kick_sync();
+        }
+        if let Some(d) = self.ann.detail.as_mut() {
+            d.verification_status = "rectified".into();
+        }
+        self.update_row(id, |r| r.verification_status = "rectified".into());
+        self.status(ctx, "Marked as rectified");
+    }
+
+    pub fn next_image(&mut self, ctx: &egui::Context) {
+        let n = self.page_items().len();
+        if self.ann.index + 1 < n {
+            self.open_index(ctx, self.ann.index + 1);
+        } else if self.list.as_ref().and_then(|l| l.data.as_ref()).map(|d| d.has_next).unwrap_or(false) {
+            self.save_current(true);
+            // With a status filter, finished images drop out of the server's list, so the next
+            // images are now on this same page number. Reload it instead of skipping ahead.
+            let filter = self.list.as_ref().and_then(|l| l.filter.clone());
+            let shifted = filter.as_ref().map(|f| self.page_items().iter().any(|i| &i.status != f)).unwrap_or(false);
+            if shifted {
+                let seen: Vec<i64> = self.page_items().iter().map(|i| i.id).collect();
+                self.ann.after_page = AfterPage::OpenFirstNew(seen);
+            } else {
+                if let Some(l) = self.list.as_mut() {
+                    l.page += 1;
+                }
+                self.ann.after_page = AfterPage::OpenFirst;
+            }
+            self.request_page();
+        } else {
+            self.status(ctx, "This is the last image");
+        }
+    }
+
+    pub fn prev_image(&mut self, ctx: &egui::Context) {
+        if self.ann.index > 0 {
+            self.open_index(ctx, self.ann.index - 1);
+        } else if self.list.as_ref().map(|l| l.page > 1).unwrap_or(false) {
+            self.save_current(true);
+            if let Some(l) = self.list.as_mut() {
+                l.page -= 1;
+            }
+            self.ann.after_page = AfterPage::OpenLast;
+            self.request_page();
+        } else {
+            self.status(ctx, "This is the first image");
+        }
+    }
+
+    pub fn leave_annotate(&mut self) {
+        self.save_current(true);
+        self.ann.texture = None;
+        self.ann.mem.clear();
+        self.ann.image_id = None;
+        self.ann.detail = None;
+        self.screen = Screen::Images;
+        // Statuses changed while annotating. Reload so the list (and any filter) is correct.
+        self.request_page();
+    }
+
+    /// Runs every frame: auto-save timer, offline image retry, toast expiry.
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        let now = Self::now(ctx);
+        // An image that failed only because we were offline: load it again once we are back.
+        let offline_miss = self.ann.error.as_deref().map(|e| e.starts_with(worker::OFFLINE_MISS)).unwrap_or(false);
+        if self.screen == Screen::Annotate && offline_miss && self.is_online() {
+            if let Some(id) = self.ann.image_id {
+                if self.ann.inflight.insert(id) {
+                    self.ann.error = None;
+                    self.ann.loading = true;
+                    let batch_id = self.batch_id();
+                    if let Some(b) = &self.backend {
+                        b.submit(Job::Image { image_id: id, batch_id, prefetch: false }, true);
+                    }
+                }
+            }
+        }
+        if let Some(t) = self.ann.autosave_at {
+            if now >= t && !self.ann.canvas.is_busy() && self.ann.popup.is_none() {
+                self.save_current(false);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64((t - now).max(0.05)));
+            }
+        }
+        if let Some((_, until, _)) = &self.toast {
+            if now > *until {
+                self.toast = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+            }
+        }
+        if let Some((_, until)) = &self.ann.status_msg {
+            if now > *until {
+                self.ann.status_msg = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+            }
+        }
+    }
+}
+
+/// Set DRISHTI_DEBUG_FPS=1 to print frames per second to stderr. Useful on slow PCs.
+fn debug_fps() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    static FRAMES: AtomicU32 = AtomicU32::new(0);
+    static START: OnceLock<std::sync::Mutex<Instant>> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("DRISHTI_DEBUG_FPS").is_some()) {
+        return;
+    }
+    let n = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    let mut s = START.get_or_init(|| std::sync::Mutex::new(Instant::now())).lock().unwrap();
+    let el = s.elapsed().as_secs_f64();
+    if el >= 1.0 {
+        eprintln!("drishti fps: {:.1}", n as f64 / el);
+        FRAMES.store(0, Ordering::Relaxed);
+        *s = Instant::now();
+    }
+}
+
+fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let bytes = include_bytes!("../assets/icon.png");
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let ci = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture("logo", ci, egui::TextureOptions::LINEAR))
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        debug_fps();
+        self.handle_messages(ctx);
+        self.tick(ctx);
+
+        // While the app is offline or has unsynced work, poll lightly so the status updates.
+        let (pending, _) = self.outbox_counts();
+        if self.backend.is_some() && (pending > 0 || !self.is_online()) {
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
+
+        match self.screen {
+            Screen::Login => self.ui_login(ctx),
+            Screen::Work => self.ui_work(ctx),
+            Screen::Images => self.ui_images(ctx),
+            Screen::Annotate => self.ui_annotate(ctx),
+        }
+        self.ui_relogin(ctx);
+        self.ui_toast(ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Never lose work on close: save to the outbox on disk. It syncs on next start.
+        self.save_current(true);
+        if let Some(b) = &self.backend {
+            b.shutdown();
+        }
+    }
+}

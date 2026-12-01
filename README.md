@@ -52,6 +52,10 @@ The stack is React 19 on the frontend, Django 5 + DRF on the backend, PostgreSQL
 | Storage    | Cloudflare R2 (S3-compatible) via boto3                        |
 | Infra      | Docker Compose, NVIDIA Container Toolkit, CUDA 12.8            |
 
+## Desktop App for Annotators
+
+`desktop/` has a native Linux app (Rust) for annotators. It has the same look and controls as the old PyQt Drishti tool, uses this backend's APIs, works offline and updates itself from the server. See [desktop/README.md](desktop/README.md). To release a new version, see [RELEASING_DESKTOP.md](RELEASING_DESKTOP.md).
+
 ## Installation
 
 ### Using Docker (recommended)

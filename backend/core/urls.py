@@ -1,6 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from . import views
+from . import views, desktop_views
 
 router = DefaultRouter()
 router.register(r'users', views.UserViewSet)
@@ -17,5 +17,8 @@ urlpatterns = [
     path('auth/me/', views.CurrentUserView.as_view(), name='current-user'),
     path('auth/update-password/', views.UpdatePasswordView.as_view(), name='update-password'),
     path('analytics/', views.AnalyticsView.as_view(), name='analytics'),
+    # Auto update for the desktop annotator app. Public, see desktop_views.py.
+    path('desktop/latest/', desktop_views.desktop_latest, name='desktop-latest'),
+    path('desktop/files/<str:name>', desktop_views.desktop_file, name='desktop-file'),
 ]
 

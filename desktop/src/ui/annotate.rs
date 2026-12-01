@@ -1,0 +1,439 @@
+//! Annotate screen. Same layout as the PyQt Drishti window:
+//! canvas on the left, a 350 px panel on the right, status bar with progress at the bottom.
+
+use eframe::egui::{self, Color32, Key, Modifiers, RichText};
+
+use super::canvas::{CanvasEvent, CanvasInput};
+use super::class_popup::{ClassPopup, PopupResult, PopupTarget};
+use super::*;
+use crate::app::{parse_color, App};
+use crate::models::*;
+
+impl App {
+    fn handle_annotate_keys(&mut self, ctx: &egui::Context) {
+        if self.ann.popup.is_some() || self.ann.confirm_clear || self.relogin.is_some() || ctx.wants_keyboard_input() {
+            return;
+        }
+        // egui turns Ctrl+C / Ctrl+V into Copy / Paste events, not key presses.
+        let (copy, paste) = ctx.input(|i| {
+            let mut c = false;
+            let mut p = false;
+            for e in &i.events {
+                match e {
+                    egui::Event::Copy => c = true,
+                    egui::Event::Paste(_) => p = true,
+                    _ => {}
+                }
+            }
+            (c, p)
+        });
+        if copy {
+            self.copy_boxes(ctx);
+        }
+        if paste {
+            self.paste_boxes(ctx);
+        }
+
+        let mut digit = None;
+        let (next, prev, save, del, hide, show, undo, redo, esc) = ctx.input_mut(|i| {
+            for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9].into_iter().enumerate() {
+                if i.consume_key(Modifiers::NONE, k) {
+                    digit = Some(n);
+                }
+            }
+            let next = i.consume_key(Modifiers::NONE, Key::D) || i.consume_key(Modifiers::NONE, Key::ArrowRight);
+            let prev = i.consume_key(Modifiers::NONE, Key::A) || i.consume_key(Modifiers::NONE, Key::ArrowLeft);
+            let save = i.consume_key(Modifiers::COMMAND, Key::S);
+            let del = i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace);
+            let hide = i.consume_key(Modifiers::COMMAND, Key::H);
+            let show = i.consume_key(Modifiers::COMMAND, Key::A);
+            let redo = i.consume_key(Modifiers::COMMAND, Key::Y) || i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+            let undo = i.consume_key(Modifiers::COMMAND, Key::Z);
+            let esc = i.consume_key(Modifiers::NONE, Key::Escape);
+            if i.consume_key(Modifiers::COMMAND, Key::Num0) {
+                self.ann.canvas.reset_zoom();
+            }
+            (next, prev, save, del, hide, show, undo, redo, esc)
+        });
+
+        if let Some(d) = digit {
+            if let Some(c) = self.classes().get(d).cloned() {
+                self.ann.current_class = Some(d);
+                self.status(ctx, format!("✔ Selected class: {}", c.name));
+            }
+        }
+        if save {
+            self.manual_save(ctx);
+        }
+        if del {
+            self.delete_selected(ctx);
+        }
+        if hide {
+            // Webapp behaviour: Ctrl+H toggles.
+            self.ann.boxes_visible = !self.ann.boxes_visible;
+            self.status(ctx, if self.ann.boxes_visible { "Boxes shown" } else { "All boxes hidden (Ctrl+A to show)" });
+        }
+        if show {
+            self.ann.boxes_visible = true;
+            let n = self.ann.boxes.len();
+            self.status(ctx, format!("Showing {n} box{}", if n == 1 { "" } else { "es" }));
+        }
+        if undo {
+            self.undo(ctx);
+        }
+        if redo {
+            self.redo(ctx);
+        }
+        if esc {
+            self.ann.canvas.selected = None;
+        }
+        if self.ann.canvas.is_busy() {
+            return;
+        }
+        if next {
+            self.next_image(ctx);
+        } else if prev {
+            self.prev_image(ctx);
+        }
+    }
+
+    pub fn ui_annotate(&mut self, ctx: &egui::Context) {
+        if self.list.is_none() {
+            self.screen = crate::app::Screen::Work;
+            return;
+        }
+        self.handle_annotate_keys(ctx);
+        // Any pointer or key input counts as activity for time tracking.
+        if ctx.input(|i| !i.events.is_empty()) {
+            self.track_activity();
+        }
+
+        let classes: Vec<ClassLabel> = self.classes().to_vec();
+        let color_of_class = |c: &ClassLabel| parse_color(&c.color, c.class_id);
+
+        self.ui_status_bar(ctx);
+        self.ui_right_panel(ctx, &classes);
+
+        // ---------- canvas ----------
+        let mut events = Vec::new();
+        let draw_color = self.ann.current_class.and_then(|i| classes.get(i)).map(color_of_class).unwrap_or(canvas::SELECTED);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(canvas::CANVAS_BG)).show(ctx, |ui| {
+            if self.ann.loading {
+                ui.centered_and_justified(|ui| {
+                    ui.label(RichText::new("Loading image...").color(MUTED).size(16.0));
+                });
+                return;
+            }
+            if let Some(e) = &self.ann.error {
+                ui.centered_and_justified(|ui| {
+                    ui.colored_label(RED, format!("{e}\n\nPress D for the next image."));
+                });
+                return;
+            }
+            let interactive = self.ann.popup.is_none() && !self.ann.confirm_clear && self.relogin.is_none();
+            let color_of = |a: &Annotation| parse_color(&a.class_color, a.class_id);
+            let ann = &mut self.ann;
+            events = ann.canvas.show(
+                ui,
+                CanvasInput {
+                    texture: ann.texture.as_ref(),
+                    image_size: ann.image_size,
+                    boxes: &mut ann.boxes,
+                    boxes_visible: ann.boxes_visible,
+                    labels_visible: ann.labels_visible,
+                    filter_class: ann.filter_class,
+                    keep_aspect: self.cfg.keep_aspect,
+                    draw_color,
+                    interactive,
+                    color_of: &color_of,
+                },
+            );
+        });
+
+        for ev in events {
+            match ev {
+                CanvasEvent::BoxDrawn(r) => {
+                    if classes.is_empty() {
+                        self.ann.canvas.pending = None;
+                        self.toast(ctx, "This batch has no classes yet. Ask your data admin to add them.", true);
+                    } else {
+                        self.ann.pending_box = Some(r);
+                        self.ann.popup = Some(ClassPopup::new(PopupTarget::NewBox, self.ann.current_class));
+                    }
+                }
+                CanvasEvent::EditLabel(i) => {
+                    let pre = classes.iter().position(|c| c.id == self.ann.boxes[i].class_label);
+                    self.ann.popup = Some(ClassPopup::new(PopupTarget::Edit(i), pre));
+                }
+                CanvasEvent::BeginEdit => self.push_undo(),
+                CanvasEvent::Modified => self.mark_changed(ctx),
+            }
+        }
+
+        // ---------- class popup ----------
+        if let Some(mut p) = self.ann.popup.take() {
+            match p.show(ctx, &classes, &color_of_class) {
+                PopupResult::None => self.ann.popup = Some(p),
+                PopupResult::Chosen(ci) => match p.target {
+                    PopupTarget::NewBox => {
+                        if let Some(r) = self.ann.pending_box.take() {
+                            self.push_undo();
+                            self.ann.boxes.push(App::make_annotation(&classes[ci], r));
+                            self.mark_changed(ctx);
+                        }
+                        self.ann.canvas.pending = None;
+                    }
+                    PopupTarget::Edit(i) => self.set_box_class(ctx, i, ci),
+                },
+                PopupResult::Cancelled => {
+                    if matches!(p.target, PopupTarget::NewBox) {
+                        self.status(ctx, "Box cancelled - no class selected");
+                    }
+                    self.ann.pending_box = None;
+                    self.ann.canvas.pending = None;
+                }
+            }
+        }
+
+        // ---------- clear all confirm ----------
+        if self.ann.confirm_clear {
+            let mut yes = false;
+            let mut no = false;
+            egui::Modal::new(egui::Id::new("confirm_clear")).show(ctx, |ui| {
+                ui.heading("Clear All");
+                ui.label("Delete all bounding boxes?");
+                ui.horizontal(|ui| {
+                    if ui.button("Yes").clicked() {
+                        yes = true;
+                    }
+                    if ui.button("No").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        no = true;
+                    }
+                });
+            });
+            if yes {
+                self.clear_all(ctx);
+                self.ann.confirm_clear = false;
+            } else if no {
+                self.ann.confirm_clear = false;
+            }
+        }
+    }
+
+    fn ui_right_panel(&mut self, ctx: &egui::Context, classes: &[ClassLabel]) {
+        egui::SidePanel::right("right_panel")
+            .resizable(true)
+            .default_width(350.0)
+            .width_range(280.0..=480.0)
+            .frame(egui::Frame::new().fill(BG).inner_margin(8.0))
+            .show(ctx, |ui| {
+                // ---------- file controls ----------
+                if full_button(ui, "◀ Back to image list", true).clicked() {
+                    self.leave_annotate();
+                    return;
+                }
+                if full_button(ui, "Save (Ctrl+S)", self.ann.detail.is_some()).clicked() {
+                    self.manual_save(ctx);
+                }
+                let mut auto = self.cfg.auto_save;
+                if ui.checkbox(&mut auto, RichText::new("Auto Save").color(GREEN).strong()).changed() {
+                    self.cfg.auto_save = auto;
+                    self.cfg.save();
+                    self.status(ctx, if auto { "✅ Auto Save: ON" } else { "❌ Auto Save: OFF" });
+                }
+                let mut hide = !self.ann.labels_visible;
+                if ui.checkbox(&mut hide, RichText::new("Hide Labels").color(ORANGE).strong()).changed() {
+                    self.ann.labels_visible = !hide;
+                    self.status(ctx, if hide { "Labels: Hidden" } else { "Labels: Visible" });
+                }
+                let mut keep = self.cfg.keep_aspect;
+                if ui.checkbox(&mut keep, "Keep aspect ratio").on_hover_text("Off = stretch the image to fill the canvas, like the old Drishti tool").changed() {
+                    self.cfg.keep_aspect = keep;
+                    self.cfg.save();
+                }
+
+                ui.add_space(4.0);
+                ui.columns(2, |c| {
+                    if c[0].add_sized([c[0].available_width(), 28.0], egui::Button::new("Previous (A)")).clicked() {
+                        self.prev_image(ctx);
+                    }
+                    if c[1].add_sized([c[1].available_width(), 28.0], egui::Button::new("Next (D)")).clicked() {
+                        self.next_image(ctx);
+                    }
+                });
+
+                // ---------- image info ----------
+                let (page, total) = self.list.as_ref().map(|l| (l.page, l.data.as_ref().map(|d| d.total_count).unwrap_or(0))).unwrap_or((1, 0));
+                let n_global = (page - 1) * crate::store::PAGE_SIZE + self.ann.index as i64 + 1;
+                ui.vertical_centered(|ui| {
+                    let name = self.page_items().get(self.ann.index).map(|i| i.filename.clone()).unwrap_or_default();
+                    let short = if name.chars().count() > 40 { format!("{}...", name.chars().take(37).collect::<String>()) } else { name.clone() };
+                    ui.label(RichText::new(format!("Image {n_global}/{total}")).strong());
+                    ui.label(RichText::new(short).strong()).on_hover_text(name);
+                    if let Some(d) = &self.ann.detail {
+                        let mut line = format!("{}  ·  {}×{}", status_text(&d.status), d.width, d.height);
+                        if let Some(by) = d.annotated_by_name.as_deref() {
+                            line.push_str(&format!("  ·  by {by}"));
+                        }
+                        ui.label(RichText::new(line).color(status_color(&d.status, "")).small());
+                        if d.verification_status == "verified" {
+                            ui.label(RichText::new(format!("✔ Verified by {}", d.verified_by_name.as_deref().unwrap_or("admin"))).color(VIOLET).small());
+                        }
+                    }
+                });
+
+                // ---------- flagged ----------
+                let flagged = self.ann.detail.as_ref().filter(|d| d.verification_status == "flagged").map(|d| (d.flag_reason.clone().unwrap_or_default(), d.flagged_by_name.clone().unwrap_or_default()));
+                if let Some((reason, by)) = flagged {
+                    egui::Frame::new().fill(Color32::from_rgb(0x4a, 0x1c, 0x1c)).stroke(egui::Stroke::new(1.0, RED)).inner_margin(6.0).corner_radius(3.0).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(format!("🚩 Flagged as wrong by {by}")).color(RED).strong());
+                        if !reason.is_empty() {
+                            ui.label(reason);
+                        }
+                        if full_button(ui, RichText::new("✔ Mark as Rectified").color(AMBER), true).on_hover_text("Fix the boxes first, then click this").clicked() {
+                            self.rectify(ctx);
+                        }
+                    });
+                } else if self.ann.detail.as_ref().map(|d| d.verification_status == "rectified").unwrap_or(false) {
+                    ui.vertical_centered(|ui| ui.label(RichText::new("✔ Rectified, waiting for review").color(ORANGE).small()));
+                }
+
+                ui.add_space(6.0);
+
+                // ---------- bounding boxes ----------
+                ui.label(RichText::new("Bounding Boxes:").strong());
+                ui.horizontal(|ui| {
+                    ui.label("Filter:");
+                    let cur = self.ann.filter_class.and_then(|id| classes.iter().find(|c| c.id == id)).map(|c| c.name.clone()).unwrap_or_else(|| "All Classes".into());
+                    egui::ComboBox::from_id_salt("box_filter").selected_text(cur).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+                        if ui.selectable_label(self.ann.filter_class.is_none(), "All Classes").clicked() {
+                            self.ann.filter_class = None;
+                            self.ann.canvas.selected = None;
+                        }
+                        for c in classes {
+                            if ui.selectable_label(self.ann.filter_class == Some(c.id), &c.name).clicked() {
+                                self.ann.filter_class = Some(c.id);
+                                self.ann.canvas.selected = None;
+                            }
+                        }
+                    });
+                });
+                let class_now = self.ann.current_class.and_then(|i| classes.get(i)).map(|c| c.name.clone()).unwrap_or_else(|| "ask every time".into());
+                ui.label(RichText::new(format!("New box class (keys 1-9): {class_now}")).small().color(MUTED));
+
+                let avail = ui.available_height();
+                let list_h = ((avail - 150.0) / 2.0).max(80.0);
+                let visible_idx: Vec<usize> = (0..self.ann.boxes.len()).filter(|&i| self.ann.filter_class.map(|c| c == self.ann.boxes[i].class_label).unwrap_or(true)).collect();
+                egui::Frame::new().stroke(egui::Stroke::new(1.0, BORDER)).fill(BG).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    egui::ScrollArea::vertical().id_salt("box_list").max_height(list_h).min_scrolled_height(list_h).auto_shrink([false, false]).show_rows(ui, 20.0, visible_idx.len(), |ui, range| {
+                        for &i in &visible_idx[range] {
+                            let a = &self.ann.boxes[i];
+                            let text = if a.has_quality_issue() {
+                                RichText::new(format!("{}. {}   ⚠ {}", i + 1, a.class_name, a.quality_status.replace('_', " ")))
+                            } else {
+                                RichText::new(format!("{}. {}", i + 1, a.class_name))
+                            };
+                            let r = list_row(ui, self.ann.canvas.selected == Some(i), Some(parse_color(&a.class_color, a.class_id)), text, 20.0);
+                            if r.clicked() {
+                                self.ann.canvas.selected = Some(i);
+                            }
+                            if r.double_clicked() || r.secondary_clicked() {
+                                let pre = classes.iter().position(|c| c.id == self.ann.boxes[i].class_label);
+                                self.ann.popup = Some(ClassPopup::new(PopupTarget::Edit(i), pre));
+                            }
+                        }
+                    });
+                });
+                if full_button(ui, "Delete Box (Del)", self.ann.canvas.selected.is_some()).clicked() {
+                    self.delete_selected(ctx);
+                }
+                if full_button(ui, "Clear All", !self.ann.boxes.is_empty()).clicked() {
+                    self.ann.confirm_clear = true;
+                }
+
+                ui.add_space(6.0);
+
+                // ---------- images on this page ----------
+                ui.label(RichText::new("Images:").strong());
+                let items: Vec<(i64, String, String, String)> = self.page_items().iter().map(|i| (i.id, i.filename.clone(), i.status.clone(), i.verification_status.clone())).collect();
+                let pending: std::collections::HashSet<i64> = self.backend.as_ref().map(|b| b.outbox.lock().unwrap().items.iter().map(|i| i.image_id).collect()).unwrap_or_default();
+                let mut open: Option<usize> = None;
+                let cur = self.ann.index;
+                egui::Frame::new().stroke(egui::Stroke::new(1.0, BORDER)).fill(BG).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let mut sa = egui::ScrollArea::vertical().id_salt("img_list").auto_shrink([false, false]);
+                    // Keep the current image in view when it changes with A/D.
+                    let changed = ui.ctx().memory_mut(|m| {
+                        let id = egui::Id::new("img_list_last");
+                        let last: Option<usize> = m.data.get_temp(id);
+                        m.data.insert_temp(id, cur);
+                        last != Some(cur)
+                    });
+                    if changed {
+                        sa = sa.vertical_scroll_offset((cur as f32 * 20.0 - 60.0).max(0.0));
+                    }
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    sa.show_rows(ui, 20.0, items.len(), |ui, range| {
+                        for i in range {
+                            let (id, name, st, rv) = &items[i];
+                            let mut t = name.clone();
+                            if pending.contains(id) {
+                                t.push_str("  ⟳");
+                            }
+                            if list_row(ui, i == cur, Some(status_color(st, rv)), t, 20.0).clicked() {
+                                open = Some(i);
+                            }
+                        }
+                    });
+                });
+                if let Some(i) = open {
+                    self.open_index(ctx, i);
+                }
+            });
+    }
+
+    fn ui_status_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("status_bar").frame(egui::Frame::new().fill(BG_DARK).inner_margin(egui::Margin::symmetric(8, 4))).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                let msg = match &self.ann.status_msg {
+                    Some((m, _)) => m.clone(),
+                    None => {
+                        let n = self.ann.boxes.len();
+                        let shown = (0..n).filter(|&i| self.ann.filter_class.map(|c| c == self.ann.boxes[i].class_label).unwrap_or(true)).count();
+                        let unsaved = if self.ann.dirty { "  ·  unsaved" } else { "" };
+                        if self.ann.filter_class.is_some() {
+                            format!("Ready | Showing {shown}/{n} boxes{unsaved}")
+                        } else if n > 0 {
+                            format!("Ready | {n} box{}{unsaved}", if n == 1 { "" } else { "es" })
+                        } else {
+                            format!("Ready{unsaved}")
+                        }
+                    }
+                };
+                ui.label(msg);
+                if (self.ann.canvas.zoom - 1.0).abs() > 0.001 {
+                    ui.label(RichText::new(format!("Zoom {:.0}%", self.ann.canvas.zoom * 100.0)).color(MUTED));
+                    if ui.small_button("Fit").on_hover_text("Reset zoom (Ctrl+0)").clicked() {
+                        self.ann.canvas.reset_zoom();
+                    }
+                }
+                let wide = ui.available_width() > 1150.0;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if wide {
+                        ui.label(RichText::new("DRAG: Draw | DOUBLE-CLICK: Move | CORNER: Resize | RIGHT-CLICK: Edit | Ctrl+Z: Undo | Ctrl+C/V: Copy/Paste").color(DARK_GREEN).strong().small());
+                        ui.separator();
+                    }
+                    let (done, total) = self.list.as_ref().map(|l| (l.completed, l.total)).unwrap_or((0, 0));
+                    let pct = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+                    ui.add(egui::ProgressBar::new(pct).desired_width(200.0).text(format!("{:.0}%", pct * 100.0)).fill(Color32::from_rgb(0, 0xcc, 0)));
+                    ui.label(RichText::new(format!("Progress: {done}/{total} ({:.0}%)", pct * 100.0)).color(BLUE_INFO).strong());
+                    ui.separator();
+                    self.connection_badge(ui);
+                });
+            });
+        });
+    }
+}

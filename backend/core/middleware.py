@@ -17,6 +17,7 @@ class JWTAuthenticationMiddleware:
     # Paths that don't require authentication
     PUBLIC_PATHS = [
         '/api/auth/login/',
+        '/api/desktop/',  # desktop app updates, checked by signature in the app
         '/admin/',
     ]
     

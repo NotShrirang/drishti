@@ -1,0 +1,240 @@
+//! Thin blocking client for the Drishti backend. Only annotator endpoints are used.
+//! All calls run on worker threads, never on the UI thread.
+
+use std::io::Read;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+
+use crate::models::*;
+
+#[derive(Debug, Clone)]
+pub enum ApiError {
+    /// Server could not be reached (DNS, refused, timeout, TLS). We treat this as "offline".
+    Network(String),
+    /// Token missing, expired or invalid. User must log in again.
+    Unauthorized(String),
+    /// Any other HTTP error. The body text is included.
+    Http(u16, String),
+    /// Response could not be parsed.
+    Parse(String),
+}
+
+impl ApiError {
+    pub fn is_network(&self) -> bool {
+        matches!(self, ApiError::Network(_))
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ApiError::Network(m) => write!(f, "Server not reachable: {m}"),
+            ApiError::Unauthorized(m) => write!(f, "Session expired, please log in again ({m})"),
+            ApiError::Http(c, m) => write!(f, "Server error {c}: {m}"),
+            ApiError::Parse(m) => write!(f, "Bad response from server: {m}"),
+        }
+    }
+}
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+#[derive(Clone)]
+pub struct Api {
+    agent: ureq::Agent,
+    /// Base URL ending in "/api", without trailing slash.
+    base: String,
+    token: Option<String>,
+}
+
+/// Normalise what the user typed in the server field.
+/// "10.0.0.5:8000" -> "http://10.0.0.5:8000/api"
+pub fn normalize_base_url(input: &str) -> String {
+    let mut s = input.trim().trim_end_matches('/').to_string();
+    if s.is_empty() {
+        return s;
+    }
+    if !s.starts_with("http://") && !s.starts_with("https://") {
+        s = format!("http://{s}");
+    }
+    if !s.ends_with("/api") {
+        s.push_str("/api");
+    }
+    s
+}
+
+impl Api {
+    pub fn new(base: &str, token: Option<String>) -> Self {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(6))
+            .timeout_read(Duration::from_secs(60))
+            .timeout_write(Duration::from_secs(30))
+            // Presigned R2 redirects must not carry our Bearer token. ureq strips auth headers
+            // on redirect by default, which is what we want.
+            .redirects(5)
+            .user_agent("drishti-desktop/0.1")
+            .build();
+        Self { agent, base: normalize_base_url(base), token }
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base, path)
+    }
+
+    fn with_auth(&self, req: ureq::Request) -> ureq::Request {
+        match &self.token {
+            Some(t) => req.set("Authorization", &format!("Bearer {t}")),
+            None => req,
+        }
+    }
+
+    fn map_err(e: ureq::Error) -> ApiError {
+        match e {
+            ureq::Error::Status(code, resp) => {
+                let body = resp.into_string().unwrap_or_default();
+                let msg = extract_error_message(&body);
+                if code == 401 {
+                    ApiError::Unauthorized(msg)
+                } else {
+                    ApiError::Http(code, msg)
+                }
+            }
+            ureq::Error::Transport(t) => ApiError::Network(t.to_string()),
+        }
+    }
+
+    fn get_json<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> ApiResult<T> {
+        let mut req = self.with_auth(self.agent.get(&self.url(path)));
+        for (k, v) in query {
+            req = req.query(k, v);
+        }
+        let resp = req.call().map_err(Self::map_err)?;
+        resp.into_json::<T>().map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    fn post_json<T: DeserializeOwned>(&self, path: &str, body: Value) -> ApiResult<T> {
+        let req = self.with_auth(self.agent.post(&self.url(path)));
+        let resp = req.send_json(body).map_err(Self::map_err)?;
+        resp.into_json::<T>().map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    // ---------- auth ----------
+
+    pub fn login(&self, username: &str, password: &str) -> ApiResult<LoginResponse> {
+        let resp = self
+            .agent
+            .post(&self.url("/auth/login/"))
+            .send_json(json!({ "username": username, "password": password }));
+        match resp {
+            Ok(r) => r.into_json().map_err(|e| ApiError::Parse(e.to_string())),
+            // Login returns 400 with {"non_field_errors": ["Invalid credentials"]}.
+            Err(ureq::Error::Status(400, r)) => {
+                let body = r.into_string().unwrap_or_default();
+                Err(ApiError::Http(400, extract_error_message(&body)))
+            }
+            Err(e) => Err(Self::map_err(e)),
+        }
+    }
+
+    pub fn me(&self) -> ApiResult<User> {
+        self.get_json("/auth/me/", &[])
+    }
+
+    // ---------- work ----------
+
+    pub fn my_work(&self) -> ApiResult<MyWork> {
+        self.get_json("/images/my_work/", &[])
+    }
+
+    pub fn batch_detail(&self, batch_id: i64) -> ApiResult<BatchDetail> {
+        self.get_json(&format!("/batches/{batch_id}/"), &[])
+    }
+
+    pub fn batch_images(
+        &self,
+        batch_id: i64,
+        page: i64,
+        page_size: i64,
+        status: Option<&str>,
+    ) -> ApiResult<ImagePage> {
+        let mut q = vec![("page", page.to_string()), ("page_size", page_size.to_string())];
+        if let Some(s) = status {
+            q.push(("status", s.to_string()));
+        }
+        self.get_json(&format!("/batches/{batch_id}/images/"), &q)
+    }
+
+    pub fn image_detail(&self, image_id: i64) -> ApiResult<ImageDetail> {
+        self.get_json(&format!("/images/{image_id}/"), &[])
+    }
+
+    /// Download raw image bytes. Uses the presigned R2 URL when we have one (no auth header),
+    /// otherwise the authenticated /serve/ endpoint (which may itself redirect to R2).
+    pub fn image_bytes(&self, image_id: i64, presigned: Option<&str>) -> ApiResult<Vec<u8>> {
+        let resp = match presigned {
+            Some(u) if !u.is_empty() => self.agent.get(u).call(),
+            _ => self.with_auth(self.agent.get(&self.url(&format!("/images/{image_id}/serve/")))).call(),
+        }
+        .map_err(Self::map_err)?;
+        let mut buf = Vec::with_capacity(512 * 1024);
+        resp.into_reader()
+            .take(200 * 1024 * 1024)
+            .read_to_end(&mut buf)
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        Ok(buf)
+    }
+
+    pub fn save_annotations(
+        &self,
+        image_id: i64,
+        boxes: &[SaveBox],
+        status: &str,
+        time_spent_seconds: f64,
+    ) -> ApiResult<ImageDetail> {
+        let mut body = json!({
+            "image_id": image_id,
+            "annotations": boxes,
+            "status": status,
+        });
+        if time_spent_seconds > 0.0 {
+            body["time_spent_seconds"] = json!(time_spent_seconds);
+        }
+        self.post_json(&format!("/images/{image_id}/save_annotations/"), body)
+    }
+
+    pub fn update_status(&self, image_id: i64, status: &str) -> ApiResult<ImageDetail> {
+        self.post_json(&format!("/images/{image_id}/update_status/"), json!({ "status": status }))
+    }
+
+    pub fn rectify(&self, image_id: i64) -> ApiResult<ImageDetail> {
+        self.post_json(&format!("/images/{image_id}/rectify/"), json!({}))
+    }
+}
+
+/// Pull a readable message out of a DRF error body.
+fn extract_error_message(body: &str) -> String {
+    let Ok(v) = serde_json::from_str::<Value>(body) else {
+        let t = body.trim();
+        return if t.chars().count() > 200 {
+            format!("{}...", t.chars().take(200).collect::<String>())
+        } else {
+            t.to_string()
+        };
+    };
+    for key in ["error", "detail", "message"] {
+        if let Some(s) = v.get(key).and_then(|x| x.as_str()) {
+            return s.to_string();
+        }
+    }
+    if let Some(arr) = v.get("non_field_errors").and_then(|x| x.as_array()) {
+        if let Some(s) = arr.first().and_then(|x| x.as_str()) {
+            return s.to_string();
+        }
+    }
+    v.to_string()
+}
