@@ -150,12 +150,15 @@ R2_ENDPOINT = os.getenv('R2_ENDPOINT', '')
 R2_PRESIGNED_URL_EXPIRY = int(os.getenv('R2_PRESIGNED_URL_EXPIRY', '14400'))  # 4 hours default
 
 # ─── Django Silk — API Profiling ────────────────────────────────────────────
-SILKY_PYTHON_PROFILER = True               # Enable cProfile on each request
-SILKY_PYTHON_PROFILER_BINARY = True        # Store binary profile data (for analysis)
-SILKY_MAX_RECORDED_REQUESTS = 10_000       # Keep last 10K requests in DB
-SILKY_MAX_RECORDED_REQUESTS_CHECK_PERCENT = 10  # Check cleanup every 10% of requests
-SILKY_META = True                          # Record Silk's own overhead
-SILKY_INTERCEPT_PERCENT = 100              # Profile 100% of requests (reduce in prod)
+# Silk saves every SQL query of a recorded request, and its cleanup deletes old requests
+# (with all their queries) inside a normal request. With 10K requests kept, that cleanup was
+# a huge DELETE that deadlocked with other requests and froze the API. Keep it small.
+SILKY_PYTHON_PROFILER = False              # cProfile on every request is too slow for big requests
+SILKY_PYTHON_PROFILER_BINARY = False
+SILKY_MAX_RECORDED_REQUESTS = 1_000        # Keep the last 1K requests in DB
+SILKY_MAX_RECORDED_REQUESTS_CHECK_PERCENT = 10  # Check cleanup on 10% of requests
+SILKY_META = False                         # Don't record Silk's own overhead
+SILKY_INTERCEPT_PERCENT = 100              # Record 100% of requests (reduce in prod)
 SILKY_MAX_REQUEST_BODY_SIZE = 1024         # Cap stored request body at 1KB
 SILKY_MAX_RESPONSE_BODY_SIZE = 1024        # Cap stored response body at 1KB
 SILKY_AUTHENTICATION = False               # No Django session auth required (app uses JWT)
@@ -166,7 +169,13 @@ SILKY_AUTHORISATION = False                # Access controlled by nginx/network 
 # - Django admin: one page can run tens of thousands of queries (the delete confirmation
 #   lists every image of a batch). Silk then saves each query in one long transaction that
 #   holds locks every other request needs, and the whole API hangs until it ends.
-SILKY_INTERCEPT_FUNC = lambda request: not request.path.startswith('/admin/') and '/import-r2/' not in request.path  # noqa: E731
+# - Assignments: one assign can carry 17K+ image ids in one SQL statement. Silk stores that
+#   text in the database, which is slow and blocks the rest of the API.
+SILKY_INTERCEPT_FUNC = lambda request: (  # noqa: E731
+    not request.path.startswith('/admin/')
+    and '/import-r2/' not in request.path
+    and not request.path.startswith('/api/assignments/')
+)
 
 # ─── Django Debug Toolbar ───────────────────────────────────────────────────
 INTERNAL_IPS = ['127.0.0.1', '172.0.0.0/8']

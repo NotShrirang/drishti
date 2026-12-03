@@ -2854,27 +2854,15 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
   const loadImageStats = async () => {
     try {
       setIsLoadingStats(true);
-      // Fetch all images to count assigned/unassigned
-      let allImages = [];
-      let page = 1;
-      let hasMore = true;
-
-      while (hasMore) {
-        const response = await batchesAPI.getImages(batchId, {
-          page,
-          page_size: 100,
-        });
-        allImages = [...allImages, ...response.data.results];
-        hasMore = response.data.has_next;
-        page++;
-      }
-
-      const unassignedCount = allImages.filter(
-        (img) => !img.assigned_to,
-      ).length;
+      // Two small requests: the server counts. (This used to download every image of the
+      // batch, 100 at a time, which took minutes on a big batch.)
+      const [all, unassigned] = await Promise.all([
+        batchesAPI.getImages(batchId, { page: 1, page_size: 1 }),
+        batchesAPI.getImages(batchId, { page: 1, page_size: 1, assignment: "unassigned" }),
+      ]);
       setImageStats({
-        unassigned: unassignedCount,
-        total: allImages.length,
+        unassigned: unassigned.data.total_count,
+        total: all.data.total_count,
       });
     } catch (error) {
       console.error("Failed to load image stats:", error);
