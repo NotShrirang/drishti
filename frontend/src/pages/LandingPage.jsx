@@ -428,7 +428,7 @@ export default function LandingPage() {
   useMouseSpotlight(heroRef);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 overflow-x-hidden text-slate-900 dark:text-slate-100 transition-colors duration-500">
+    <div className="landing-page min-h-screen bg-slate-50 dark:bg-slate-950 overflow-x-hidden text-slate-900 dark:text-slate-100 transition-colors duration-500">
       <header className="fixed top-0 left-0 right-0 bg-white/70 dark:bg-slate-950/70 backdrop-blur-xl border-b border-slate-200/60 dark:border-slate-800/80 z-50 transition-colors duration-500">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">

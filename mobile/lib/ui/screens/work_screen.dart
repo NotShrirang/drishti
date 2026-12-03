@@ -10,6 +10,8 @@ import '../../nav.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
 import '../widgets/scroll_bar.dart';
+import '../widgets/page.dart' show LiftedFab, SpringIn;
+import 'assign_work_sheet.dart';
 import 'images_screen.dart';
 import 'shell.dart';
 import 'settings_sheet.dart';
@@ -40,8 +42,7 @@ class _WorkScreenState extends State<WorkScreen> {
     // Inside the shell: this includes the bottom bar when pages run under it (Android 17).
     final bottom = MediaQuery.paddingOf(context).bottom;
 
-    return Scaffold(
-      body: RefreshIndicator(
+    final list = RefreshIndicator(
         onRefresh: app.refreshWork,
         edgeOffset: MediaQuery.paddingOf(context).top + 64,
         child: CustomScrollView(
@@ -51,14 +52,11 @@ class _WorkScreenState extends State<WorkScreen> {
             ScrollBarSliver(
               controller: _scroll,
               title: 'My Work',
-              leading: const Padding(padding: EdgeInsets.only(left: 4), child: BackBtn()),
+              leading: topLeading(context),
               actions: [
                 SyncPill(online: app.online, pending: app.pendingCount),
-                IconButton(
-                  tooltip: 'Settings',
-                  icon: const Icon(Icons.settings_rounded),
-                  onPressed: () => showSettingsSheet(context),
-                ),
+                const SearchBtn(),
+                const ProfileAvatar(),
                 const SizedBox(width: 8),
               ],
             ),
@@ -110,11 +108,30 @@ class _WorkScreenState extends State<WorkScreen> {
                     itemBuilder: (_, i) => _BatchCard(app: app, mb: w.batches[i]),
                   ),
                 ),
-              SliverToBoxAdapter(child: SizedBox(height: 32 + bottom)),
+              SliverToBoxAdapter(child: SizedBox(height: (app.isAdmin ? 104 : 32) + bottom)),
             ]),
           ],
         ),
-      ),
+    );
+    return Scaffold(
+      body: !app.isAdmin
+          ? list
+          : Stack(children: [
+              Positioned.fill(child: list),
+              // Admins hand out work from here: assign a batch's images or move them.
+              LiftedFab(
+                child: SpringIn(
+                  child: FloatingActionButton.extended(
+                    onPressed: () async {
+                      await showAssignWorkSheet(context);
+                      app.refreshWork();
+                    },
+                    icon: const Icon(Icons.edit_rounded),
+                    label: const Text('Assign work'),
+                  ),
+                ),
+              ),
+            ]),
     );
   }
 }

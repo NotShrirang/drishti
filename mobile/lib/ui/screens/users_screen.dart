@@ -8,8 +8,18 @@ import '../../main.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
 import '../widgets/page.dart';
+import 'shell.dart';
 
 const _roles = ['super_admin', 'ml_engineer', 'data_admin', 'data_annotator'];
+
+/// Add user form, or edit [user]. True when saved. Also opened from search.
+Future<bool?> showUserForm(BuildContext context, [J? user]) => showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      useRootNavigator: true, // covers the bottom bar
+      builder: (_) => AppScope(state: AppScope.read(context), child: GlassSheet(child: _UserForm(user: user))),
+    );
 
 class UsersScreen extends StatefulWidget {
   const UsersScreen({super.key});
@@ -39,14 +49,7 @@ class _UsersScreenState extends State<UsersScreen> with Loads {
   }
 
   Future<void> _edit([J? u]) async {
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      useRootNavigator: true, // covers the bottom bar
-      builder: (_) => AppScope(state: AppScope.read(context), child: GlassSheet(child: _UserForm(user: u))),
-    );
-    if (ok == true) load();
+    if (await showUserForm(context, u) == true) load();
   }
 
   @override
@@ -63,6 +66,7 @@ class _UsersScreenState extends State<UsersScreen> with Loads {
       title: 'Users',
       subtitle: data == null ? null : '${users.length} people',
       onRefresh: load,
+      actions: const [SearchBtn(), ProfileAvatar()],
       fab: app.isAdmin ? FloatingActionButton.extended(onPressed: () => _edit(), icon: const Icon(Icons.person_add_rounded), label: const Text('Add user')) : null,
       slivers: [
         if (fromCache) const SliverToBoxAdapter(child: OfflineNote()),

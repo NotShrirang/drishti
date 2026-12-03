@@ -37,7 +37,8 @@ from .utils import (
     get_video_files, extract_frames_from_video, 
     run_yolo_inference_batch, get_video_info, count_frames_to_extract
 )
-from .storage import r2_storage
+from .storage import r2_storage, R2Source, R2SourceError
+from .r2_import import run_r2_import
 import time
 import json
 import logging
@@ -496,6 +497,111 @@ class BatchViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED
         )
     
+    # ============== Import videos from a Cloudflare R2 bucket ==============
+    #
+    # The admin pastes the bucket's endpoint, access key ID, secret access key and bucket
+    # name every time. Rules for those values:
+    #   - sent only in POST bodies, never in a URL (so they never reach access logs);
+    #   - kept only in memory (an R2Source object) for the request or the import thread;
+    #   - never saved in the database, batch fields, files or logs;
+    #   - Silk does not record these requests (SILKY_INTERCEPT_FUNC in settings);
+    #   - every error text goes through R2Source.clean() before it is shown or stored.
+
+    def _r2_source_from(self, request):
+        """Build an R2Source from the request body, or return an error Response."""
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return None, Response({'error': 'Only admins can import data'}, status=status.HTTP_403_FORBIDDEN)
+        d = request.data
+        try:
+            return R2Source(
+                endpoint=str(d.get('endpoint', '')),
+                access_key_id=str(d.get('access_key_id', '')),
+                secret_access_key=str(d.get('secret_access_key', '')),
+                bucket=str(d.get('bucket', '')),
+            ), None
+        except R2SourceError as e:
+            return None, Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            return None, Response({'error': 'Could not set up a connection to this bucket. Check the endpoint URL.'},
+                                  status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='import-r2/browse')
+    def import_r2_browse(self, request):
+        """List one folder level of the bucket: sub-folders and video files."""
+        source, error = self._r2_source_from(request)
+        if error:
+            return error
+        try:
+            return Response(source.browse(str(request.data.get('prefix', '') or '')))
+        except R2SourceError as e:
+            return Response({'error': source.clean(e)}, status=status.HTTP_400_BAD_REQUEST)
+        finally:
+            source.forget()
+
+    @action(detail=False, methods=['post'], url_path='import-r2/start')
+    def import_r2_start(self, request):
+        """
+        Create a raw-video batch from every video under the chosen folders (sub-folders
+        included), then download, split into frames and run the YOLO model in the background.
+        Body: endpoint, access_key_id, secret_access_key, bucket, prefixes [str], name,
+              yolo_model_id, extract_every_n_frames.
+        """
+        source, error = self._r2_source_from(request)
+        if error:
+            return error
+        d = request.data
+        prefixes = d.get('prefixes') or []
+        name = str(d.get('name', '') or '').strip()
+        try:
+            every = int(d.get('extract_every_n_frames', 20))
+        except (TypeError, ValueError):
+            every = 20
+        every = max(1, min(1000, every))
+        if not isinstance(prefixes, list) or not prefixes:
+            source.forget()
+            return Response({'error': 'Choose at least one folder'}, status=status.HTTP_400_BAD_REQUEST)
+        if not name:
+            source.forget()
+            return Response({'error': 'Give the batch a name'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            yolo_model = YOLOModel.objects.get(id=int(d.get('yolo_model_id')), is_active=True)
+        except (YOLOModel.DoesNotExist, TypeError, ValueError):
+            source.forget()
+            return Response({'error': 'Selected YOLO model not found or not active'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            videos = source.list_videos([str(p) for p in prefixes])
+        except R2SourceError as e:
+            msg = source.clean(e)
+            source.forget()
+            return Response({'error': msg}, status=status.HTTP_400_BAD_REQUEST)
+        if not videos:
+            source.forget()
+            return Response({'error': 'No video files in the chosen folders'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Only the name, model and frame step are stored. Nothing about the bucket.
+        batch = Batch.objects.create(
+            name=name,
+            gdrive_link='',
+            gdrive_id='',
+            local_path='',
+            batch_type='raw_videos',
+            extract_every_n_frames=every,
+            yolo_model=yolo_model,
+            downloaded_by=request.user,
+            status='downloading',
+            progress_message=f'Downloading {len(videos)} videos...',
+            total_videos=len(videos),
+            processing_progress={'pipeline': 'stream', 'stage': 'downloading', 'videos_total': len(videos),
+                                 'bytes_total': sum(size for _, size in videos)},
+        )
+        # The import thread owns the R2Source (and so the keys) from here. It forgets it as soon
+        # as the last download ends. Download, split, model and save all run at the same time.
+        thread = threading.Thread(target=run_r2_import, args=(batch.id, source, videos, yolo_model.id))
+        thread.daemon = True
+        thread.start()
+        return Response(BatchDetailSerializer(batch).data, status=status.HTTP_201_CREATED)
+
     @action(detail=False, methods=['post'])
     def create_from_videos(self, request):
         """Create a new batch from raw video files"""
@@ -992,11 +1098,11 @@ class BatchViewSet(viewsets.ModelViewSet):
             staging_dir = os.path.join(download_dir, 'staging')
             frames_dir = os.path.join(download_dir, 'frames')
             output_dir = os.path.join(download_dir, 'output')
-            
+
             os.makedirs(staging_dir, exist_ok=True)
             os.makedirs(frames_dir, exist_ok=True)
             os.makedirs(output_dir, exist_ok=True)
-            
+
             # Check if zip or video file
             if file_path.lower().endswith('.zip'):
                 batch.status = 'extracting'
@@ -1666,8 +1772,10 @@ class BatchViewSet(viewsets.ModelViewSet):
             'total_images': batch.total_images,
             'total_videos': batch.total_videos,
             'processed_videos': batch.processed_videos,
-            # Detailed progress for video batches
+            # Detailed progress for video batches. Extra fields (like the R2 import's
+            # per-video list and speeds) are passed through as they are.
             'progress': {
+                **progress,
                 'stage': progress.get('stage', batch.status),
                 'current_video': progress.get('current_video'),
                 'current_video_index': progress.get('current_video_index', 0),

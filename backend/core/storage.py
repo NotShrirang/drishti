@@ -321,3 +321,124 @@ class R2Storage:
 
 # Singleton instance for use throughout the application
 r2_storage = R2Storage()
+
+
+# ============== Import from a user's own Cloudflare R2 bucket ==============
+
+IMPORT_VIDEO_EXTENSIONS = ('.mp4', '.avi', '.mov', '.mkv', '.flv', '.wmv', '.webm')
+
+
+class R2SourceError(Exception):
+    """A problem reaching or reading the bucket, with a message safe to show the user."""
+
+
+class R2Source:
+    """
+    A Cloudflare R2 bucket the user points at for one import.
+
+    The user pastes the endpoint, keys and bucket name each time. They are kept only in
+    this object, in memory, for as long as the request or import thread needs them. They
+    are never written to the database, files or logs, and every error message passes
+    through clean() so a key can never leak into a batch's error text.
+    """
+
+    def __init__(self, endpoint: str, access_key_id: str, secret_access_key: str, bucket: str):
+        endpoint = (endpoint or '').strip().rstrip('/')
+        if endpoint and not endpoint.startswith(('http://', 'https://')):
+            endpoint = 'https://' + endpoint
+        if not endpoint or not access_key_id or not secret_access_key or not bucket:
+            raise R2SourceError('Enter the endpoint, access key ID, secret access key and bucket name.')
+        self.bucket = bucket.strip()
+        self._secrets = [s for s in (access_key_id.strip(), secret_access_key.strip()) if s]
+        from botocore.config import Config
+        self.client = boto3.client(
+            's3',
+            endpoint_url=endpoint,
+            aws_access_key_id=access_key_id.strip(),
+            aws_secret_access_key=secret_access_key.strip(),
+            region_name='auto',
+            config=Config(connect_timeout=10, read_timeout=120, retries={'max_attempts': 4}),
+        )
+
+    def clean(self, text) -> str:
+        """Remove the keys from any text before it is shown or stored."""
+        text = str(text)
+        for s in self._secrets:
+            text = text.replace(s, '***')
+        return text
+
+    def forget(self):
+        """Drop the client and keys once the import is finished."""
+        self.client = None
+        self._secrets = []
+
+    def _friendly(self, e: Exception) -> R2SourceError:
+        from botocore.exceptions import EndpointConnectionError, NoCredentialsError
+        if isinstance(e, ClientError):
+            code = e.response.get('Error', {}).get('Code', '')
+            msg = {
+                'InvalidAccessKeyId': 'The access key ID was not accepted.',
+                'SignatureDoesNotMatch': 'The secret access key does not match the access key ID.',
+                'AccessDenied': 'These keys are not allowed to read this bucket.',
+                'NoSuchBucket': f'No bucket named "{self.bucket}" at this endpoint.',
+                'NoSuchKey': 'A file was removed from the bucket while importing.',
+            }.get(code, f'The bucket refused the request ({code or "unknown error"}).')
+            return R2SourceError(msg)
+        if isinstance(e, EndpointConnectionError):
+            return R2SourceError('Cannot reach the endpoint. Check the endpoint URL.')
+        if isinstance(e, NoCredentialsError):
+            return R2SourceError('Enter the access key ID and secret access key.')
+        return R2SourceError(self.clean(e))
+
+    def browse(self, prefix: str = '') -> dict:
+        """
+        One level of the bucket, like a folder view: the sub-folders and the video files
+        directly inside [prefix]. Returns {prefix, folders: [{prefix, name}], videos:
+        [{key, name, size}], other_files: int}.
+        """
+        prefix = (prefix or '').lstrip('/')
+        if prefix and not prefix.endswith('/'):
+            prefix += '/'
+        folders, videos, other = [], [], 0
+        try:
+            pages = self.client.get_paginator('list_objects_v2').paginate(
+                Bucket=self.bucket, Prefix=prefix, Delimiter='/', PaginationConfig={'MaxItems': 5000}
+            )
+            for page in pages:
+                for cp in page.get('CommonPrefixes', []):
+                    p = cp['Prefix']
+                    folders.append({'prefix': p, 'name': p[len(prefix):].rstrip('/')})
+                for obj in page.get('Contents', []):
+                    key = obj['Key']
+                    if key == prefix:
+                        continue  # the "folder" placeholder object itself
+                    if key.lower().endswith(IMPORT_VIDEO_EXTENSIONS):
+                        videos.append({'key': key, 'name': key[len(prefix):], 'size': obj.get('Size', 0)})
+                    else:
+                        other += 1
+        except Exception as e:
+            raise self._friendly(e)
+        folders.sort(key=lambda f: f['name'].lower())
+        videos.sort(key=lambda v: v['name'].lower())
+        return {'prefix': prefix, 'folders': folders, 'videos': videos, 'other_files': other}
+
+    def list_videos(self, prefixes: list) -> list:
+        """Every video file under the given folders, sub-folders included: [(key, size)], no duplicates."""
+        found = {}
+        try:
+            for prefix in prefixes:
+                prefix = (prefix or '').lstrip('/')
+                for page in self.client.get_paginator('list_objects_v2').paginate(Bucket=self.bucket, Prefix=prefix):
+                    for obj in page.get('Contents', []):
+                        if obj['Key'].lower().endswith(IMPORT_VIDEO_EXTENSIONS):
+                            found[obj['Key']] = obj.get('Size', 0)
+        except Exception as e:
+            raise self._friendly(e)
+        return sorted(found.items())
+
+    def download(self, key: str, local_path: str, on_bytes=None):
+        """Download one file. [on_bytes] is called with each chunk's size."""
+        try:
+            self.client.download_file(self.bucket, key, local_path, Callback=on_bytes)
+        except Exception as e:
+            raise self._friendly(e)

@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../main.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
-import '../widgets/nav_bar.dart';
 import '../widgets/page.dart';
 import 'settings_sheet.dart';
 
@@ -57,7 +56,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final name = full.isEmpty ? (u?.username ?? '') : full;
     return DrishtiPage(
       title: 'Profile',
-      section: Section.you,
       slivers: [
         SliverToBoxAdapter(
           child: Padding(

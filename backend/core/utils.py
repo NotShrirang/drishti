@@ -135,6 +135,60 @@ def count_frames_to_extract(video_files: List[str], extract_every_n: int) -> int
     return total
 
 
+def load_yolo(model_path: str):
+    """
+    Load a YOLO detection model from a .pt or .onnx file.
+
+    Returns (model, device, max_batch):
+      - device: 'cuda' or 'cpu', to pass to model(..., device=device).
+      - max_batch: how many images one call may take. None means any number.
+        ONNX files exported with a fixed batch size (Ultralytics exports batch 1 by default)
+        only take that many, so callers must not send more.
+
+    .pt models are moved to the GPU when there is one. ONNX models run through onnxruntime:
+    on the GPU when onnxruntime-gpu can use CUDA, else on the CPU.
+    """
+    from ultralytics import YOLO
+    import torch
+
+    cuda = torch.cuda.is_available()
+
+    if not model_path.lower().endswith('.onnx'):
+        model = YOLO(model_path)
+        if cuda:
+            model.to('cuda')
+        return model, ('cuda' if cuda else 'cpu'), None
+
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        raise RuntimeError(
+            'This is an ONNX model, but the server does not have onnxruntime installed. '
+            'Rebuild the backend image so it installs requirements.txt.'
+        )
+    # onnxruntime-gpu can use the CUDA and cuDNN libraries that come with torch.
+    if hasattr(ort, 'preload_dlls'):
+        try:
+            ort.preload_dlls()
+        except Exception:
+            pass
+    device = 'cuda' if cuda and 'CUDAExecutionProvider' in ort.get_available_providers() else 'cpu'
+
+    # Read the input shape once to see if the batch size is fixed.
+    max_batch = None
+    try:
+        session = ort.InferenceSession(model_path, providers=['CPUExecutionProvider'])
+        first_dim = session.get_inputs()[0].shape[0]
+        if isinstance(first_dim, int) and first_dim > 0:
+            max_batch = first_dim
+        del session
+    except Exception as e:
+        raise RuntimeError(f'Could not read the ONNX model: {e}')
+
+    model = YOLO(model_path, task='detect')
+    return model, device, max_batch
+
+
 def run_yolo_inference_incremental(
     model_path: str,
     image_path: str,
@@ -153,21 +207,11 @@ def run_yolo_inference_incremental(
     Returns:
         Dictionary with image info and detections
     """
-    from ultralytics import YOLO
-    import torch
-    
     os.makedirs(output_dir, exist_ok=True)
-    
-    # Detect device (GPU if available, otherwise CPU)
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
-    
-    # Load model (cached by ultralytics)
-    model = YOLO(model_path)
-    
-    # Explicitly move model to GPU if available
-    if torch.cuda.is_available():
-        model.to(device)
-    
+
+    # Load the model (.pt or .onnx) on the GPU when there is one
+    model, device, _ = load_yolo(model_path)
+
     # Get class names from model
     class_names = model.names if hasattr(model, 'names') else {}
     
@@ -239,25 +283,12 @@ def run_yolo_inference_batch(
     Returns:
         Dictionary with stats: {total_images, total_detections, class_counts}
     """
-    from ultralytics import YOLO
-    import torch
-    
     os.makedirs(output_dir, exist_ok=True)
-    
-    # Detect device (GPU if available, otherwise CPU)
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+    # Load the model once (.pt or .onnx) on the GPU when there is one
+    model, device, _ = load_yolo(model_path)
     print(f"Using device for YOLO inference: {device}")
-    
-    # Load model once
-    model = YOLO(model_path)
-    
-    # Explicitly move model to GPU if available
-    if torch.cuda.is_available():
-        model.to(device)
-        print(f"✓ Model loaded on GPU: {torch.cuda.get_device_name(0)}")
-    else:
-        print("⚠ GPU not available, using CPU")
-    
+
     # Get class names from model
     class_names = model.names if hasattr(model, 'names') else {}
     
