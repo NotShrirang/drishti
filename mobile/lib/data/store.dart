@@ -202,7 +202,7 @@ class Store {
 
   /// Delete cached server data and image files. Keeps the outbox and the failed list.
   Future<void> clearCache() async {
-    for (final sub in ['images', 'pages', 'batches']) {
+    for (final sub in ['images', 'pages', 'batches', 'views']) {
       final d = Directory('${root.path}/$sub');
       if (await d.exists()) await d.delete(recursive: true);
       await d.create(recursive: true);
@@ -220,6 +220,11 @@ class Store {
     } catch (_) {}
     return n;
   }
+
+  // ----- last copy of any admin view (batches, users, models...) for offline reading -----
+  File _viewFile(String key) => _f('views/${_sanitize(key)}.json');
+  Future<void> saveView(String key, dynamic data) => _writeAtomic(_viewFile(key), utf8.encode(jsonEncode(data)));
+  Future<dynamic> loadView(String key) => _readJson(_viewFile(key));
 
   File get outboxFile => _f('outbox.json');
   File get failedFile => _f('failed.json');

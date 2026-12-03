@@ -136,11 +136,14 @@ class Api {
 
   Future<BatchDetail> batchDetail(int batchId) async => BatchDetail.fromJson(await _get('/batches/$batchId/'));
 
-  Future<ImagePage> batchImages(int batchId, int page, int pageSize, String? status) async =>
+  /// [extra] carries the Batch Detail filters: assignment, assigned_to, annotation_count,
+  /// class_ids, quality.
+  Future<ImagePage> batchImages(int batchId, int page, int pageSize, String? status, [Map<String, String>? extra]) async =>
       ImagePage.fromJson(await _get('/batches/$batchId/images/', {
         'page': '$page',
         'page_size': '$pageSize',
         'status': ?status,
+        ...?extra,
       }));
 
   Future<ImageDetail> imageDetail(int imageId) async => ImageDetail.fromJson(await _get('/images/$imageId/'));
@@ -173,7 +176,115 @@ class Api {
       ImageDetail.fromJson(await _post('/images/$imageId/update_status/', {'status': status}));
 
   Future<ImageDetail> rectify(int imageId) async => ImageDetail.fromJson(await _post('/images/$imageId/rectify/', {}));
+
+  // ---------- generic calls, used by the admin screens ----------
+
+  /// URL of an image file. The presigned R2 URL when the server gave one, else /serve/.
+  String imageUrl(int imageId, String? presigned) =>
+      presigned != null && presigned.isNotEmpty ? presigned : '$base/images/$imageId/serve/';
+
+  /// Headers for loading an image with Image.network. Presigned URLs must not get the token.
+  Map<String, String>? imageHeaders(String? presigned) =>
+      presigned != null && presigned.isNotEmpty ? null : {if (token != null) 'Authorization': 'Bearer $token'};
+
+  Map<String, String> _q(Map<String, Object?>? q) => {
+        for (final e in (q ?? const {}).entries)
+          if (e.value != null && '${e.value}'.isNotEmpty) e.key: '${e.value}',
+      };
+
+  /// GET returning whatever JSON the server sends (object or array).
+  Future<dynamic> get(String path, [Map<String, Object?>? query]) async =>
+      _decode(await _send(() => _client.get(_uri(path, _q(query)), headers: _headers)));
+
+  Future<dynamic> post(String path, [Object? body]) async => _decode(await _send(
+        () => _client.post(_uri(path), headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode(body ?? {})),
+        timeout: const Duration(seconds: 60),
+      ));
+
+  Future<dynamic> patch(String path, Object body) async => _decode(await _send(
+        () => _client.patch(_uri(path), headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode(body)),
+      ));
+
+  /// DELETE. Most return 204 with no body.
+  Future<void> delete(String path) async {
+    final r = await _send(() => _client.delete(_uri(path), headers: _headers));
+    if (r.statusCode == 401) throw UnauthorizedError(_errorMessage(r.body));
+    if (r.statusCode >= 400) throw HttpError(r.statusCode, _errorMessage(r.body));
+  }
+
+  /// Form-encoded request, for endpoints that only accept form or multipart bodies
+  /// (the YOLO model endpoints). [method] is POST or PATCH.
+  Future<dynamic> form(String method, String path, Map<String, String> fields) async {
+    final req = http.MultipartRequest(method, _uri(path))
+      ..headers.addAll(_headers)
+      ..fields.addAll(fields);
+    final r = await _send(() async => http.Response.fromStream(await _client.send(req)));
+    return _decode(r);
+  }
+
+  /// Multipart upload with progress (0 to 1). The file is streamed from disk, so large
+  /// videos do not have to fit in memory.
+  Future<dynamic> upload(
+    String path, {
+    required Map<String, String> fields,
+    required String fileField,
+    required String filePath,
+    void Function(double progress)? onProgress,
+  }) async {
+    final file = File(filePath);
+    final length = await file.length();
+    var sent = 0;
+    final stream = file.openRead().transform<List<int>>(StreamTransformer.fromHandlers(handleData: (chunk, sink) {
+      sent += chunk.length;
+      onProgress?.call(length == 0 ? 1 : sent / length);
+      sink.add(chunk);
+    }));
+    final req = http.MultipartRequest('POST', _uri(path))
+      ..headers.addAll(_headers)
+      ..fields.addAll(fields)
+      ..files.add(http.MultipartFile(fileField, stream, length, filename: filePath.split('/').last));
+    // Uploads can take a long time on mobile data. The web app allows 10 minutes.
+    final r = await _send(() async => http.Response.fromStream(await _client.send(req)),
+        timeout: const Duration(minutes: 30));
+    return _decode(r);
+  }
 }
+
+/// Typed reads from a JSON object, with safe defaults. Saves a class per response shape.
+extension type J(Map<String, dynamic> m) {
+  factory J.of(dynamic v) => J(v is Map ? v.cast<String, dynamic>() : <String, dynamic>{});
+  dynamic operator [](String k) => m[k];
+  int i(String k) {
+    final v = m[k];
+    return v is int ? v : (v is num ? v.toInt() : int.tryParse('$v') ?? 0);
+  }
+
+  int? ni(String k) => m[k] == null ? null : i(k);
+  double d(String k) {
+    final v = m[k];
+    return v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+  }
+
+  String s(String k) => m[k] == null ? '' : '${m[k]}';
+  String? ns(String k) => m[k] == null || '${m[k]}'.isEmpty ? null : '${m[k]}';
+  bool b(String k) => m[k] == true;
+  J o(String k) => J.of(m[k]);
+  List<J> l(String k) => listOf(m[k]);
+  List<String> strs(String k) => m[k] is List ? (m[k] as List).map((e) => '$e').toList() : const [];
+  bool has(String k) => m.containsKey(k) && m[k] != null;
+}
+
+List<J> listOf(dynamic v) => v is List ? v.map(J.of).toList() : const [];
+
+/// Plain message for any error from a server call, for snackbars and error states.
+String errText(Object e) => switch (e) {
+      NetworkError() => 'The server is not reachable. Check your network.',
+      UnauthorizedError() => 'Your login has expired. Sign in again.',
+      HttpError(code: 403) => 'Your role is not allowed to do this.',
+      HttpError(:final message) => message.isEmpty ? 'The server refused this request.' : message,
+      ParseError() => 'The server sent a reply the app does not understand.',
+      _ => '$e',
+    };
 
 /// Pull a readable message out of a DRF error body.
 String _errorMessage(String body) {
@@ -185,6 +296,15 @@ String _errorMessage(String body) {
       }
       final nfe = v['non_field_errors'];
       if (nfe is List && nfe.isNotEmpty) return '${nfe.first}';
+      // Field errors: {"username": ["A user with that username already exists."]}
+      for (final e in v.entries) {
+        final val = e.value;
+        final msg = val is List && val.isNotEmpty ? '${val.first}' : (val is String ? val : null);
+        if (msg != null) {
+          final field = '${e.key}'.replaceAll('_', ' ');
+          return msg.toLowerCase().contains(field.toLowerCase()) ? msg : '${field[0].toUpperCase()}${field.substring(1)}: $msg';
+        }
+      }
       return jsonEncode(v);
     }
   } catch (_) {}

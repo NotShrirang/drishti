@@ -14,6 +14,7 @@ Future<void> showSettingsSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    useRootNavigator: true, // covers the bottom bar
     builder: (_) => AppScope(state: app, child: const GlassSheet(child: _SettingsSheet())),
   );
 }

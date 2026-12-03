@@ -11,6 +11,7 @@ import '../../main.dart';
 import '../theme.dart';
 import '../widgets/annotation_canvas.dart';
 import '../widgets/brand.dart';
+import '../widgets/page.dart';
 
 class AnnotateScreen extends StatefulWidget {
   const AnnotateScreen({super.key});
@@ -121,9 +122,9 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
     final stageKey = app.image != null && !app.imageLoading ? 'img${app.imageSeq}' : (app.imageError != null ? 'err' : 'load');
 
     return PopScope(
-      canPop: false,
+      // The screen pops normally. Leaving saves the image and reloads the list.
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) app.leaveAnnotate();
+        if (didPop) app.leaveAnnotate();
       },
       child: Scaffold(
         backgroundColor: cs.surfaceContainerLowest,
@@ -273,14 +274,43 @@ class _TopBar extends StatelessWidget {
           height: 64,
           child: Row(children: [
             const SizedBox(width: 4),
-            IconButton(tooltip: 'Back to the list', icon: const Icon(Icons.arrow_back_rounded), onPressed: app.leaveAnnotate),
+            IconButton(
+              tooltip: 'Back to the list',
+              icon: const Icon(Icons.arrow_back_rounded),
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
             Expanded(
               child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(name, style: tt.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-                Text('${groupDigits(n)} of ${groupDigits(total)}', style: tabular(tt.bodySmall!.copyWith(color: cs.onSurfaceVariant))),
+                Text(
+                  [
+                    '${groupDigits(n)} of ${groupDigits(total)}',
+                    if (app.isAdmin && app.detail?.assignedToName != null) app.detail!.assignedToName!,
+                  ].join(', '),
+                  style: tabular(tt.bodySmall!.copyWith(color: cs.onSurfaceVariant)),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ]),
             ),
             _SaveState(app: app),
+            if (app.isAdmin && app.detail != null)
+              AnimatedSwitcher(
+                duration: motion(context, Motion.fastMs),
+                transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+                child: app.detail!.verificationStatus == 'verified'
+                    ? Padding(
+                        key: const ValueKey('v'),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Icon(Icons.verified_rounded, color: cs.verified),
+                      )
+                    : IconButton(
+                        key: const ValueKey('nv'),
+                        tooltip: 'Verify this image',
+                        icon: const Icon(Icons.verified_outlined),
+                        onPressed: app.verify,
+                      ),
+              ),
             IconButton(
               tooltip: panMode ? 'Pan mode on. One finger moves the image.' : 'Pan mode off. One finger draws.',
               isSelected: panMode,
@@ -358,6 +388,12 @@ class _MoreMenu extends StatelessWidget {
       icon: const Icon(Icons.more_vert_rounded),
       onSelected: (f) => f(),
       itemBuilder: (_) => [
+        if (app.isAdmin && app.detail != null) ...[
+          item(Icons.fast_forward_rounded, 'Verify and go to next', app.verifyAndNext),
+          item(Icons.flag_rounded, 'Flag for the annotator', () => _flag(context)),
+          item(Icons.delete_rounded, 'Delete this image', () => _delete(context)),
+          const PopupMenuDivider(),
+        ],
         item(Icons.fit_screen_rounded, 'Fit image to screen', onFit),
         item(app.boxesVisible ? Icons.visibility_off_rounded : Icons.visibility_rounded,
             app.boxesVisible ? 'Hide boxes' : 'Show boxes', app.toggleBoxes),
@@ -369,6 +405,22 @@ class _MoreMenu extends StatelessWidget {
         item(Icons.layers_clear_rounded, 'Remove all boxes', app.clearAll, enabled: app.boxes.isNotEmpty),
       ],
     );
+  }
+
+  Future<void> _flag(BuildContext context) async {
+    final reason = await promptText(context,
+        title: 'Flag this image',
+        label: 'What needs fixing?',
+        body: 'The annotator sees this note on the image.',
+        action: 'Flag',
+        maxLines: 3);
+    if (reason != null) app.flag(reason);
+  }
+
+  Future<void> _delete(BuildContext context) async {
+    if (await confirm(context, 'Delete this image?', 'It moves to Trash with its boxes. An admin can restore it.', 'Delete', danger: true)) {
+      app.deleteImage();
+    }
   }
 }
 
@@ -403,7 +455,8 @@ class _FlagBanner extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            FilledButton(
+            // Annotators fix and report back. Reviewers flag, they do not mark their own flag fixed.
+            if (!app.isAdmin) FilledButton(
               onPressed: app.rectify,
               style: FilledButton.styleFrom(
                 backgroundColor: cs.onErrorContainer,
@@ -604,7 +657,13 @@ class _FloatingToolbar extends StatelessWidget {
       radius: BorderRadius.circular(32),
       shadow: Device.glass ? null : [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 12, offset: const Offset(0, 4))],
       padding: const EdgeInsets.all(6),
-      child: SingleChildScrollView(
+      child: IconButtonTheme(
+        // Down the side in landscape the height is short: compact buttons so all six fit.
+        data: IconButtonThemeData(
+          variant: StyleVariant.material3Expressive,
+          style: axis == Axis.vertical ? IconButton.styleFrom(visualDensity: VisualDensity.compact) : null,
+        ),
+        child: SingleChildScrollView(
         scrollDirection: axis,
         child: Flex(direction: axis, mainAxisSize: MainAxisSize.min, children: [
           IconButton(tooltip: 'Previous image', onPressed: app.hasPrev ? app.prevImage : null, icon: const Icon(Icons.chevron_left_rounded)),
@@ -628,6 +687,7 @@ class _FloatingToolbar extends StatelessWidget {
           ),
           IconButton(tooltip: 'Next image', onPressed: app.hasNext ? app.nextImage : null, icon: const Icon(Icons.chevron_right_rounded)),
         ]),
+        ),
       ),
     );
   }

@@ -108,6 +108,9 @@ class Backend {
     if (was != online) onChanged();
   }
 
+  /// Run any API call with the same online and expired-login handling as the sync loop.
+  Future<T> run<T>(Future<T> Function(Api) f) => _call(f);
+
   Future<T> _call<T>(Future<T> Function(Api) f) async {
     try {
       final r = await f(api);
@@ -144,7 +147,22 @@ class Backend {
     }
   }
 
-  Future<(ImagePage?, bool fromCache, String? error)> page(int batchId, String? filter, int page) async {
+  Future<(ImagePage?, bool fromCache, String? error)> page(int batchId, String? filter, int page,
+      [Map<String, String> extra = const {}]) async {
+    if (extra.isNotEmpty) {
+      // Filtered views from Batch Detail: cache under their own key, never mixed with "all".
+      final key = [filter ?? 'all', for (final e in extra.entries) '${e.key}-${e.value}'].join('_');
+      try {
+        final p = await _call((a) => a.batchImages(batchId, page, pageSize, filter, extra));
+        unawaited(store.savePage(batchId, key, page, p));
+        await _freshenRows(p.results, useDetails: false);
+        return (p, false, null);
+      } catch (e) {
+        final c = await store.loadPage(batchId, key, page);
+        if (c != null) await _freshenRows(c.results);
+        return (c, c != null, c == null ? '$e' : null);
+      }
+    }
     try {
       final p = await _call((a) => a.batchImages(batchId, page, pageSize, filter));
       unawaited(store.savePage(batchId, filter, page, p));

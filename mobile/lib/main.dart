@@ -4,10 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_state.dart';
 import 'data/store.dart';
-import 'ui/screens/annotate_screen.dart';
-import 'ui/screens/images_screen.dart';
+import 'nav.dart';
 import 'ui/screens/login_screen.dart';
-import 'ui/screens/work_screen.dart';
+import 'ui/screens/shell.dart';
 import 'ui/theme.dart';
 import 'ui/widgets/overlays.dart';
 
@@ -28,27 +27,33 @@ class DrishtiApp extends StatelessWidget {
     return DynamicColorBuilder(builder: (lightDynamic, darkDynamic) {
       final light = buildTheme(schemeFor(Brightness.light, lightDynamic));
       final dark = buildTheme(schemeFor(Brightness.dark, darkDynamic));
-      return Themes(
-        light: light,
-        dark: dark,
-        child: ValueListenableBuilder<String>(
-          valueListenable: state.theme,
-          builder: (_, mode, home) => MaterialApp(
-            title: 'Drishti',
-            debugShowCheckedModeBanner: false,
-            theme: light,
-            darkTheme: dark,
-            themeMode: switch (mode) {
-              'light' => ThemeMode.light,
-              'dark' => ThemeMode.dark,
-              _ => ThemeMode.system,
-            },
-            // Colour changes between light and dark fade over the spring's effects timing.
-            themeAnimationDuration: const Duration(milliseconds: Motion.slowMs),
-            themeAnimationCurve: Curves.easeInOutCubic,
-            home: home,
+      // AppScope sits above the app, so every screen on the navigator can reach the state.
+      return AppScope(
+        state: state,
+        child: Themes(
+          light: light,
+          dark: dark,
+          child: ValueListenableBuilder<String>(
+            valueListenable: state.theme,
+            builder: (_, mode, _) => MaterialApp(
+              title: 'Drishti',
+              debugShowCheckedModeBanner: false,
+              navigatorKey: navKey,
+              scaffoldMessengerKey: messengerKey,
+              theme: light,
+              darkTheme: dark,
+              themeMode: switch (mode) {
+                'light' => ThemeMode.light,
+                'dark' => ThemeMode.dark,
+                _ => ThemeMode.system,
+              },
+              themeAnimationDuration: const Duration(milliseconds: Motion.slowMs),
+              themeAnimationCurve: Curves.easeInOutCubic,
+              // App-wide layers on top of every screen: the "sign in again" prompt.
+              builder: (context, child) => _Overlays(child: child!),
+              home: const _Root(),
+            ),
           ),
-          child: AppScope(state: state, child: const _Root()),
         ),
       );
     });
@@ -77,40 +82,42 @@ class AppScope extends InheritedNotifier<AppState> {
   static AppState read(BuildContext context) => context.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
 }
 
+class _Overlays extends StatelessWidget {
+  final Widget child;
+  const _Overlays({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (Theme.of(context).brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+          .copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
+      ),
+      child: Stack(children: [
+        child,
+        if (app.needRelogin) const ReloginLayer(),
+      ]),
+    );
+  }
+}
+
+/// First route: login when signed out, home when signed in. Crossfades between them.
 class _Root extends StatelessWidget {
   const _Root();
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final annotate = app.screen == Screen.annotate;
-    final dark = annotate || Theme.of(context).brightness == Brightness.dark;
-    final child = switch (app.screen) {
-      Screen.login => const LoginScreen(),
-      Screen.work => const WorkScreen(),
-      Screen.images => const ImagesScreen(),
-      Screen.annotate => Theme(data: Themes.of(context).dark, child: const AnnotateScreen()),
-    };
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
-        statusBarColor: Colors.transparent,
-        systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarContrastEnforced: false,
-      ),
-      child: Stack(children: [
-        // Material shared axis: the new screen comes from the side you are heading to.
-        AnimatedSwitcher(
-          duration: motion(context, Motion.spatialMs),
-          reverseDuration: motion(context, 250),
-          switchInCurve: Motion.spatial,
-          switchOutCurve: Curves.easeIn,
-          layoutBuilder: (cur, prev) => Stack(fit: StackFit.expand, children: [...prev, ?cur]),
-          transitionBuilder: (c, a) => SharedAxis(animation: a, direction: app.navDirection, distance: 64, child: c),
-          child: KeyedSubtree(key: ValueKey(app.screen), child: child),
-        ),
-        const ToastLayer(),
-        if (app.needRelogin) const ReloginLayer(),
-      ]),
+    return AnimatedSwitcher(
+      duration: motion(context, Motion.spatialMs),
+      switchInCurve: Motion.spatial,
+      switchOutCurve: Curves.easeIn,
+      layoutBuilder: (cur, prev) => Stack(fit: StackFit.expand, children: [...prev, ?cur]),
+      transitionBuilder: (c, a) => SharedAxis(animation: a, direction: 1, distance: 64, child: c),
+      child: app.signedIn ? Shell(key: shellKey) : const LoginScreen(key: ValueKey('login')),
     );
   }
 }

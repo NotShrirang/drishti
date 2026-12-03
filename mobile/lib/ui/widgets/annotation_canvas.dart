@@ -129,15 +129,9 @@ class AnnotationCanvasState extends State<AnnotationCanvas> with TickerProviderS
   void didUpdateWidget(AnnotationCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
     final old = oldWidget;
-    // Insets changed without a rotation (for example the flag banner appeared): glide the
-    // image to its new place. Rotations are handled in build, on the first frame.
-    if (old.insets != widget.insets && _vp != Size.zero) {
-      final target = _keepView(_vp, old.insets, _vp, widget.insets);
-      _lastInsets = widget.insets;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _animateTo(target.$1, target.$2);
-      });
-    }
+    // Insets changed. Decided in build, where the new viewport size is known: a rotation
+    // changes both at once and must not be treated as a bar change.
+    if (old.insets != widget.insets && _vp != Size.zero) _insetsFrom ??= _lastInsets;
     final c = calm(context);
     if (widget.boxes.length == old.boxes.length + 1 && widget.selected == widget.boxes.length - 1) {
       c ? _snap.value = 1 : _snap.forward(from: 0);
@@ -193,7 +187,11 @@ class AnnotationCanvasState extends State<AnnotationCanvas> with TickerProviderS
     return (_zoom, _clampFor(Offset(nc.dx - u.dx * size.width, nc.dy - u.dy * size.height), _zoom, newVp, newIns));
   }
 
+  /// Insets the current [_offset] was placed for.
   EdgeInsets _lastInsets = EdgeInsets.zero;
+
+  /// Set when the insets changed since the last build. Holds the insets before the change.
+  EdgeInsets? _insetsFrom;
 
   Rect get _img {
     final b = _base;
@@ -522,6 +520,16 @@ class AnnotationCanvasState extends State<AnnotationCanvas> with TickerProviderS
           });
         }
         _pointers.clear();
+        _insetsFrom = null;
+      } else if (_insetsFrom != null) {
+        // Same screen, a bar appeared or went away (the flag banner): glide to the new place.
+        final target = _keepView(_vp, _insetsFrom!, _vp, widget.insets);
+        _insetsFrom = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _lastInsets = widget.insets;
+          _animateTo(target.$1, target.$2);
+        });
       }
       return Listener(
         behavior: HitTestBehavior.opaque,
