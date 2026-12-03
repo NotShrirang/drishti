@@ -160,9 +160,13 @@ SILKY_MAX_REQUEST_BODY_SIZE = 1024         # Cap stored request body at 1KB
 SILKY_MAX_RESPONSE_BODY_SIZE = 1024        # Cap stored response body at 1KB
 SILKY_AUTHENTICATION = False               # No Django session auth required (app uses JWT)
 SILKY_AUTHORISATION = False                # Access controlled by nginx/network instead
-# Never record the "Import from Cloudflare R2" requests: their bodies carry the user's
-# bucket keys, and Silk stores request bodies in the database.
-SILKY_INTERCEPT_FUNC = lambda request: '/import-r2/' not in request.path  # noqa: E731
+# Requests Silk never records:
+# - "Import from Cloudflare R2": their bodies carry the user's bucket keys, and Silk stores
+#   request bodies in the database.
+# - Django admin: one page can run tens of thousands of queries (the delete confirmation
+#   lists every image of a batch). Silk then saves each query in one long transaction that
+#   holds locks every other request needs, and the whole API hangs until it ends.
+SILKY_INTERCEPT_FUNC = lambda request: not request.path.startswith('/admin/') and '/import-r2/' not in request.path  # noqa: E731
 
 # ─── Django Debug Toolbar ───────────────────────────────────────────────────
 INTERNAL_IPS = ['127.0.0.1', '172.0.0.0/8']

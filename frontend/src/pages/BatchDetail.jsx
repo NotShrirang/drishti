@@ -163,7 +163,9 @@ export default function BatchDetail() {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [totalImagesCount, setTotalImagesCount] = useState(0);
   const scrollContainerRef = useRef(null);
-  const observerRef = useRef(null);
+  // Live paging state for the image grid: last page loaded, whether there is more, whether
+  // a load is running, and a counter that changes on every reset.
+  const pageLoadRef = useRef({ page: 0, hasNext: false, busy: false, request: 0 });
 
   useEffect(() => {
     loadBatchData();
@@ -300,7 +302,12 @@ export default function BatchDetail() {
   }, [statusFilter, imageFilter, annotatorFilter, annotationCountFilter, classFilter, qualityFilter]);
 
   const loadImagesInternal = async (page = 1, reset = false) => {
-    if (isLoadingMore && !reset) return;
+    // Refs, not state: state read here can be one render old, which let two loads of the
+    // same page start together. Only one "next page" load runs at a time, and a reset
+    // (filters changed) makes any older answer that arrives later be ignored.
+    if (!reset && pageLoadRef.current.busy) return;
+    const request = reset ? ++pageLoadRef.current.request : pageLoadRef.current.request;
+    pageLoadRef.current.busy = true;
 
     try {
       if (page === 1) {
@@ -316,7 +323,10 @@ export default function BatchDetail() {
       };
 
       const response = await batchesAPI.getImages(id, params);
+      if (request !== pageLoadRef.current.request) return; // filters changed meanwhile
 
+      pageLoadRef.current.page = page;
+      pageLoadRef.current.hasNext = response.data.has_next;
       if (reset) {
         setImages(response.data.results);
       } else {
@@ -329,8 +339,11 @@ export default function BatchDetail() {
     } catch (error) {
       console.error("Failed to load images:", error);
     } finally {
-      setIsLoading(false);
-      setIsLoadingMore(false);
+      if (request === pageLoadRef.current.request) {
+        pageLoadRef.current.busy = false;
+        setIsLoading(false);
+        setIsLoadingMore(false);
+      }
     }
   };
 
@@ -350,12 +363,23 @@ export default function BatchDetail() {
     qualityFilter,
   ]);
 
-  const loadMoreImages = useCallback(() => {
-    if (hasNextPage && !isLoadingMore) {
-      loadImagesInternal(currentPage + 1, false);
+  // Infinite scroll for the image grid. The next page loads only when the grid box is
+  // scrolled to within about two rows of its end, or when the loaded images do not fill
+  // the box yet. One page at a time.
+  const loadMoreIfNearEnd = useCallback(() => {
+    const box = scrollContainerRef.current;
+    const s = pageLoadRef.current;
+    if (!box || s.busy || !s.hasNext) return;
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) {
+      loadImagesInternal(s.page + 1, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasNextPage, isLoadingMore, currentPage]);
+  }, []);
+
+  // After each page lands, check once more: a tall screen may still have room to fill.
+  useEffect(() => {
+    if (!isLoadingMore && !isLoading) loadMoreIfNearEnd();
+  }, [images.length, isLoadingMore, isLoading, loadMoreIfNearEnd]);
 
   const getStatusColor = (status) => {
     const colors = {
@@ -727,43 +751,6 @@ export default function BatchDetail() {
       "inferencing",
       "processing",
     ].includes(batch.status);
-
-  // Set up intersection observer for infinite scroll
-  const lastImageElementRef = useCallback(
-    (node) => {
-      if (isLoading || isLoadingMore) return;
-      if (observerRef.current) observerRef.current.disconnect();
-
-      observerRef.current = new IntersectionObserver(
-        (entries) => {
-          if (entries[0].isIntersecting && hasNextPage) {
-            // Calculate next page based on current page state
-            // Note: using function update in setState inside loadImagesInternal would be safer,
-            // but calling it directly here with currentPage + 1 works because
-            // this callback is recreated when currentPage changes
-            loadImagesInternal(currentPage + 1, false);
-          }
-        },
-        {
-          root: null, // Use browser viewport for robustness on mobile
-          rootMargin: "100px",
-          threshold: 0.1,
-        },
-      );
-
-      if (node) observerRef.current.observe(node);
-    },
-    [isLoading, isLoadingMore, hasNextPage, currentPage],
-  );
-
-  // Clean up observer on unmount
-  useEffect(() => {
-    return () => {
-      if (observerRef.current) {
-        observerRef.current.disconnect();
-      }
-    };
-  }, []);
 
   if (isLoading) {
     return (
@@ -2277,6 +2264,7 @@ export default function BatchDetail() {
             {/* Image Grid with Assignment & Status Info */}
             <div
               ref={scrollContainerRef}
+              onScroll={loadMoreIfNearEnd}
               className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 max-h-[600px] overflow-y-auto p-1"
             >
               {filteredImages.map((image, index) => (
@@ -2299,11 +2287,6 @@ export default function BatchDetail() {
                     <Link
                       to={`/annotate/${batch.id}/${image.id}${filterQueryString}`}
                       className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-transparent hover:border-blue-400 transition-all shadow-sm hover:shadow-lg block"
-                      ref={
-                        index === filteredImages.length - 5 && hasNextPage
-                          ? lastImageElementRef
-                          : null
-                      }
                     >
                       <AuthImage
                         imageId={image.id}
