@@ -9,7 +9,6 @@ import '../../main.dart';
 import '../../nav.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
-import '../widgets/scroll_bar.dart';
 import '../widgets/page.dart' show LiftedFab, SpringIn;
 import 'assign_work_sheet.dart';
 import 'images_screen.dart';
@@ -25,6 +24,13 @@ class WorkScreen extends StatefulWidget {
 
 class _WorkScreenState extends State<WorkScreen> {
   final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    // Tell the shell's top bar when the list is under it, so it fills in.
+    _scroll.addListener(() => TabScope.of(context)?.value = _scroll.offset > 1);
+  }
 
   @override
   void dispose() {
@@ -49,17 +55,8 @@ class _WorkScreenState extends State<WorkScreen> {
           controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           slivers: [
-            ScrollBarSliver(
-              controller: _scroll,
-              title: 'My Work',
-              leading: topLeading(context),
-              actions: [
-                SyncPill(online: app.online, pending: app.pendingCount),
-                const SearchBtn(),
-                const ProfileAvatar(),
-                const SizedBox(width: 8),
-              ],
-            ),
+            // The shell draws the top bar over this space.
+            const TabTopSpace(),
             readingColumn(context, [
               SliverToBoxAdapter(
                 child: Padding(

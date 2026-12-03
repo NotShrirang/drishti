@@ -87,6 +87,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Session? session;
   Backend? backend;
 
+  /// Every account signed in on this phone. The active one is [session].
+  List<Session> get accounts => cfg.accounts;
+
+  /// True while the login screen is shown to add one more account.
+  bool addingAccount = false;
+
+  /// Bumps on every account switch. The shell uses it to start over on Home.
+  int accountEpoch = 0;
+
+  /// +1 when the last switch went to the next account, -1 to the previous one. The
+  /// avatar slides in that direction.
+  int switchDir = 1;
+
   // ----- my work -----
   MyWork? work;
   bool workFromCache = false, workLoading = false;
@@ -232,7 +245,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     session = ns;
     cfg
       ..session = ns
-      ..serverUrl = base;
+      ..serverUrl = base
+      ..putAccount(ns);
     cfg.save();
     b.setServer(base);
     showToast('Now using $base');
@@ -250,15 +264,24 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     loginError = null;
     _set();
     try {
-      final s = await signIn(server, username.trim(), password);
+      var s = await signIn(server, username.trim(), password);
       loginBusy = false;
+      // Signing in again to an account that is already on the phone: keep its data folder.
+      final known = accounts.where((a) => a.key == s.key).firstOrNull;
+      if (known != null) s = Session(server: s.server, token: s.token, user: s.user, storeKey: known.storeKey);
+      final adding = session != null;
+      if (adding) _leaveSession();
+      addingAccount = false;
       cfg
         ..lastUsername = username.trim()
         ..serverUrl = s.server
-        ..session = s;
+        ..session = s
+        ..putAccount(s);
       cfg.save();
-      if (s.user.role != 'data_annotator') {
-        showToast('Signed in as ${s.user.username} (${s.user.role}). This app shows annotator work only.');
+      if (adding) {
+        switchDir = 1;
+        accountEpoch++;
+        showToast('Signed in as ${s.user.shortName}. Swipe your picture up or down to switch accounts.');
       }
       _startSession(s);
     } catch (e) {
@@ -286,7 +309,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       backend?.setToken(s.token);
-      cfg.session = s;
+      cfg
+        ..session = s
+        ..putAccount(s);
       cfg.save();
       session = s;
       needRelogin = false;
@@ -299,21 +324,88 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void logout() {
+  /// Stop working as the current account: save, stop its sync, close every screen.
+  /// Its data and unsent work stay on the phone for the next time it is used.
+  void _leaveSession() {
     saveCurrent(withTime: true);
     backend?.shutdown();
     backend = null;
-    session = null;
-    cfg.session = null;
-    cfg.save();
     list = null;
     _resetAnnotate();
     work = null;
     needRelogin = false;
+    reloginError = null;
     loginError = null;
     annotating = false;
-    // Close every screen. The root then shows the login screen because session is null.
     navKey.currentState?.popUntil((r) => r.isFirst);
+  }
+
+  /// Sign out of the current account only. If other accounts are signed in, the app
+  /// moves to the next one; otherwise it shows the login screen.
+  void logout() {
+    final cur = session;
+    _leaveSession();
+    if (cur != null) cfg.accounts.removeWhere((a) => a.key == cur.key);
+    final next = cfg.accounts.firstOrNull;
+    session = null;
+    cfg.session = next;
+    cfg.save();
+    if (next != null) {
+      accountEpoch++;
+      showToast('Signed out of ${cur?.user.shortName ?? 'that account'}. Now using ${next.user.shortName}.');
+      _startSession(next);
+    } else {
+      _set(); // the root shows the login screen because session is null
+    }
+  }
+
+  /// Use another signed-in account. Done on the phone only: each account keeps its own
+  /// token, downloads and unsent work, so nothing has to be fetched to switch.
+  void switchAccount(Session s, {int dir = 1}) {
+    final cur = session;
+    if (cur != null && cur.key == s.key) return;
+    if (!accounts.any((a) => a.key == s.key)) return;
+    HapticFeedback.mediumImpact();
+    _leaveSession();
+    switchDir = dir;
+    accountEpoch++;
+    cfg
+      ..session = s
+      ..serverUrl = s.server
+      ..lastUsername = s.user.username;
+    cfg.save();
+    _startSession(s);
+    showToast('Switched to ${s.user.shortName}');
+  }
+
+  /// Next (+1) or previous (-1) account in the list, wrapping around. For the swipe on
+  /// the avatar. Does nothing with only one account.
+  void switchBy(int delta) {
+    final cur = session;
+    if (cur == null || accounts.length < 2) return;
+    final i = accounts.indexWhere((a) => a.key == cur.key);
+    final n = accounts.length;
+    switchAccount(accounts[((i < 0 ? 0 : i) + delta) % n], dir: delta);
+  }
+
+  /// Remove an account that is not in use from this phone.
+  void removeAccount(Session s) {
+    if (session?.key == s.key) return logout();
+    cfg.accounts.removeWhere((a) => a.key == s.key);
+    cfg.save();
+    _set();
+  }
+
+  /// Show the login screen to add one more account. The current one stays signed in.
+  void startAddAccount() {
+    loginError = null;
+    addingAccount = true;
+    _set();
+  }
+
+  void cancelAddAccount() {
+    addingAccount = false;
+    loginError = null;
     _set();
   }
 

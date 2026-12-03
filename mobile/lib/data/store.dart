@@ -76,9 +76,22 @@ class Config {
 
   /// "system", "light" or "dark".
   String theme;
+
+  /// The account in use now.
   Session? session;
 
-  Config({this.serverUrl = defaultServer, this.lastUsername = '', this.autoSave = true, this.theme = 'system', this.session});
+  /// Every account signed in on this phone, in the order they were added. Includes
+  /// [session]. Switching accounts only changes [session]; nothing is sent to the server.
+  List<Session> accounts;
+
+  Config({
+    this.serverUrl = defaultServer,
+    this.lastUsername = '',
+    this.autoSave = true,
+    this.theme = 'system',
+    this.session,
+    List<Session>? accounts,
+  }) : accounts = accounts ?? [];
 
   static File get _file => File('${_root.path}/config.json');
 
@@ -86,13 +99,31 @@ class Config {
     final j = _asMap(_readJsonSync(_file));
     if (j == null) return Config();
     final s = _asMap(j['session']);
+    final session = s == null ? null : Session.fromJson(s);
+    final accounts = [
+      for (final a in (j['accounts'] is List ? j['accounts'] as List : const []))
+        if (_asMap(a) case final m?) Session.fromJson(m),
+    ];
+    // Config files from before multiple accounts only have the one session.
+    if (session != null && !accounts.any((a) => a.key == session.key)) accounts.add(session);
     return Config(
       serverUrl: (j['server_url'] as String?) ?? defaultServer,
       lastUsername: (j['last_username'] as String?) ?? '',
       autoSave: (j['auto_save'] as bool?) ?? true,
       theme: (j['theme'] as String?) ?? 'system',
-      session: s == null ? null : Session.fromJson(s),
+      session: session,
+      accounts: accounts,
     );
+  }
+
+  /// Add the account, or replace the saved copy of it (new token or address).
+  void putAccount(Session s) {
+    final i = accounts.indexWhere((a) => a.key == s.key);
+    if (i < 0) {
+      accounts.add(s);
+    } else {
+      accounts[i] = s;
+    }
   }
 
   /// The app folder is private to this app on Android, so the token is safe here.
@@ -104,6 +135,7 @@ class Config {
           'auto_save': autoSave,
           'theme': theme,
           'session': session?.toJson(),
+          'accounts': [for (final a in accounts) a.toJson()],
         })),
       );
 }

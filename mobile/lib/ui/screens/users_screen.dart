@@ -8,7 +8,6 @@ import '../../main.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
 import '../widgets/page.dart';
-import 'shell.dart';
 
 const _roles = ['super_admin', 'ml_engineer', 'data_admin', 'data_annotator'];
 
@@ -66,7 +65,7 @@ class _UsersScreenState extends State<UsersScreen> with Loads {
       title: 'Users',
       subtitle: data == null ? null : '${users.length} people',
       onRefresh: load,
-      actions: const [SearchBtn(), ProfileAvatar()],
+      tabRoot: true,
       fab: app.isAdmin ? FloatingActionButton.extended(onPressed: () => _edit(), icon: const Icon(Icons.person_add_rounded), label: const Text('Add user')) : null,
       slivers: [
         if (fromCache) const SliverToBoxAdapter(child: OfflineNote()),

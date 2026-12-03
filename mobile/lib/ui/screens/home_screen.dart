@@ -24,7 +24,6 @@ import 'batch_detail_screen.dart';
 import 'batches_screen.dart';
 import 'create_batch_screen.dart';
 import 'images_screen.dart';
-import 'search_screen.dart';
 import 'shell.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -86,11 +85,7 @@ class _HomeScreenState extends State<HomeScreen> with Loads {
       title: 'Hi, $name',
       subtitle: roleText(app.role),
       onRefresh: _refresh,
-      actions: [
-        SyncPill(online: app.online, pending: app.pendingCount),
-        const SizedBox(width: 4),
-        const ProfileAvatar(),
-      ],
+      tabRoot: true,
       fab: app.isAdmin
           ? FloatingActionButton.extended(
               onPressed: () async {
@@ -102,7 +97,6 @@ class _HomeScreenState extends State<HomeScreen> with Loads {
             )
           : null,
       slivers: [
-        const SliverToBoxAdapter(child: _SearchPill()),
         if (fromCache) const SliverToBoxAdapter(child: OfflineNote()),
         if (d != null) ...[
           SliverToBoxAdapter(child: _Today(d: d)),
@@ -138,43 +132,6 @@ class _HomeScreenState extends State<HomeScreen> with Loads {
           ),
         ],
       ],
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Search
-// ---------------------------------------------------------------------------
-
-/// Looks like a search field, opens the search screen. Mic goes straight to voice.
-class _SearchPill extends StatelessWidget {
-  const _SearchPill();
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      child: Material(
-        color: cs.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(28),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: openSearch,
-          child: SizedBox(
-            height: 56,
-            child: Row(children: [
-              const SizedBox(width: 20),
-              Icon(Icons.search_rounded, color: cs.onSurfaceVariant),
-              const SizedBox(width: 16),
-              Expanded(child: Text('Search batches, people, settings', style: tt.bodyLarge!.copyWith(color: cs.onSurfaceVariant))),
-              Icon(Icons.mic_rounded, color: cs.onSurfaceVariant),
-              const SizedBox(width: 20),
-            ]),
-          ),
-        ),
-      ),
     );
   }
 }

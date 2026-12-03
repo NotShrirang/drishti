@@ -15,7 +15,6 @@ import '../widgets/page.dart';
 import '../widgets/stream_progress.dart';
 import 'batch_detail_screen.dart';
 import 'create_batch_screen.dart';
-import 'shell.dart';
 
 class BatchesScreen extends StatefulWidget {
   const BatchesScreen({super.key});
@@ -58,7 +57,7 @@ class _BatchesScreenState extends State<BatchesScreen> with Loads {
       subtitle: data == null ? null : '${batches.length} ${batches.length == 1 ? 'batch' : 'batches'}',
       onRefresh: load,
       maxWidth: 900,
-      actions: const [SearchBtn(), ProfileAvatar()],
+      tabRoot: true,
       fab: app.isAdmin
           ? FloatingActionButton.extended(
               onPressed: () async {

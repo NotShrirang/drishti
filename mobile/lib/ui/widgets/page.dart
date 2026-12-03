@@ -36,6 +36,10 @@ class DrishtiPage extends StatefulWidget {
   /// Content width cap on wide screens. Grids pass a bigger value.
   final double maxWidth;
 
+  /// The first screen of a bottom bar tab. It has no top bar of its own: the shell draws
+  /// one fixed bar (menu, search, sync, account) over all four tabs.
+  final bool tabRoot;
+
   const DrishtiPage({
     super.key,
     required this.title,
@@ -49,6 +53,7 @@ class DrishtiPage extends StatefulWidget {
     this.bottomBar,
     this.section = Section.home,
     this.maxWidth = readingWidth,
+    this.tabRoot = false,
   });
 
   @override
@@ -57,6 +62,15 @@ class DrishtiPage extends StatefulWidget {
 
 class _DrishtiPageState extends State<DrishtiPage> {
   final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.tabRoot) _scroll.addListener(_report);
+  }
+
+  /// Tell the shell's top bar whether content is under it, so it fills in.
+  void _report() => TabScope.of(context)?.value = _scroll.offset > 1;
 
   @override
   void dispose() {
@@ -79,14 +93,17 @@ class _DrishtiPageState extends State<DrishtiPage> {
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
       slivers: [
-        ScrollBarSliver(
-          controller: _scroll,
-          title: widget.title,
-          titleAt: 64,
-          // Back on a pushed screen. The first screen of a tab opens the drawer instead.
-          leading: widget.leading ?? (widget.showBack ? topLeading(context) : null),
-          actions: [...widget.actions, const SizedBox(width: 8)],
-        ),
+        if (widget.tabRoot)
+          const TabTopSpace()
+        else
+          ScrollBarSliver(
+            controller: _scroll,
+            title: widget.title,
+            titleAt: 64,
+            // Back on a pushed screen. The first screen of a tab opens the drawer instead.
+            leading: widget.leading ?? (widget.showBack ? topLeading(context) : null),
+            actions: [...widget.actions, const SizedBox(width: 8)],
+          ),
         SliverPadding(
           padding: EdgeInsets.symmetric(horizontal: side),
           sliver: SliverMainAxisGroup(slivers: [

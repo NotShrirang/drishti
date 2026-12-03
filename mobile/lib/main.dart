@@ -104,7 +104,8 @@ class _Overlays extends StatelessWidget {
   }
 }
 
-/// First route: login when signed out, home when signed in. Crossfades between them.
+/// First route: login when signed out or adding an account, home when signed in.
+/// Crossfades between them.
 class _Root extends StatelessWidget {
   const _Root();
 
@@ -117,7 +118,7 @@ class _Root extends StatelessWidget {
       switchOutCurve: Curves.easeIn,
       layoutBuilder: (cur, prev) => Stack(fit: StackFit.expand, children: [...prev, ?cur]),
       transitionBuilder: (c, a) => SharedAxis(animation: a, direction: 1, distance: 64, child: c),
-      child: app.signedIn ? Shell(key: shellKey) : const LoginScreen(key: ValueKey('login')),
+      child: app.signedIn && !app.addingAccount ? Shell(key: shellKey) : const LoginScreen(key: ValueKey('login')),
     );
   }
 }

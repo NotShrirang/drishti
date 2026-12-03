@@ -27,8 +27,9 @@ import 'shell.dart';
 import 'trash_screen.dart';
 import 'users_screen.dart';
 
-/// Open search above everything, covering the bottom bar.
-Future<void> openSearch() => push(const SearchScreen(), root: true);
+/// Open search above everything, covering the bottom bar. [voice] starts speech input
+/// right away (the mic in the top bar).
+Future<void> openSearch({bool voice = false}) => push(SearchScreen(voice: voice), root: true);
 
 /// What you searched for in this session, newest first. Kept in memory only.
 final List<String> _recent = [];
@@ -45,7 +46,8 @@ class _Hit {
 const _groups = ['Actions', 'Pages', 'Settings', 'Batches', 'Users', 'Models'];
 
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key});
+  final bool voice;
+  const SearchScreen({super.key, this.voice = false});
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -62,6 +64,7 @@ class _SearchScreenState extends State<SearchScreen> {
     super.initState();
     _q.addListener(() => setState(() {}));
     _loadData();
+    if (widget.voice) WidgetsBinding.instance.addPostFrameCallback((_) => _listen());
   }
 
   @override
