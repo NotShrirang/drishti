@@ -6,16 +6,23 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'data/api.dart';
 import 'data/backend.dart';
 import 'data/models.dart';
 import 'data/store.dart';
-
-enum Screen { login, work, images, annotate }
+import 'nav.dart';
 
 class ListState {
   final MyWorkBatch mb;
   List<ClassLabel> classes;
   String? filter;
+
+  /// Batch Detail filters other than status (assignee, class, quality...).
+  Map<String, String> extra = const {};
+
+  /// The list was opened by tapping an image in Batch Detail, not from the list screen.
+  /// Leaving annotate then also closes the list.
+  bool fromDetail = false;
   int page = 1;
   ImagePage? data;
   Set<int> cached = {};
@@ -40,17 +47,16 @@ class OpenLast extends AfterPage {
   const OpenLast();
 }
 
+/// Open the image at this index once the page arrives.
+class OpenAt extends AfterPage {
+  final int index;
+  const OpenAt(this.index);
+}
+
 /// The same page was reloaded under a status filter. Open the first image not seen before.
 class OpenFirstNew extends AfterPage {
   final Set<int> seen;
   const OpenFirstNew(this.seen);
-}
-
-class Toast {
-  final String text;
-  final bool error;
-  final int seq;
-  const Toast(this.text, this.error, this.seq);
 }
 
 const _undoLimit = 100;
@@ -59,10 +65,19 @@ const _idleCutoffSecs = 60.0;
 
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Config cfg = Config.load();
-  Screen screen = Screen.login;
 
-  /// +1 when going deeper (work to list to annotate), -1 when going back. Drives the slide direction.
-  int navDirection = 1;
+  /// True while the annotate screen is open. The screens push and pop themselves.
+  bool annotating = false;
+
+  bool get signedIn => session != null;
+
+  String get role => session?.user.role ?? '';
+
+  /// super_admin, ml_engineer and data_admin. Same rule as hasAdminAccess() in the webapp.
+  bool get isAdmin => const {'super_admin', 'ml_engineer', 'data_admin'}.contains(role);
+
+  /// Analytics is for ML engineers and super admins only, like the webapp.
+  bool get canSeeAnalytics => role == 'ml_engineer' || role == 'super_admin';
 
   // ----- login -----
   bool loginBusy = false;
@@ -117,8 +132,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   // ----- overlays -----
   bool needRelogin = false, reloginBusy = false;
   String? reloginError;
-  Toast? toast;
-  int _toastSeq = 0;
   String? hint;
   Timer? _hintTimer;
 
@@ -147,7 +160,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed) {
       _lastActivity = DateTime.now();
       backend?.kickSync();
-      if (screen == Screen.work) refreshWork();
+      if (signedIn && !annotating) refreshWork();
     }
   }
 
@@ -170,8 +183,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     work = null;
     workError = null;
     downloads.clear();
-    screen = Screen.work;
-    navDirection = 1;
+    _set(); // the root swaps the login screen for home
     refreshWork();
     b.store.cacheSize().then((v) {
       cacheSize = v;
@@ -187,9 +199,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (now && !_wasOnline) {
       // Back online: the outbox sends by itself. Refresh what is on screen.
       showToast('Back online. Syncing your work.');
-      if (screen == Screen.work) refreshWork();
-      if (screen == Screen.images) requestPage();
-      if (screen == Screen.annotate && imageErrorOffline) retryImage();
+      refreshWork();
+      onlineAgain.value++;
+      if (list != null && !annotating) requestPage();
+      if (annotating && imageErrorOffline) retryImage();
     }
     _wasOnline = now;
     _set();
@@ -298,10 +311,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     work = null;
     needRelogin = false;
     loginError = null;
-    navDirection = -1;
-    screen = Screen.login;
+    annotating = false;
+    // Close every screen. The root then shows the login screen because session is null.
+    navKey.currentState?.popUntil((r) => r.isFirst);
     _set();
   }
+
+  /// Bumps each time the app comes back online. Admin screens listen to it to reload.
+  final ValueNotifier<int> onlineAgain = ValueNotifier(0);
 
   /// Light, dark or follow the phone. A separate notifier, so only the app root rebuilds.
   late final ValueNotifier<String> theme = ValueNotifier(cfg.theme);
@@ -319,6 +336,32 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _set();
   }
 
+  /// Run a server call for the admin screens. Throws on failure; use [errText] for the message.
+  Future<T> req<T>(Future<T> Function(Api a) f) {
+    final b = backend;
+    if (b == null) return Future.error(const NetworkError('signed out'));
+    return b.run(f);
+  }
+
+  Api? get api => backend?.api;
+
+  /// GET for a screen. Saves the answer on the phone; when the server is not reachable,
+  /// returns the last saved answer instead. Returns (data, fromCache).
+  Future<(dynamic, bool)> fetch(String path, [Map<String, Object?>? query]) async {
+    final b = backend;
+    if (b == null) throw const NetworkError('signed out');
+    final key = '$path?${(query ?? const {}).entries.where((e) => e.value != null).map((e) => '${e.key}=${e.value}').join('&')}';
+    try {
+      final data = await b.run((a) => a.get(path, query));
+      unawaited(b.store.saveView(key, data));
+      return (data, false);
+    } on NetworkError {
+      final cached = await b.store.loadView(key);
+      if (cached == null) rethrow;
+      return (cached, true);
+    }
+  }
+
   bool get online => backend?.online ?? false;
   int get pendingCount => backend?.outbox.items.length ?? 0;
   List<FailedItem> get failed => backend?.outbox.failed ?? const [];
@@ -327,9 +370,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   // Toasts and hints
   // -------------------------------------------------------------------------
 
-  void showToast(String text, {bool error = false}) {
-    toast = Toast(text, error, ++_toastSeq);
-    _set();
+  void showToast(String text, {bool error = false, String? actionLabel, VoidCallback? onAction}) {
+    // On annotate, rise above the class strip and toolbar in portrait.
+    final ctx = navKey.currentContext;
+    final portrait = ctx == null || MediaQuery.sizeOf(ctx).height > MediaQuery.sizeOf(ctx).width;
+    showSnack(text, error: error, actionLabel: actionLabel, onAction: onAction, above: annotating && portrait ? 150 : 0);
   }
 
   /// Short status line on the annotate screen ("Undo", "Copied 2 boxes").
@@ -423,16 +468,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   // Image list
   // -------------------------------------------------------------------------
 
+  /// Load a batch's image list. The caller pushes the list screen right after.
   Future<void> openBatch(MyWorkBatch mb) async {
     final b = backend;
     if (b == null) return;
+    list = ListState(mb, const []);
+    _resetAnnotate(keepClipboard: true);
+    _set();
     final cachedClasses = (await b.store.loadBatch(mb.batch.id))?.classLabels.toList() ?? [];
     cachedClasses.sort((a, c) => a.classId.compareTo(c.classId));
-    list = ListState(mb, cachedClasses);
-    _resetAnnotate(keepClipboard: true);
-    navDirection = 1;
-    screen = Screen.images;
-    _set();
+    if (list?.batch.id == mb.batch.id && list!.classes.isEmpty) list!.classes = cachedClasses;
     requestPage();
     final d = await b.batch(mb.batch.id);
     final l = list;
@@ -442,9 +487,34 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Open annotate at one image of a filtered Batch Detail grid. [position] is the image's
+  /// place in the grid (server order is by id, the same as here), so the right page of
+  /// 100 is loaded and the image opened in it. The caller pushes the annotate screen.
+  void openFromDetail({
+    required BatchSummary batch,
+    required List<ClassLabel> classes,
+    required String? status,
+    required Map<String, String> extra,
+    required int position,
+  }) {
+    final mb = MyWorkBatch(batch: batch, total: batch.totalImages, completed: batch.annotatedImages + batch.verifiedImages);
+    final l = ListState(mb, [...classes]..sort((a, c) => a.classId.compareTo(c.classId)))
+      ..filter = status
+      ..extra = extra
+      ..fromDetail = true
+      ..page = position ~/ pageSize + 1;
+    list = l;
+    _resetAnnotate(keepClipboard: true);
+    annotating = true;
+    imageLoading = true;
+    index = position % pageSize;
+    _afterPage = OpenAt(position % pageSize);
+    _set();
+    requestPage();
+  }
+
+  /// Called when the list screen is popped.
   void closeBatch() {
-    navDirection = -1;
-    screen = Screen.work;
     list = null;
     _set();
     refreshWork();
@@ -472,7 +542,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     l.error = null;
     _set();
     final (filter, page) = (l.filter, l.page);
-    final (p, fromCache, err) = await b.page(l.batch.id, filter, page);
+    final (p, fromCache, err) = await b.page(l.batch.id, filter, page, l.extra);
     // Stale answer for a page we already left.
     if (list != l || l.filter != filter || l.page != page) return;
     l.loading = false;
@@ -484,10 +554,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
     final after = _afterPage;
     _afterPage = null;
-    if (screen == Screen.annotate) {
+    if (annotating) {
       final n = pageItems.length;
       if (n == 0) {
-        _leaveAnnotateQuiet();
+        // Nothing left on this page (for example a filter emptied it). Close annotate.
+        navKey.currentState?.maybePop();
         return;
       }
       switch (after) {
@@ -495,6 +566,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           openIndex(0);
         case OpenLast():
           openIndex(n - 1);
+        case OpenAt(:final index):
+          openIndex(index.clamp(0, n - 1));
         case OpenFirstNew(:final seen):
           final i = pageItems.indexWhere((it) => !seen.contains(it.id));
           openIndex(i < 0 ? 0 : i);
@@ -537,9 +610,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Free a GPU image once the slide-out animation that still shows it has finished.
   void _disposeLater(ui.Image img) => Timer(const Duration(milliseconds: 900), img.dispose);
 
+  /// Start annotating at index [i] of the current page. The caller pushes the annotate screen.
   void enterAnnotate(int i) {
-    navDirection = 1;
-    screen = Screen.annotate;
+    annotating = true;
     imageId = null;
     openIndex(i);
   }
@@ -610,7 +683,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       r.image?.dispose();
       return;
     }
-    if (imageId == id && screen == Screen.annotate) {
+    if (imageId == id && annotating) {
       if (r.detail != null && r.image != null) {
         _apply(r.detail!, r.image!);
       } else {
@@ -624,7 +697,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         r.image?.dispose();
       }
       _set();
-    } else if (r.detail != null && r.image != null && screen == Screen.annotate) {
+    } else if (r.detail != null && r.image != null && annotating) {
       _mem[id]?.image?.dispose();
       _mem[id] = r;
     } else {
@@ -933,6 +1006,109 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     showHint('Marked as fixed');
   }
 
+  // -------------------------------------------------------------------------
+  // Reviewer actions (admins). These need the server, so they do not go through the outbox.
+  // -------------------------------------------------------------------------
+
+  /// Save the open image and wait (up to 8 s) until the outbox has sent it, so a review
+  /// action never lands before the boxes it is about.
+  Future<void> _flushCurrent() async {
+    saveCurrent(withTime: true);
+    final id = imageId, b = backend;
+    if (id == null || b == null) return;
+    b.kickSync();
+    for (var i = 0; i < 80 && b.outbox.hasPending(id); i++) {
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+    if (b.outbox.hasPending(id)) throw const NetworkError('the boxes for this image are not sent yet');
+  }
+
+  void _applyReview(ImageDetail d) {
+    final cur = detail;
+    if (cur == null || cur.id != d.id) return;
+    cur
+      ..status = d.status
+      ..verificationStatus = d.verificationStatus
+      ..flagReason = d.flagReason
+      ..flaggedByName = d.flaggedByName
+      ..verifiedByName = d.verifiedByName;
+    _updateRow(d.id, (r) {
+      r.status = d.status;
+      r.verificationStatus = d.verificationStatus;
+      r.flagReason = d.flagReason;
+    });
+    _set();
+  }
+
+  /// Mark the open image as verified. Returns true on success.
+  Future<bool> verify() async {
+    final id = imageId;
+    if (id == null) return false;
+    try {
+      await _flushCurrent();
+      final d = await req((a) => a.post('/images/$id/verify/'));
+      _applyReview(ImageDetail.fromJson((d as Map).cast<String, dynamic>()));
+      HapticFeedback.mediumImpact();
+      showHint('Verified');
+      return true;
+    } catch (e) {
+      showToast(errText(e), error: true);
+      return false;
+    }
+  }
+
+  /// Verify, then go to the next image on this page that is annotated and not verified.
+  Future<void> verifyAndNext() async {
+    if (!await verify()) return;
+    final items = pageItems;
+    for (var k = 1; k <= items.length; k++) {
+      final j = (index + k) % items.length;
+      if (items[j].status == 'annotated' && items[j].verificationStatus != 'verified') {
+        openIndex(j);
+        return;
+      }
+    }
+    showHint('Every annotated image on this page is verified');
+  }
+
+  /// Flag the open image with a reason the annotator will see.
+  Future<void> flag(String reason) async {
+    final id = imageId;
+    if (id == null) return;
+    try {
+      await _flushCurrent();
+      final d = await req((a) => a.post('/images/$id/flag/', {'reason': reason}));
+      _applyReview(ImageDetail.fromJson((d as Map).cast<String, dynamic>()));
+      showHint('Flagged. The annotator will see your note.');
+    } catch (e) {
+      showToast(errText(e), error: true);
+    }
+  }
+
+  /// Move the open image to Trash and open the next one.
+  Future<void> deleteImage() async {
+    final id = imageId;
+    if (id == null) return;
+    try {
+      await req((a) => a.delete('/images/$id/'));
+    } catch (e) {
+      showToast(errText(e), error: true);
+      return;
+    }
+    // Forget unsent edits for it: the image is gone.
+    dirty = false;
+    _autosave?.cancel();
+    list?.data?.results.removeWhere((r) => r.id == id);
+    final n = pageItems.length;
+    showToast('Image moved to Trash');
+    if (n == 0) {
+      navKey.currentState?.maybePop();
+      return;
+    }
+    imageId = null;
+    openIndex(index.clamp(0, n - 1));
+  }
+
   bool get hasNext => index + 1 < pageItems.length || (list?.data?.hasNext ?? false);
   bool get hasPrev => index > 0 || (list?.page ?? 1) > 1;
 
@@ -986,17 +1162,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _set();
   }
 
+  /// Called when the annotate screen is popped.
   void leaveAnnotate() {
+    if (!annotating) return;
     saveCurrent(withTime: true);
-    _leaveAnnotateQuiet();
-    // Statuses changed while annotating. Reload so the list (and any filter) is correct.
-    requestPage();
-  }
-
-  void _leaveAnnotateQuiet() {
     _resetAnnotate(keepClipboard: true);
-    navDirection = -1;
-    screen = Screen.images;
+    annotating = false;
     _set();
+    // Opened straight from Batch Detail: there is no list screen to go back to.
+    if (list?.fromDetail ?? false) {
+      list = null;
+      _set();
+      return;
+    }
+    // Statuses changed while annotating. Reload so the list (and any filter) is correct.
+    if (list != null) requestPage();
   }
 }

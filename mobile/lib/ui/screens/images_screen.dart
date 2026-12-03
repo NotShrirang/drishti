@@ -5,9 +5,20 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models.dart';
 import '../../data/store.dart';
 import '../../main.dart';
+import '../../nav.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
+import '../widgets/page.dart';
 import '../widgets/scroll_bar.dart';
+import 'annotate_screen.dart';
+import 'shell.dart';
+
+/// Start annotating at index [i] of the open list. Annotate always uses the dark theme.
+void openAnnotate(BuildContext context, int i) {
+  AppScope.read(context).enterAnnotate(i);
+  // root: annotate covers the bottom bar.
+  push(const AnnotateScreen(), theme: Themes.of(context).dark, root: true);
+}
 
 const _filters = <(String?, String)>[
   (null, 'All'),
@@ -44,16 +55,18 @@ class _ImagesScreenState extends State<ImagesScreen> {
     final total = l.data?.totalCount ?? 0;
     final pages = math.max(1, (total + pageSize - 1) ~/ pageSize);
     final firstOpen = items.indexWhere((i) => !isDone(i.status));
+    // On Android 17 the list runs under the frosted navigation bar: leave room for it.
+    // Inside the shell: this includes the bottom bar when pages run under it (Android 17).
     final bottom = MediaQuery.paddingOf(context).bottom;
     final complete = l.total > 0 && l.completed >= l.total;
 
     return PopScope(
-      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) app.closeBatch();
+        if (didPop) app.closeBatch();
       },
       child: Scaffold(
-        body: RefreshIndicator(
+        body: Stack(children: [
+          Positioned.fill(child: RefreshIndicator(
           onRefresh: app.requestPage,
           edgeOffset: MediaQuery.paddingOf(context).top + 64,
           child: CustomScrollView(
@@ -66,11 +79,7 @@ class _ImagesScreenState extends State<ImagesScreen> {
                 titleAt: 90,
                 leading: Padding(
                   padding: const EdgeInsets.only(left: 4),
-                  child: IconButton(
-                    tooltip: 'Back to My Work',
-                    icon: const Icon(Icons.arrow_back_rounded),
-                    onPressed: app.closeBatch,
-                  ),
+                  child: const BackBtn(),
                 ),
                 actions: [
                   SyncPill(online: app.online, pending: app.pendingCount),
@@ -153,7 +162,7 @@ class _ImagesScreenState extends State<ImagesScreen> {
                         onPhone: l.cached.contains(items[i].id),
                         first: i == 0,
                         last: i == items.length - 1,
-                        onTap: () => app.enterAnnotate(i),
+                        onTap: () => openAnnotate(context, i),
                       ),
                     ),
                   ),
@@ -165,13 +174,16 @@ class _ImagesScreenState extends State<ImagesScreen> {
                 ]),
             ],
           ),
-        ),
-        floatingActionButton: items.isEmpty
-            ? null
-            : _ContinueFab(
+          )),
+          // Own FAB layer so it rises above snackbars (see LiftedFab).
+          if (items.isNotEmpty)
+            LiftedFab(
+              child: _ContinueFab(
                 label: firstOpen >= 0 ? 'Continue annotating' : 'Review from the start',
-                onTap: () => app.enterAnnotate(firstOpen >= 0 ? firstOpen : 0),
+                onTap: () => openAnnotate(context, firstOpen >= 0 ? firstOpen : 0),
               ),
+            ),
+        ]),
       ),
     );
   }

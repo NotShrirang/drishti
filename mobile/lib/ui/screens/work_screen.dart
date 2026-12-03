@@ -6,9 +6,12 @@ import '../../app_state.dart';
 import '../../data/backend.dart';
 import '../../data/models.dart';
 import '../../main.dart';
+import '../../nav.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
 import '../widgets/scroll_bar.dart';
+import 'images_screen.dart';
+import 'shell.dart';
 import 'settings_sheet.dart';
 
 class WorkScreen extends StatefulWidget {
@@ -34,6 +37,7 @@ class _WorkScreenState extends State<WorkScreen> {
     final tt = Theme.of(context).textTheme;
     final w = app.work;
     final name = app.session?.user.shortName ?? '';
+    // Inside the shell: this includes the bottom bar when pages run under it (Android 17).
     final bottom = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
@@ -46,8 +50,8 @@ class _WorkScreenState extends State<WorkScreen> {
           slivers: [
             ScrollBarSliver(
               controller: _scroll,
-              title: 'Hi, $name',
-              leading: const Padding(padding: EdgeInsets.only(left: 20, right: 8), child: DrishtiMark(size: 26)),
+              title: 'My Work',
+              leading: const Padding(padding: EdgeInsets.only(left: 4), child: BackBtn()),
               actions: [
                 SyncPill(online: app.online, pending: app.pendingCount),
                 IconButton(
@@ -61,8 +65,13 @@ class _WorkScreenState extends State<WorkScreen> {
             readingColumn(context, [
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-                  child: Text('Hi, $name', style: emphasized(tt.displaySmall!, weight: 650)),
+                  padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('My Work', style: emphasized(tt.headlineLarge!, weight: 650)),
+                    const SizedBox(height: 4),
+                    Text('Images assigned to you, $name. Download a batch to work without network.',
+                        style: tt.bodyLarge!.copyWith(color: cs.onSurfaceVariant)),
+                  ]),
                 ),
               ),
               if (app.workFromCache) const SliverToBoxAdapter(child: _OfflineNote()),
@@ -250,7 +259,10 @@ class _BatchCard extends StatelessWidget {
         : '${mb.batch.batchType[0].toUpperCase()}${mb.batch.batchType.substring(1).replaceAll('_', ' ')}';
     return Card(
       child: InkWell(
-        onTap: () => app.openBatch(mb),
+        onTap: () {
+          app.openBatch(mb);
+          push(const ImagesScreen());
+        },
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 18, 12, 18),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

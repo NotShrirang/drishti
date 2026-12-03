@@ -334,7 +334,7 @@ class Annotation {
 class ImageDetail {
   final int id;
   String filename, status, verificationStatus;
-  String? annotatedByName, verifiedByName, flaggedByName, rectifiedByName, flagReason, batchName;
+  String? annotatedByName, verifiedByName, flaggedByName, rectifiedByName, flagReason, batchName, assignedToName;
   int width, height, batch;
   List<Annotation> annotations;
   List<ClassLabel> classLabels;
@@ -353,6 +353,7 @@ class ImageDetail {
     this.rectifiedByName,
     this.flagReason,
     this.batchName,
+    this.assignedToName,
     this.width = 0,
     this.height = 0,
     this.batch = 0,
@@ -372,6 +373,7 @@ class ImageDetail {
         rectifiedByName: _ns(j['rectified_by_name']),
         flagReason: _ns(j['flag_reason']),
         batchName: _ns(j['batch_name']),
+        assignedToName: _ns(j['assigned_to_name']),
         width: _i(j['width']),
         height: _i(j['height']),
         batch: _i(j['batch']),
@@ -392,6 +394,7 @@ class ImageDetail {
         'rectified_by_name': rectifiedByName,
         'flag_reason': flagReason,
         'batch_name': batchName,
+        'assigned_to_name': assignedToName,
         'width': width,
         'height': height,
         'batch': batch,
