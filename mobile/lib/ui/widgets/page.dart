@@ -288,7 +288,11 @@ class SectionTitle extends StatelessWidget {
 class Grouped extends StatelessWidget {
   final List<Widget> children;
   final EdgeInsetsGeometry padding;
-  const Grouped({super.key, required this.children, this.padding = const EdgeInsets.symmetric(horizontal: 16)});
+
+  /// Background of the items. Defaults to surfaceContainerLow; sheets pass a stronger
+  /// one, because their own background is surfaceContainerLow too.
+  final Color? color;
+  const Grouped({super.key, required this.children, this.padding = const EdgeInsets.symmetric(horizontal: 16), this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -301,7 +305,7 @@ class Grouped extends StatelessWidget {
           Padding(
             padding: EdgeInsets.only(bottom: i == children.length - 1 ? 0 : 2),
             child: Material(
-              color: cs.surfaceContainerLow,
+              color: color ?? cs.surfaceContainerLow,
               borderRadius: BorderRadius.vertical(
                 top: i == 0 ? big : small,
                 bottom: i == children.length - 1 ? big : small,

@@ -475,9 +475,10 @@ Future<void> showAccountSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
-    showDragHandle: true,
     isScrollControlled: true,
-    builder: (ctx) {
+    // GlassSheet draws the frosted background and handle on Android 17. Without it the
+    // sheet is see-through there, because the theme makes sheets transparent.
+    builder: (ctx) => GlassSheet(child: Builder(builder: (ctx) {
       final app = AppScope.of(ctx);
       final cs = Theme.of(ctx).colorScheme;
       final tt = Theme.of(ctx).textTheme;
@@ -522,7 +523,7 @@ Future<void> showAccountSheet(BuildContext context) {
             ),
             const SizedBox(height: 8),
             // ----- the other accounts, then add and sign out -----
-            Grouped(padding: EdgeInsets.zero, children: [
+            Grouped(padding: EdgeInsets.zero, color: cs.surfaceContainerHigh, children: [
               for (final a in others)
                 ListTile(
                   leading: AccountCircle(a),
@@ -597,7 +598,7 @@ Future<void> showAccountSheet(BuildContext context) {
           ]),
         ),
       );
-    },
+    })),
   );
 }
 
