@@ -69,7 +69,10 @@ class _ReloginLayerState extends State<ReloginLayer> {
                   ],
                   const SizedBox(height: 24),
                   Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    TextButton(onPressed: app.logout, child: const Text('Log out')),
+                    if (app.accounts.length > 1)
+                      TextButton(onPressed: () => app.switchBy(1), child: const Text('Switch account'))
+                    else
+                      TextButton(onPressed: app.logout, child: const Text('Log out')),
                     const SizedBox(width: 8),
                     FilledButton(
                       style: const ButtonStyle(minimumSize: WidgetStatePropertyAll(Size(64, 48))),

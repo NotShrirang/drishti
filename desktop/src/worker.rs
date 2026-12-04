@@ -30,7 +30,7 @@ pub const OFFLINE_MISS: &str = "This image is not saved on this PC and the serve
 pub enum Job {
     MyWork,
     Batch { batch_id: i64 },
-    Page { batch_id: i64, filter: Option<String>, page: i64 },
+    Page { batch_id: i64, query: ImageQuery, page: i64 },
     Image { image_id: i64, batch_id: i64, prefetch: bool },
 }
 
@@ -39,7 +39,7 @@ pub enum Msg {
     LoginErr(String),
     MyWork { work: Result<MyWork, String>, from_cache: bool, offline_counts: HashMap<i64, usize> },
     Batch(BatchDetail),
-    Page { batch_id: i64, filter: Option<String>, page: i64, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool> },
+    Page { batch_id: i64, query: ImageQuery, page: i64, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool> },
     Image { image_id: i64, detail: Option<ImageDetail>, pixels: Option<Arc<egui::ColorImage>>, error: Option<String>, prefetch: bool },
     Download { batch_id: i64, done: usize, total: usize, failed: usize, finished: bool, error: Option<String> },
     /// A queued prefetch was thrown away to keep the queue short.
@@ -300,19 +300,20 @@ fn run_job(s: &Shared, job: Job) {
                 }
             }
         }
-        Job::Page { batch_id, filter, page } => {
-            let r = s.api().batch_images(batch_id, page, PAGE_SIZE, filter.as_deref());
+        Job::Page { batch_id, query, page } => {
+            let r = s.api().batch_images(batch_id, page, PAGE_SIZE, &query);
             s.note(&r);
+            let key = query.cache_key();
             let (result, from_cache) = match r {
                 Ok(p) => {
-                    s.store.save_page(batch_id, filter.as_deref(), page, &p);
+                    s.store.save_page(batch_id, &key, page, &p);
                     (Ok(p), false)
                 }
                 Err(e) => {
                     let cached = s
                         .store
-                        .load_page(batch_id, filter.as_deref(), page)
-                        .or_else(|| s.store.build_page_offline(batch_id, filter.as_deref(), page));
+                        .load_page(batch_id, &key, page)
+                        .or_else(|| s.store.build_page_offline(batch_id, &query, page));
                     match cached {
                         Some(p) => (Ok(p), true),
                         None => (Err(e.to_string()), false),
@@ -323,7 +324,7 @@ fn run_job(s: &Shared, job: Job) {
                 Ok(p) => p.results.iter().map(|i| s.store.is_cached(i.id)).collect(),
                 Err(_) => vec![],
             };
-            s.send(Msg::Page { batch_id, filter, page, result, from_cache, cached });
+            s.send(Msg::Page { batch_id, query, page, result, from_cache, cached });
         }
         Job::Image { image_id, batch_id, prefetch } => {
             let (detail, pixels, error) = load_image(s, image_id, batch_id);
@@ -333,11 +334,11 @@ fn run_job(s: &Shared, job: Job) {
 }
 
 fn count_cached(store: &Store, batch_id: i64) -> usize {
-    let Some(first) = store.load_page(batch_id, None, 1) else { return 0 };
+    let Some(first) = store.load_page(batch_id, "all", 1) else { return 0 };
     let pages = ((first.total_count + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
     let mut n = first.results.iter().filter(|i| store.is_cached(i.id)).count();
     for p in 2..=pages {
-        if let Some(pg) = store.load_page(batch_id, None, p) {
+        if let Some(pg) = store.load_page(batch_id, "all", p) {
             n += pg.results.iter().filter(|i| store.is_cached(i.id)).count();
         }
     }
@@ -482,10 +483,10 @@ fn download_batch(s: &Shared, batch_id: i64) -> Result<(), String> {
         if s.cancel_download.load(Ordering::Relaxed) {
             return Err("Download cancelled".into());
         }
-        let r = api.batch_images(batch_id, page, PAGE_SIZE, None);
+        let r = api.batch_images(batch_id, page, PAGE_SIZE, &ImageQuery::default());
         s.note(&r);
         let p = r.map_err(|e| e.to_string())?;
-        s.store.save_page(batch_id, None, page, &p);
+        s.store.save_page(batch_id, "all", page, &p);
         ids.extend(p.results.iter().map(|i| i.id));
         if !p.has_next {
             break;

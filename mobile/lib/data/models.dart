@@ -58,6 +58,9 @@ class Session {
   Session({required this.server, required this.token, required this.user, String? storeKey})
       : storeKey = storeKey ?? server;
 
+  /// Identifies the account on this phone: the same user on the same server.
+  String get key => '$storeKey|u${user.id}';
+
   Session copyWith({String? server, String? token}) =>
       Session(server: server ?? this.server, token: token ?? this.token, user: user, storeKey: storeKey);
 

@@ -87,6 +87,10 @@ export const batchesAPI = {
     api.post('/batches/create_from_video_file/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     }),
+  // Import videos from a Cloudflare R2 bucket. The bucket keys go in the POST body only
+  // (never in a URL) and are not stored anywhere by the app or the server.
+  importR2Browse: (data) => api.post('/batches/import-r2/browse/', data),
+  importR2Start: (data) => api.post('/batches/import-r2/start/', data),
   delete: (id) => api.delete(`/batches/${id}/`),
   updateLabels: (id, labels) =>
     api.post(`/batches/${id}/update_labels/`, { labels }),

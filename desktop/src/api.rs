@@ -160,12 +160,10 @@ impl Api {
         batch_id: i64,
         page: i64,
         page_size: i64,
-        status: Option<&str>,
+        query: &ImageQuery,
     ) -> ApiResult<ImagePage> {
         let mut q = vec![("page", page.to_string()), ("page_size", page_size.to_string())];
-        if let Some(s) = status {
-            q.push(("status", s.to_string()));
-        }
+        q.extend(query.params());
         self.get_json(&format!("/batches/{batch_id}/images/"), &q)
     }
 

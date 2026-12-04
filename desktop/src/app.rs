@@ -48,7 +48,10 @@ pub struct WorkState {
 pub struct ListState {
     pub batch: BatchSummary,
     pub classes: Vec<ClassLabel>,
-    pub filter: Option<String>,
+    pub query: ImageQuery,
+    /// Filename box text. Copied into `query` a moment after the user stops typing.
+    pub search_text: String,
+    pub search_edited_at: Option<f64>,
     pub page: i64,
     pub data: Option<ImagePage>,
     pub cached: Vec<bool>,
@@ -157,6 +160,18 @@ pub struct App {
     pub logo: Option<egui::TextureHandle>,
     pub toast: Option<(String, f64, bool)>,
     pub updater: Updater,
+    pub update_prompt: UpdatePrompt,
+}
+
+/// State of the "Update available" popup.
+#[derive(Default)]
+pub struct UpdatePrompt {
+    /// The user picked "Later" for this version. Ask again on the next start.
+    pub later: Option<String>,
+    /// Opened from the top bar button. Shows even for a skipped version.
+    pub open: bool,
+    /// The user picked "Update now". Restart once the download is ready.
+    pub installing: bool,
 }
 
 const UNDO_LIMIT: usize = 100;
@@ -210,6 +225,7 @@ impl App {
             logo: None,
             toast: None,
             updater,
+            update_prompt: UpdatePrompt::default(),
         };
         app.logo = load_logo(&cc.egui_ctx);
         // Saved session: go straight in, like the webapp does with localStorage.
@@ -289,7 +305,9 @@ impl App {
         self.list = Some(ListState {
             batch: mb.batch.clone(),
             classes,
-            filter: None,
+            query: ImageQuery::default(),
+            search_text: String::new(),
+            search_edited_at: None,
             page: 1,
             data: None,
             cached: vec![],
@@ -310,7 +328,7 @@ impl App {
         let (Some(b), Some(l)) = (&self.backend, self.list.as_mut()) else { return };
         l.loading = true;
         l.error = None;
-        b.submit(Job::Page { batch_id: l.batch.id, filter: l.filter.clone(), page: l.page }, true);
+        b.submit(Job::Page { batch_id: l.batch.id, query: l.query.clone(), page: l.page }, true);
     }
 
     // -----------------------------------------------------------------------
@@ -351,7 +369,7 @@ impl App {
                         }
                     }
                 }
-                Msg::Page { batch_id, filter, page, result, from_cache, cached } => self.on_page(ctx, batch_id, filter, page, result, from_cache, cached),
+                Msg::Page { batch_id, query, page, result, from_cache, cached } => self.on_page(ctx, batch_id, query, page, result, from_cache, cached),
                 Msg::Image { image_id, detail, pixels, error, prefetch } => self.on_image(ctx, image_id, detail, pixels, error, prefetch),
                 Msg::Download { batch_id, done, total, failed, finished, error } => {
                     if let Some(e) = &error {
@@ -437,9 +455,9 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn on_page(&mut self, ctx: &egui::Context, batch_id: i64, filter: Option<String>, page: i64, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool>) {
+    fn on_page(&mut self, ctx: &egui::Context, batch_id: i64, query: ImageQuery, page: i64, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool>) {
         let Some(l) = self.list.as_mut() else { return };
-        if l.batch.id != batch_id || l.filter != filter || l.page != page {
+        if l.batch.id != batch_id || l.query != query || l.page != page {
             return; // stale
         }
         l.loading = false;
@@ -867,10 +885,9 @@ impl App {
             self.open_index(ctx, self.ann.index + 1);
         } else if self.list.as_ref().and_then(|l| l.data.as_ref()).map(|d| d.has_next).unwrap_or(false) {
             self.save_current(true);
-            // With a status filter, finished images drop out of the server's list, so the next
+            // With filters, finished images can drop out of the server's list, so the next
             // images are now on this same page number. Reload it instead of skipping ahead.
-            let filter = self.list.as_ref().and_then(|l| l.filter.clone());
-            let shifted = filter.as_ref().map(|f| self.page_items().iter().any(|i| &i.status != f)).unwrap_or(false);
+            let shifted = self.list.as_ref().map(|l| self.page_items().iter().any(|i| !l.query.matches(i))).unwrap_or(false);
             if shifted {
                 let seen: Vec<i64> = self.page_items().iter().map(|i| i.id).collect();
                 self.ann.after_page = AfterPage::OpenFirstNew(seen);
@@ -1000,6 +1017,7 @@ impl eframe::App for App {
             Screen::Annotate => self.ui_annotate(ctx),
         }
         self.ui_relogin(ctx);
+        self.ui_update_popup(ctx);
         self.ui_toast(ctx);
     }
 

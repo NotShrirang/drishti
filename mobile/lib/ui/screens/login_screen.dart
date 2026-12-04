@@ -24,8 +24,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   @override
   void initState() {
     super.initState();
-    final cfg = AppScope.read(context).cfg;
-    _user = TextEditingController(text: cfg.lastUsername);
+    final app = AppScope.read(context);
+    final cfg = app.cfg;
+    // Adding another account: the last username belongs to an account already signed in.
+    _user = TextEditingController(text: app.addingAccount ? '' : cfg.lastUsername);
     _pw = TextEditingController();
     _server = TextEditingController(text: cfg.serverUrl);
   }
@@ -75,22 +77,48 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final normalized = normalizeBaseUrl(_server.text);
-    return Scaffold(
+    final adding = app.addingAccount;
+    return PopScope(
+      // Back while adding an account goes back to the account in use.
+      canPop: !adding,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && adding) app.cancelAddAccount();
+      },
+      child: Scaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+              padding: EdgeInsets.fromLTRB(24, adding ? 8 : 48, 24, 24),
               children: [
+                if (adding)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: IconButton(
+                        tooltip: 'Cancel',
+                        style: IconButton.styleFrom(backgroundColor: cs.surfaceContainerHigh),
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: app.cancelAddAccount,
+                      ),
+                    ),
+                  ),
                 Align(alignment: Alignment.centerLeft, child: _BloomHero(intro: _intro)),
                 const SizedBox(height: 32),
-                _reveal(0.35, Text('Drishti', style: emphasized(tt.displayMedium!, weight: 650))),
+                _reveal(
+                  0.35,
+                  Text(adding ? 'Add account' : 'Drishti', style: emphasized(tt.displayMedium!, weight: 650)),
+                ),
                 const SizedBox(height: 8),
                 _reveal(
                   0.42,
                   Text(
-                    'Sign in to annotate the images assigned to you. Work saves on this phone and syncs when you are online.',
+                    adding
+                        ? 'Sign in with another account. You stay signed in to ${app.session?.user.shortName ?? 'the current one'}, '
+                            'and you can switch any time by swiping your picture up or down.'
+                        : 'Sign in to annotate the images assigned to you. Work saves on this phone and syncs when you are online.',
                     style: tt.bodyLarge!.copyWith(color: cs.onSurfaceVariant),
                   ),
                 ),
@@ -197,6 +225,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           ),
         ),
       ),
+    ),
     );
   }
 }

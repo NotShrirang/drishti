@@ -146,15 +146,21 @@ impl App {
         }
     }
 
-    /// "Restart to update" button when an update is downloaded. Nothing otherwise.
-    /// `sep` draws a separator before it, only when there is something to show.
+    /// "Update to vX" when a newer version is on the server, "Restart to update" when one is
+    /// downloaded. Nothing otherwise. `sep` draws a separator before it, only when there is
+    /// something to show.
     pub fn update_button(&mut self, ui: &mut egui::Ui, sep: bool) {
         use crate::update::State;
         let st = self.updater.state();
-        if sep && matches!(st, State::Ready { .. } | State::Downloading(_)) {
+        if sep && matches!(st, State::Ready { .. } | State::Downloading(_) | State::Available { .. }) {
             ui.separator();
         }
         match st {
+            State::Available { version, .. } => {
+                if ui.button(format!("⬆ Update to v{version}")).on_hover_text("A new version is available. Click to see what's new.").clicked() {
+                    self.update_prompt.open = true;
+                }
+            }
             State::Ready { version, notes } => {
                 let b = egui::Button::new(RichText::new(format!("⬆ Restart to update (v{version})")).strong().color(Color32::WHITE))
                     .fill(Color32::from_rgb(0x1f, 0x6f, 0xb5));
@@ -192,10 +198,145 @@ impl App {
             State::Failed(e) => {
                 ui.label(RichText::new("⚠ Update check failed").color(AMBER)).on_hover_text(e);
             }
+            State::Available { version, .. } => {
+                ui.label(RichText::new(format!("v{version} available")).color(BLUE_INFO));
+            }
             State::Idle | State::Ready { .. } | State::Downloading(_) => {}
         }
         if !matches!(st, State::Disabled | State::Checking | State::Downloading(_)) && ui.small_button("Check for updates").clicked() {
             self.updater.check(server);
+        }
+    }
+
+    /// "Update available" popup. The user can update now, be asked again next start ("Later"),
+    /// or never be asked about this version again ("Skip this version").
+    pub fn ui_update_popup(&mut self, ctx: &egui::Context) {
+        use crate::update::{State, VERSION};
+        if self.relogin.is_some() {
+            return;
+        }
+        let st = self.updater.state();
+
+        // ---------- after "Update now" ----------
+        if self.update_prompt.installing {
+            match st {
+                State::Ready { .. } => {
+                    self.update_prompt.installing = false;
+                    self.restart_for_update(ctx);
+                }
+                State::Checking | State::Downloading(_) => {
+                    let mut hide = false;
+                    egui::Modal::new(egui::Id::new("update_progress")).show(ctx, |ui| {
+                        ui.set_width(380.0);
+                        ui.heading("Updating");
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Downloading the new version...");
+                        });
+                        ui.label(RichText::new("The app restarts by itself when it's done. Your work is saved first.").color(MUTED));
+                        ui.add_space(4.0);
+                        if ui.button("Keep working").on_hover_text("The download goes on. A \"Restart to update\" button shows up when it's ready.").clicked() {
+                            hide = true;
+                        }
+                    });
+                    if hide {
+                        self.update_prompt.installing = false;
+                    }
+                }
+                State::Failed(e) => {
+                    let (mut retry, mut close) = (false, false);
+                    egui::Modal::new(egui::Id::new("update_failed")).show(ctx, |ui| {
+                        ui.set_width(420.0);
+                        ui.heading("Update failed");
+                        ui.colored_label(RED, &e);
+                        ui.label(RichText::new("Nothing changed. You can keep using this version.").color(MUTED));
+                        ui.horizontal(|ui| {
+                            retry = ui.button("Try again").clicked();
+                            close = ui.button("Close").clicked();
+                        });
+                    });
+                    if retry {
+                        self.updater.download();
+                    } else if close {
+                        self.update_prompt.installing = false;
+                    }
+                }
+                // The release was taken down meanwhile, or the server says we are up to date.
+                _ => self.update_prompt.installing = false,
+            }
+            return;
+        }
+
+        // ---------- the question ----------
+        let State::Available { version, notes } = st else {
+            self.update_prompt.open = false;
+            return;
+        };
+        let p = &self.update_prompt;
+        let asked_away = self.cfg.skipped_update == version || p.later.as_deref() == Some(version.as_str());
+        // Don't pop up by itself in the middle of drawing boxes. It shows when the user leaves.
+        if !p.open && (asked_away || self.screen == crate::app::Screen::Annotate) {
+            return;
+        }
+
+        #[derive(PartialEq)]
+        enum Pick {
+            None,
+            Now,
+            Later,
+            Skip,
+        }
+        let mut pick = Pick::None;
+        egui::Modal::new(egui::Id::new("update_available")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("Update available");
+            ui.label(format!("Version {version} is out. You have version {VERSION}."));
+            if !notes.trim().is_empty() {
+                ui.add_space(6.0);
+                ui.label(RichText::new("What's new").strong());
+                egui::Frame::new().fill(BG_DARK).inner_margin(8.0).corner_radius(4.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(notes.trim());
+                    });
+                });
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new("Updating saves your work, then restarts the app. Unsynced changes are kept.").color(MUTED));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let now = egui::Button::new(RichText::new("Update now").strong().color(Color32::WHITE)).fill(Color32::from_rgb(0x1f, 0x6f, 0xb5));
+                if ui.add(now).clicked() {
+                    pick = Pick::Now;
+                }
+                if ui.button("Later").on_hover_text("Ask again the next time the app starts").clicked() {
+                    pick = Pick::Later;
+                }
+                if ui.button("Skip this version").on_hover_text("Don't ask about this version again. You can still update from the button in the top bar.").clicked() {
+                    pick = Pick::Skip;
+                }
+            });
+        });
+        // Escape means "Later". A click outside does nothing: the popup can appear just as the
+        // user clicks somewhere, and that must not answer it for them.
+        if pick == Pick::None && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            pick = Pick::Later;
+        }
+        match pick {
+            Pick::None => {}
+            Pick::Now => {
+                self.update_prompt = crate::app::UpdatePrompt { installing: true, ..Default::default() };
+                self.updater.download();
+            }
+            Pick::Later => {
+                self.update_prompt.open = false;
+                self.update_prompt.later = Some(version);
+            }
+            Pick::Skip => {
+                self.update_prompt.open = false;
+                self.cfg.skipped_update = version;
+                self.cfg.save();
+            }
         }
     }
 

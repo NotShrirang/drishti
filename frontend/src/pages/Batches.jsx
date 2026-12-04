@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
 import { batchesAPI, yoloModelsAPI } from "../services/api";
 import { AuthImage } from "../hooks/useAuthImage.jsx";
+import StreamImportProgress, { formatBytes as formatSize } from "../components/StreamImportProgress";
 import {
   Plus,
   FolderOpen,
@@ -25,6 +26,10 @@ import {
   ShieldAlert,
   Edit2,
   Save,
+  Cloud,
+  Folder,
+  ChevronRight,
+  KeyRound,
 } from "lucide-react";
 
 export default function Batches() {
@@ -513,10 +518,25 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
     navigate(`/batches/${batch.id}`);
   };
 
+  // Streaming imports (Cloudflare R2) run every stage at once and have their own view.
+  if (progress.pipeline === "stream" || batch.processing_progress?.pipeline === "stream") {
+    return (
+      <StreamImportProgress
+        batch={batch}
+        status={status}
+        progress={progress}
+        errorMessage={errorMessage}
+        onComplete={onComplete}
+        onClose={onClose}
+        onViewPartial={handleViewPartialResults}
+      />
+    );
+  }
+
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div
-        className={`bg-white rounded-2xl shadow-2xl w-full ${
+        className={`bg-white text-slate-900 rounded-2xl shadow-2xl w-full ${
           isVideoProcessing ? "max-w-xl" : "max-w-md"
         } overflow-hidden`}
       >
@@ -812,6 +832,30 @@ function CreateBatchModal({ onClose, onSuccess }) {
   const [availableModels, setAvailableModels] = useState([]);
   const [modelsLoading, setModelsLoading] = useState(false);
 
+  // Cloudflare R2 import. The bucket keys stay in this state only and are
+  // gone when the window closes.
+  const [r2Creds, setR2Creds] = useState({
+    endpoint: "",
+    access_key_id: "",
+    secret_access_key: "",
+    bucket: "",
+  });
+  const [r2Selected, setR2Selected] = useState([]);
+  const autoName = useRef("");
+  const usesModel = activeTab === "videos" || activeTab === "r2";
+
+  // Picking folders fills in the batch name, unless the user typed their own.
+  const chooseR2Folders = (prefixes) => {
+    setR2Selected(prefixes);
+    if (name && name !== autoName.current) return;
+    const last = (p) => p.split("/").filter(Boolean).pop() || "";
+    const next = prefixes.length
+      ? last(prefixes[0]) + (prefixes.length > 1 ? ` + ${prefixes.length - 1} more` : "")
+      : "";
+    autoName.current = next;
+    setName(next);
+  };
+
   const defaultColors = [
     "#FF6B6B",
     "#4ECDC4",
@@ -825,9 +869,9 @@ function CreateBatchModal({ onClose, onSuccess }) {
     "#85C1E9",
   ];
 
-  // Load available models when switching to videos tab
+  // Load available models when switching to a tab that runs a model
   useEffect(() => {
-    if (activeTab === "videos" && availableModels.length === 0) {
+    if (usesModel && availableModels.length === 0) {
       loadModels();
     }
   }, [activeTab]);
@@ -924,6 +968,23 @@ function CreateBatchModal({ onClose, onSuccess }) {
     try {
       let response;
 
+      if (activeTab === "r2") {
+        if (!selectedModel) {
+          setError("Please select a YOLO model");
+          setIsLoading(false);
+          return;
+        }
+        response = await batchesAPI.importR2Start({
+          ...r2Creds,
+          prefixes: r2Selected,
+          name,
+          yolo_model_id: parseInt(selectedModel),
+          extract_every_n_frames: extractEveryNFrames,
+        });
+        onSuccess(response.data);
+        return;
+      }
+
       if (uploadType === "file") {
         const formData = new FormData();
         formData.append("name", name);
@@ -977,7 +1038,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col">
+      <div className="bg-white text-slate-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col">
         <div className="p-6 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-xl font-semibold">Create New Batch</h2>
           <button
@@ -1015,6 +1076,19 @@ function CreateBatchModal({ onClose, onSuccess }) {
               <Video className="w-4 h-4" />
               Raw Videos
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("r2")}
+              className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors ${
+                activeTab === "r2"
+                  ? "text-orange-600 border-b-2 border-orange-600 bg-orange-50/50"
+                  : "text-slate-500 hover:text-slate-700 hover:bg-slate-50"
+              }`}
+              title="Import data from Cloudflare R2 bucket"
+            >
+              <Cloud className="w-4 h-4" />
+              Cloudflare R2
+            </button>
           </div>
         </div>
 
@@ -1029,6 +1103,16 @@ function CreateBatchModal({ onClose, onSuccess }) {
           )}
 
           {/* Tab Description */}
+          {activeTab === "r2" ? (
+            <div className="p-3 rounded-lg bg-orange-50 text-orange-800">
+              <p className="text-sm">
+                <Cloud className="w-4 h-4 inline mr-1" />
+                Import videos from a Cloudflare R2 bucket. Paste the bucket
+                details, pick one or more folders, and the server downloads
+                every video in them, extracts frames and runs the model.
+              </p>
+            </div>
+          ) : (
           <div
             className={`p-3 rounded-lg ${
               activeTab === "videos"
@@ -1055,6 +1139,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
               Supports both Google Drive folders and zip files
             </p>
           </div>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1.5">
@@ -1074,8 +1159,17 @@ function CreateBatchModal({ onClose, onSuccess }) {
             />
           </div>
 
+          {activeTab === "r2" && (
+            <R2ImportFields
+              creds={r2Creds}
+              setCreds={setR2Creds}
+              selected={r2Selected}
+              setSelected={chooseR2Folders}
+            />
+          )}
+
           {/* Source Selection */}
-          <div>
+          <div className={activeTab === "r2" ? "hidden" : ""}>
             <label className="block text-sm font-medium text-slate-700 mb-2">
               Source Type
             </label>
@@ -1122,7 +1216,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
                         : "focus:ring-blue-500 focus:border-blue-500"
                     }`}
                     placeholder="https://drive.google.com/drive/folders/... or /file/d/..."
-                    required={uploadType === "gdrive"}
+                    required={activeTab !== "r2" && uploadType === "gdrive"}
                   />
                   <ExternalLink className="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                 </div>
@@ -1151,7 +1245,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
                         ? ".zip,.mp4,.avi,.mov,.mkv,.webm"
                         : ".zip"
                     }
-                    required={uploadType === "file"}
+                    required={activeTab !== "r2" && uploadType === "file"}
                   />
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
@@ -1163,8 +1257,8 @@ function CreateBatchModal({ onClose, onSuccess }) {
             )}
           </div>
 
-          {/* Video-specific options */}
-          {activeTab === "videos" && (
+          {/* Video-specific options (also used by the R2 import) */}
+          {usesModel && (
             <>
               {/* Model Selection */}
               <div>
@@ -1455,9 +1549,15 @@ function CreateBatchModal({ onClose, onSuccess }) {
             </button>
             <button
               type="submit"
-              disabled={isLoading || (activeTab === "videos" && !selectedModel)}
+              disabled={
+                isLoading ||
+                (usesModel && !selectedModel) ||
+                (activeTab === "r2" && r2Selected.length === 0)
+              }
               className={`flex-1 flex items-center justify-center gap-2 text-white px-4 py-2.5 rounded-lg transition-colors disabled:opacity-50 ${
-                activeTab === "videos"
+                activeTab === "r2"
+                  ? "bg-orange-600 hover:bg-orange-700"
+                  : activeTab === "videos"
                   ? "bg-violet-600 hover:bg-violet-700"
                   : "bg-blue-600 hover:bg-blue-700"
               }`}
@@ -1466,6 +1566,11 @@ function CreateBatchModal({ onClose, onSuccess }) {
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
                   <span>Creating...</span>
+                </>
+              ) : activeTab === "r2" ? (
+                <>
+                  <Cloud className="w-5 h-5" />
+                  <span>Import & Process</span>
                 </>
               ) : activeTab === "videos" ? (
                 <>
@@ -1482,6 +1587,172 @@ function CreateBatchModal({ onClose, onSuccess }) {
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+// Import from Cloudflare R2: bucket credentials and a folder browser.
+// The credentials live only in this form's state. They are never saved to the browser
+// (no localStorage), never put in a URL, and are dropped when the window closes.
+function R2ImportFields({ creds, setCreds, selected, setSelected }) {
+  const [prefix, setPrefix] = useState(null); // null = not connected yet
+  const [listing, setListing] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [browseError, setBrowseError] = useState("");
+
+  const browse = async (p) => {
+    setLoading(true);
+    setBrowseError("");
+    try {
+      const res = await batchesAPI.importR2Browse({ ...creds, prefix: p });
+      setListing(res.data);
+      setPrefix(res.data.prefix);
+    } catch (err) {
+      setBrowseError(err.response?.data?.error || "Could not open the bucket");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Changing the credentials means a different bucket: start over.
+  const setField = (k, v) => {
+    setCreds({ ...creds, [k]: v });
+    setPrefix(null);
+    setListing(null);
+    setSelected([]);
+  };
+
+  const toggle = (p) =>
+    setSelected(selected.includes(p) ? selected.filter((x) => x !== p) : [...selected, p]);
+
+  const crumbs = (prefix || "").split("/").filter(Boolean);
+  const ready = creds.endpoint && creds.access_key_id && creds.secret_access_key && creds.bucket;
+
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 gap-3">
+        {[
+          ["endpoint", "Endpoint", "https://<account_id>.r2.cloudflarestorage.com", "url"],
+          ["access_key_id", "Access key ID", "", "text"],
+          ["secret_access_key", "Secret access key", "", "password"],
+          ["bucket", "Bucket name", "", "text"],
+        ].map(([k, label, ph, type]) => (
+          <div key={k}>
+            <label className="block text-sm font-medium text-slate-700 mb-1">{label}</label>
+            <input
+              type={type}
+              value={creds[k]}
+              onChange={(e) => setField(k, e.target.value)}
+              placeholder={ph}
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 font-mono text-sm"
+            />
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-slate-500 flex items-center gap-1">
+        <KeyRound className="w-3 h-3" />
+        The keys are used only for this import and are not saved anywhere.
+      </p>
+
+      {prefix === null ? (
+        <button
+          type="button"
+          disabled={!ready || loading}
+          onClick={() => browse("")}
+          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-orange-300 text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+        >
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Cloud className="w-4 h-4" />}
+          Connect and show folders
+        </button>
+      ) : (
+        <div className="border border-slate-200 rounded-lg overflow-hidden">
+          {/* Breadcrumb */}
+          <div className="flex items-center flex-wrap gap-1 px-3 py-2 bg-slate-50 text-sm border-b border-slate-200">
+            <button type="button" onClick={() => browse("")} className="font-medium text-orange-700 hover:underline">
+              {creds.bucket}
+            </button>
+            {crumbs.map((c, i) => (
+              <span key={i} className="flex items-center gap-1">
+                <ChevronRight className="w-3 h-3 text-slate-400" />
+                <button
+                  type="button"
+                  onClick={() => browse(crumbs.slice(0, i + 1).join("/") + "/")}
+                  className="text-slate-700 hover:underline"
+                >
+                  {c}
+                </button>
+              </span>
+            ))}
+            {loading && <Loader2 className="w-4 h-4 animate-spin text-slate-400 ml-auto" />}
+          </div>
+          <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+            {listing?.folders.map((f) => (
+              <div key={f.prefix} className="flex items-center gap-3 px-3 py-2 hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(f.prefix)}
+                  onChange={() => toggle(f.prefix)}
+                  className="w-4 h-4 accent-orange-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => browse(f.prefix)}
+                  className="flex-1 flex items-center gap-2 text-left text-sm text-slate-700"
+                  title="Open folder"
+                >
+                  <Folder className="w-4 h-4 text-orange-500" />
+                  <span className="truncate">{f.name}</span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 ml-auto" />
+                </button>
+              </div>
+            ))}
+            {listing?.videos.map((v) => (
+              <div key={v.key} className="flex items-center gap-3 px-3 py-2 text-sm text-slate-500">
+                <Video className="w-4 h-4 ml-7" />
+                <span className="truncate flex-1">{v.name}</span>
+                <span className="text-xs">{formatSize(v.size)}</span>
+              </div>
+            ))}
+            {listing && listing.folders.length === 0 && listing.videos.length === 0 && (
+              <p className="px-3 py-4 text-sm text-slate-500">This folder is empty.</p>
+            )}
+          </div>
+          {listing?.videos.length > 0 && prefix && (
+            <div className="px-3 py-2 border-t border-slate-200 bg-slate-50">
+              <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(prefix)}
+                  onChange={() => toggle(prefix)}
+                  className="w-4 h-4 accent-orange-600"
+                />
+                Use this whole folder ({listing.videos.length} videos here, plus sub-folders)
+              </label>
+            </div>
+          )}
+        </div>
+      )}
+      {browseError && (
+        <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">{browseError}</div>
+      )}
+      {selected.length > 0 && (
+        <div className="text-sm text-slate-700">
+          <span className="font-medium">{selected.length} folder{selected.length === 1 ? "" : "s"} chosen.</span>{" "}
+          Every video in them, sub-folders included, goes into one batch.
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            {selected.map((p) => (
+              <span key={p} className="inline-flex items-center gap-1 px-2 py-1 bg-orange-50 text-orange-800 rounded text-xs">
+                {p}
+                <button type="button" onClick={() => toggle(p)} className="hover:text-orange-950">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

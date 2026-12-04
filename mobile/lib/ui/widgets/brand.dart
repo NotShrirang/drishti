@@ -385,19 +385,30 @@ class _ProgressPainter extends CustomPainter {
 class SyncPill extends StatelessWidget {
   final bool online;
   final int pending;
-  const SyncPill({super.key, required this.online, required this.pending});
+
+  /// Shorter words, for the top bar where the search field needs the room.
+  final bool compact;
+  const SyncPill({super.key, required this.online, required this.pending, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     final (IconData icon, Color bg, Color fg, String text) = !online
-        ? (Icons.cloud_off_rounded, cs.errorContainer, cs.onErrorContainer, pending > 0 ? 'Offline, $pending waiting' : 'Offline')
+        ? (
+            Icons.cloud_off_rounded,
+            cs.errorContainer,
+            cs.onErrorContainer,
+            pending == 0 ? 'Offline' : (compact ? '$pending' : 'Offline, $pending waiting'),
+          )
         : pending > 0
-            ? (Icons.cloud_upload_rounded, cs.tertiaryContainer, cs.onTertiaryContainer, 'Sending $pending')
+            ? (Icons.cloud_upload_rounded, cs.tertiaryContainer, cs.onTertiaryContainer, compact ? '$pending' : 'Sending $pending')
             : (Icons.cloud_done_rounded, cs.secondaryContainer, cs.onSecondaryContainer, 'Synced');
     return Semantics(
-      label: text,
+      label: !online
+          ? (pending > 0 ? 'Offline, $pending waiting' : 'Offline')
+          : (pending > 0 ? 'Sending $pending' : 'Synced'),
+      excludeSemantics: true,
       child: AnimatedContainer(
         duration: motion(context, Motion.spatialMs),
         curve: Motion.spatial,

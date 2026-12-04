@@ -29,20 +29,22 @@ body {
   color: var(--color-text);
 }
 
-html.dark body {
+/* Dark mode is only designed for the landing page. The app screens and popups are
+   light-only, so the dark body colours must not leak into them (light text on white). */
+html.dark:has(.landing-page) body {
   background-color: #0f172a;
   color: #e2e8f0;
 }
 
-html.dark ::-webkit-scrollbar-track {
+html.dark:has(.landing-page) ::-webkit-scrollbar-track {
   background: #0f172a;
 }
 
-html.dark ::-webkit-scrollbar-thumb {
+html.dark:has(.landing-page) ::-webkit-scrollbar-thumb {
   background: #334155;
 }
 
-html.dark ::-webkit-scrollbar-thumb:hover {
+html.dark:has(.landing-page) ::-webkit-scrollbar-thumb:hover {
   background: #475569;
 }
 

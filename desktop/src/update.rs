@@ -2,10 +2,12 @@
 //!
 //! 1. The backend publishes `latest.json` and a gzipped binary under `/api/desktop/`.
 //! 2. A background thread checks it soon after start, after each login and every 6 hours.
-//! 3. A newer version is downloaded and its ed25519 signature is checked against the public
-//!    key baked into this build. Then it is saved in `~/.local/share/drishti-desktop/app/`.
-//! 4. "Restart to update" starts the new binary and closes this one. If nobody clicks it, the
-//!    next start of the installed app switches to the newer copy by itself (`run_newer_if_any`).
+//! 3. A newer version only shows a popup. The user picks "Update now", "Later" or "Skip this
+//!    version". Nothing is downloaded until they pick "Update now".
+//! 4. The download's ed25519 signature is checked against the public key baked into this
+//!    build. Then it is saved in `~/.local/share/drishti-desktop/app/` and the app restarts
+//!    into it. If that restart fails, the next start of the installed app switches to the
+//!    newer copy by itself (`run_newer_if_any`).
 //!
 //! The update lives in the user's home folder. So it works the same for the .deb (root owned
 //! /usr/bin) and the tar.gz install, and it never needs sudo.
@@ -116,6 +118,8 @@ pub enum State {
     Disabled,
     Checking,
     UpToDate,
+    /// A newer version is on the server. Not downloaded until the user says so.
+    Available { version: String, notes: String },
     Downloading(String),
     Ready { version: String, notes: String },
     Failed(String),
@@ -132,9 +136,14 @@ struct Manifest {
     notes: String,
 }
 
+enum Cmd {
+    Check(String),
+    Download,
+}
+
 pub struct Updater {
     state: Arc<Mutex<State>>,
-    tx: Option<mpsc::Sender<String>>,
+    tx: Option<mpsc::Sender<Cmd>>,
 }
 
 impl Updater {
@@ -147,7 +156,7 @@ impl Updater {
         if let Some(v) = installed_update().filter(|v| is_newer(v, VERSION)) {
             *state.lock().unwrap() = State::Ready { version: v, notes: String::new() };
         }
-        let (tx, rx) = mpsc::channel::<String>();
+        let (tx, rx) = mpsc::channel::<Cmd>();
         let st = state.clone();
         std::thread::Builder::new()
             .name("update".into())
@@ -159,7 +168,16 @@ impl Updater {
     /// Check now (after login, or the "Check for updates" button).
     pub fn check(&self, server: &str) {
         if let Some(tx) = &self.tx {
-            let _ = tx.send(server.to_string());
+            let _ = tx.send(Cmd::Check(server.to_string()));
+        }
+    }
+
+    /// The user said yes. Download, check and save the newest version.
+    pub fn download(&self) {
+        if let Some(tx) = &self.tx {
+            // Set now, so the UI shows progress at once instead of the old "Available".
+            *self.state.lock().unwrap() = State::Checking;
+            let _ = tx.send(Cmd::Download);
         }
     }
 
@@ -168,31 +186,37 @@ impl Updater {
     }
 }
 
-fn update_loop(mut server: String, rx: mpsc::Receiver<String>, state: Arc<Mutex<State>>, ctx: egui::Context) {
+fn update_loop(mut server: String, rx: mpsc::Receiver<Cmd>, state: Arc<Mutex<State>>, ctx: egui::Context) {
     let set = |s: State| {
         *state.lock().unwrap() = s;
         ctx.request_repaint();
     };
     let mut wait = FIRST_CHECK_DELAY;
     loop {
+        let mut download = false;
+        let mut take = |c: Cmd| match c {
+            Cmd::Check(s) => server = s,
+            Cmd::Download => download = true,
+        };
         match rx.recv_timeout(wait) {
-            Ok(s) => server = s,
+            Ok(c) => take(c),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        while let Ok(s) = rx.try_recv() {
-            server = s;
+        while let Ok(c) = rx.try_recv() {
+            take(c);
         }
         wait = CHECK_EVERY;
 
         let before = state.lock().unwrap().clone();
-        if !matches!(before, State::Ready { .. }) {
+        if !matches!(before, State::Ready { .. } | State::Available { .. }) || download {
             set(State::Checking);
         }
-        match check_once(&server, &set) {
+        match check_once(&server, &set, download) {
             Ok(s) => set(s),
-            // Keep showing a ready update even if a later check fails.
-            Err(_) if matches!(before, State::Ready { .. }) => set(before),
+            // Keep showing a found update even if a later check fails. A failed download
+            // shows its error, so the user knows why nothing happened.
+            Err(_) if !download && matches!(before, State::Ready { .. } | State::Available { .. }) => set(before),
             Err(e) => {
                 eprintln!("Update check failed: {e}");
                 set(State::Failed(e));
@@ -201,7 +225,8 @@ fn update_loop(mut server: String, rx: mpsc::Receiver<String>, state: Arc<Mutex<
     }
 }
 
-fn check_once(base: &str, set: &dyn Fn(State)) -> Result<State, String> {
+/// Look for a newer version. Only downloads it when `download` is true (the user said yes).
+fn check_once(base: &str, set: &dyn Fn(State), download: bool) -> Result<State, String> {
     let base = crate::api::normalize_base_url(base);
     if base.is_empty() {
         return Err("no server address".into());
@@ -226,6 +251,9 @@ fn check_once(base: &str, set: &dyn Fn(State)) -> Result<State, String> {
     }
     if !is_newer(&m.version, VERSION) {
         return Ok(State::UpToDate);
+    }
+    if !download {
+        return Ok(State::Available { version: m.version, notes: m.notes });
     }
 
     set(State::Downloading(m.version.clone()));

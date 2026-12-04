@@ -22,7 +22,8 @@ class DrishtiPage extends StatefulWidget {
   final Widget? fab;
   final Future<void> Function()? onRefresh;
 
-  /// Home is the only screen without a back button.
+  /// False hides the top left button. Otherwise pushed screens get Back and the first
+  /// screen of a tab gets the drawer button.
   final bool showBack;
   final Widget? leading;
 
@@ -34,6 +35,10 @@ class DrishtiPage extends StatefulWidget {
 
   /// Content width cap on wide screens. Grids pass a bigger value.
   final double maxWidth;
+
+  /// The first screen of a bottom bar tab. It has no top bar of its own: the shell draws
+  /// one fixed bar (menu, search, sync, account) over all four tabs.
+  final bool tabRoot;
 
   const DrishtiPage({
     super.key,
@@ -48,6 +53,7 @@ class DrishtiPage extends StatefulWidget {
     this.bottomBar,
     this.section = Section.home,
     this.maxWidth = readingWidth,
+    this.tabRoot = false,
   });
 
   @override
@@ -56,6 +62,15 @@ class DrishtiPage extends StatefulWidget {
 
 class _DrishtiPageState extends State<DrishtiPage> {
   final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.tabRoot) _scroll.addListener(_report);
+  }
+
+  /// Tell the shell's top bar whether content is under it, so it fills in.
+  void _report() => TabScope.of(context)?.value = _scroll.offset > 1;
 
   @override
   void dispose() {
@@ -69,20 +84,26 @@ class _DrishtiPageState extends State<DrishtiPage> {
     final cs = Theme.of(context).colorScheme;
     final w = MediaQuery.sizeOf(context).width;
     final side = ((w - widget.maxWidth) / 2).clamp(0.0, double.infinity);
+    // What covers the bottom of this page: the frosted navigation bar on Android 17, or
+    // the system navigation on a full screen page. Read here, outside the Scaffold below:
+    // that Scaffold has a bottomNavigationBar slot, so it drops this padding for its body,
+    // and a FAB placed with the inner value ended up behind the frosted bar.
+    final below = MediaQuery.paddingOf(context).bottom;
     final scroll = CustomScrollView(
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
       slivers: [
-        ScrollBarSliver(
-          controller: _scroll,
-          title: widget.title,
-          titleAt: 64,
-          leading: widget.leading ??
-              (widget.showBack && BackBtn.shown(context)
-                  ? const Padding(padding: EdgeInsets.only(left: 4), child: BackBtn())
-                  : null),
-          actions: [...widget.actions, const SizedBox(width: 8)],
-        ),
+        if (widget.tabRoot)
+          const TabTopSpace()
+        else
+          ScrollBarSliver(
+            controller: _scroll,
+            title: widget.title,
+            titleAt: 64,
+            // Back on a pushed screen. The first screen of a tab opens the drawer instead.
+            leading: widget.leading ?? (widget.showBack ? topLeading(context) : null),
+            actions: [...widget.actions, const SizedBox(width: 8)],
+          ),
         SliverPadding(
           padding: EdgeInsets.symmetric(horizontal: side),
           sliver: SliverMainAxisGroup(slivers: [
@@ -99,11 +120,9 @@ class _DrishtiPageState extends State<DrishtiPage> {
               ),
             ),
             ...widget.slivers,
-            // Builder: this context sits inside the Scaffold body, so its bottom padding
-            // includes the navigation bar when the list scrolls under it (Android 17).
-            SliverToBoxAdapter(
-              child: Builder(builder: (c) => SizedBox(height: (widget.fab != null ? 104 : 32) + MediaQuery.paddingOf(c).bottom)),
-            ),
+            // Room at the end so the last item can scroll clear of the FAB and of the
+            // frosted navigation bar (Android 17).
+            SliverToBoxAdapter(child: SizedBox(height: (widget.fab != null ? 104 : 32) + below)),
           ]),
         ),
       ],
@@ -120,7 +139,7 @@ class _DrishtiPageState extends State<DrishtiPage> {
           ? body
           : Stack(children: [
               Positioned.fill(child: body),
-              LiftedFab(child: SpringIn(child: widget.fab!)),
+              LiftedFab(bottom: below, child: SpringIn(child: widget.fab!)),
             ]),
       bottomNavigationBar: AnimatedSwitcher(
         duration: motion(context, Motion.spatialMs),
@@ -206,12 +225,16 @@ class OfflineNote extends StatelessWidget {
 /// above it on the expressive spring, and settles back when the snackbar goes.
 class LiftedFab extends StatelessWidget {
   final Widget child;
-  const LiftedFab({super.key, required this.child});
+
+  /// Space taken at the bottom by bars drawn over the page. Defaults to the bottom
+  /// padding where the FAB is placed.
+  final double? bottom;
+  const LiftedFab({super.key, required this.child, this.bottom});
 
   @override
   Widget build(BuildContext context) {
-    // Inside a Scaffold body this bottom padding already accounts for the bottom bar.
     final pad = MediaQuery.paddingOf(context);
+    final below = bottom ?? pad.bottom;
     return ValueListenableBuilder<double>(
       valueListenable: snackLift,
       builder: (context, lift, child) => TweenAnimationBuilder<double>(
@@ -220,7 +243,7 @@ class LiftedFab extends StatelessWidget {
         curve: Motion.spatial,
         builder: (context, v, child) => Positioned(
           right: 16 + pad.right,
-          bottom: 16 + pad.bottom + v,
+          bottom: 16 + below + v,
           child: child!,
         ),
         child: child,
@@ -265,7 +288,11 @@ class SectionTitle extends StatelessWidget {
 class Grouped extends StatelessWidget {
   final List<Widget> children;
   final EdgeInsetsGeometry padding;
-  const Grouped({super.key, required this.children, this.padding = const EdgeInsets.symmetric(horizontal: 16)});
+
+  /// Background of the items. Defaults to surfaceContainerLow; sheets pass a stronger
+  /// one, because their own background is surfaceContainerLow too.
+  final Color? color;
+  const Grouped({super.key, required this.children, this.padding = const EdgeInsets.symmetric(horizontal: 16), this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -278,7 +305,7 @@ class Grouped extends StatelessWidget {
           Padding(
             padding: EdgeInsets.only(bottom: i == children.length - 1 ? 0 : 2),
             child: Material(
-              color: cs.surfaceContainerLow,
+              color: color ?? cs.surfaceContainerLow,
               borderRadius: BorderRadius.vertical(
                 top: i == 0 ? big : small,
                 bottom: i == children.length - 1 ? big : small,

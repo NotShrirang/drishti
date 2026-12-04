@@ -6,7 +6,7 @@
 //!   ~/.local/share/drishti-desktop/<server>/u<user_id>/
 //!       my_work.json
 //!       batches/<batch_id>.json
-//!       pages/b<batch>_<filter>_p<page>.json
+//!       pages/b<batch>_<query key>_p<page>.json   ("all", or a hash of filters + sort)
 //!       images/<image_id>.json      (image detail with annotations)
 //!       images/<image_id>.img       (raw image file)
 //!       outbox.json                 (unsynced changes)
@@ -95,6 +95,8 @@ pub struct Config {
     pub auto_save: bool,
     pub keep_aspect: bool,
     pub session: Option<Session>,
+    /// Version the user chose "Skip this version" for. No popup for it, the button stays.
+    pub skipped_update: String,
 }
 
 impl Default for Config {
@@ -106,6 +108,7 @@ impl Default for Config {
             auto_save: true,
             keep_aspect: false,
             session: None,
+            skipped_update: String::new(),
         }
     }
 }
@@ -168,32 +171,31 @@ impl Store {
     }
 
     // ----- image list pages -----
-    fn page_path(&self, batch: i64, filter: Option<&str>, page: i64) -> PathBuf {
-        self.root
-            .join("pages")
-            .join(format!("b{batch}_{}_p{page}.json", filter.unwrap_or("all")))
+    /// `key` is `ImageQuery::cache_key()`. "all" is the plain list with no filter or sort.
+    fn page_path(&self, batch: i64, key: &str, page: i64) -> PathBuf {
+        self.root.join("pages").join(format!("b{batch}_{key}_p{page}.json"))
     }
-    pub fn save_page(&self, batch: i64, filter: Option<&str>, page: i64, p: &ImagePage) {
-        write_json(&self.page_path(batch, filter, page), p);
+    pub fn save_page(&self, batch: i64, key: &str, page: i64, p: &ImagePage) {
+        write_json(&self.page_path(batch, key, page), p);
     }
-    pub fn load_page(&self, batch: i64, filter: Option<&str>, page: i64) -> Option<ImagePage> {
-        read_json(&self.page_path(batch, filter, page))
+    pub fn load_page(&self, batch: i64, key: &str, page: i64) -> Option<ImagePage> {
+        read_json(&self.page_path(batch, key, page))
     }
 
-    /// Offline fallback when a filtered page was never fetched: build it from the cached
-    /// "all" pages. Returns None if we have no "all" pages for this batch.
-    pub fn build_page_offline(&self, batch: i64, filter: Option<&str>, page: i64) -> Option<ImagePage> {
-        let first = self.load_page(batch, None, 1)?;
+    /// Offline fallback when a filtered or sorted page was never fetched: build it from the
+    /// cached "all" pages. Returns None if we have no "all" pages for this batch.
+    pub fn build_page_offline(&self, batch: i64, query: &ImageQuery, page: i64) -> Option<ImagePage> {
+        let first = self.load_page(batch, "all", 1)?;
         let pages = ((first.total_count + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
         let mut all: Vec<ImageListItem> = first.results;
         for p in 2..=pages {
-            if let Some(pg) = self.load_page(batch, None, p) {
+            if let Some(pg) = self.load_page(batch, "all", p) {
                 all.extend(pg.results);
             }
         }
-        if let Some(f) = filter {
-            all.retain(|i| i.status == f);
-        }
+        all.retain(|i| query.matches(i));
+        let classes = self.load_batch(batch).map(|b| b.class_labels).unwrap_or_default();
+        query.sort_items(&mut all, |id| classes.iter().find(|c| c.class_id == id).map(|c| c.name.clone()).unwrap_or_default());
         let total = all.len() as i64;
         let start = ((page - 1) * PAGE_SIZE).max(0) as usize;
         let results: Vec<_> = all.into_iter().skip(start).take(PAGE_SIZE as usize).collect();

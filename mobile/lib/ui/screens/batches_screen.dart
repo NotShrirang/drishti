@@ -12,6 +12,7 @@ import '../theme.dart';
 import '../widgets/brand.dart';
 import '../widgets/nav_bar.dart';
 import '../widgets/page.dart';
+import '../widgets/stream_progress.dart';
 import 'batch_detail_screen.dart';
 import 'create_batch_screen.dart';
 
@@ -56,6 +57,7 @@ class _BatchesScreenState extends State<BatchesScreen> with Loads {
       subtitle: data == null ? null : '${batches.length} ${batches.length == 1 ? 'batch' : 'batches'}',
       onRefresh: load,
       maxWidth: 900,
+      tabRoot: true,
       fab: app.isAdmin
           ? FloatingActionButton.extended(
               onPressed: () async {
@@ -380,7 +382,9 @@ class _BatchProgressScreenState extends State<BatchProgressScreen> {
     return DrishtiPage(
       title: widget.name,
       section: Section.batches,
-      subtitle: failed ? 'Processing failed' : (done ? 'Ready to annotate' : 'Preparing on the server'),
+      subtitle: failed
+          ? 'Processing failed'
+          : (done ? 'Ready to annotate' : (p.s('pipeline') == 'stream' ? 'Importing from Cloudflare R2' : 'Preparing on the server')),
       fab: done
           ? FloatingActionButton.extended(
               onPressed: () => Navigator.of(context).pushReplacement(
@@ -395,6 +399,16 @@ class _BatchProgressScreenState extends State<BatchProgressScreen> {
           loadingSliver()
         else if (s == null)
           messageSliver(Message.error(_error!, onRetry: _tick))
+        else if (p.s('pipeline') == 'stream')
+          SliverToBoxAdapter(
+            child: StreamImportProgress(
+              p: p,
+              done: done,
+              failed: failed,
+              error: s.ns('error_message'),
+              onViewSoFar: () => push(BatchDetailScreen(batchId: widget.batchId, name: widget.name)),
+            ),
+          )
         else ...[
           SliverToBoxAdapter(
             child: Grouped(children: [

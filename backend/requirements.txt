@@ -67,6 +67,10 @@ triton==3.5.1
 typing-extensions==4.15.0
 ultralytics==8.3.240
 ultralytics-thop==2.0.18
+# Run .onnx YOLO models. The GPU build uses the CUDA and cuDNN libraries that come with torch,
+# and falls back to the CPU when there is no GPU.
+onnxruntime-gpu==1.23.2
+onnx==1.23.2
 urllib3==2.6.2
 boto3>=1.35.0
 django-silk==5.3.2
