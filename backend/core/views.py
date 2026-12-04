@@ -2120,7 +2120,61 @@ class BatchViewSet(viewsets.ModelViewSet):
             elif quality_filter == 'okay':
                 images = images.filter(quality_issue_count=0)
 
+        # Filter by review result (pending, verified, flagged, rectified)
+        review_filter = filters.get('review')
+        if review_filter and review_filter != 'all':
+            images = images.filter(verification_status=review_filter)
+
+        # Filename contains this text (case does not matter)
+        filename_filter = (filters.get('filename') or '').strip()
+        if filename_filter:
+            images = images.filter(filename__icontains=filename_filter)
+
         return images
+
+    # Sort keys for ?ordering= on the batch image list. Put "-" in front for descending.
+    # Counts use subqueries, so they stay correct when a class filter joins annotations.
+    IMAGE_ORDERINGS = ('id', 'filename', 'status', 'review', 'boxes', 'classes',
+                       'size', 'annotated_by', 'quality', 'flag_reason')
+
+    def _apply_image_ordering(self, images, ordering):
+        from django.db.models import IntegerField, OuterRef, Subquery, Value
+        from django.db.models.functions import Coalesce
+
+        ordering = (ordering or '').strip()
+        desc = ordering.startswith('-')
+        key = ordering.lstrip('-')
+        if key not in self.IMAGE_ORDERINGS or key == 'id':
+            return images.order_by('-id' if desc else 'id')
+
+        def count_of(qs):
+            sub = qs.filter(image=OuterRef('pk')).order_by().values('image').annotate(c=Count('id')).values('c')
+            return Coalesce(Subquery(sub, output_field=IntegerField()), Value(0))
+
+        if key == 'filename':
+            expr = F('filename')
+        elif key == 'status':
+            expr = F('status')
+        elif key == 'review':
+            expr = F('verification_status')
+        elif key == 'flag_reason':
+            expr = F('flag_reason')
+        elif key == 'annotated_by':
+            expr = F('annotated_by__username')
+        elif key == 'size':
+            expr = F('width') * F('height')
+        elif key == 'boxes':
+            expr = count_of(Annotation.objects.all())
+        elif key == 'quality':
+            expr = count_of(Annotation.objects.exclude(quality_status__in=['okay', 'unknown']))
+        else:  # classes: the first class name in A to Z order
+            sub = (Annotation.objects.filter(image=OuterRef('pk'))
+                   .order_by('class_label__name').values('class_label__name')[:1])
+            expr = Subquery(sub)
+
+        images = images.annotate(sort_key=expr)
+        key_order = F('sort_key').desc(nulls_last=True) if desc else F('sort_key').asc(nulls_last=True)
+        return images.order_by(key_order, '-id' if desc else 'id')
 
     def _apply_image_filters(self, images, request):
         """Apply common filters to an image queryset from request query params."""
@@ -2146,7 +2200,9 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         # Apply all filters
         images = self._apply_image_filters(images, request)
-        
+        if request.query_params.get('ordering'):
+            images = self._apply_image_ordering(images, request.query_params.get('ordering'))
+
         # Pagination parameters
         page = int(request.query_params.get('page', 1))
         page_size = int(request.query_params.get('page_size', 20))

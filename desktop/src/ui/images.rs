@@ -10,13 +10,70 @@ use crate::app::{App, Screen};
 use crate::models::*;
 use crate::store::PAGE_SIZE;
 
-const FILTERS: [(Option<&str>, &str); 5] = [
-    (None, "All images"),
+type Choices = [(Option<&'static str>, &'static str)];
+
+const STATUS: &Choices = &[
+    (None, "Any"),
     (Some("inferred"), "Not started"),
     (Some("being_annotated"), "In progress"),
     (Some("annotated"), "Annotated"),
     (Some("verified"), "Verified"),
 ];
+const REVIEW: &Choices = &[
+    (None, "Any"),
+    (Some("pending"), "Not reviewed"),
+    (Some("verified"), "Verified"),
+    (Some("flagged"), "Flagged"),
+    (Some("rectified"), "Rectified"),
+];
+const BOXES: &Choices = &[(None, "Any"), (Some("0"), "0"), (Some("1-5"), "1-5"), (Some("6-10"), "6-10"), (Some("11-20"), "11-20"), (Some("21+"), "21+")];
+const QUALITY: &Choices = &[(None, "Any"), (Some("issues"), "Has issues"), (Some("okay"), "No issues")];
+
+/// Wait this long after the last key press in the filename box before asking the server.
+const SEARCH_DELAY: f64 = 0.5;
+
+/// A "Label: [choice ▼]" drop down. Returns the new value when the user picks one.
+fn choice(ui: &mut egui::Ui, id: &str, label: &str, cur: &Option<String>, list: &Choices) -> Option<Option<String>> {
+    let mut out = None;
+    let on = cur.is_some();
+    ui.label(if on { RichText::new(label).color(BLUE_INFO).strong() } else { RichText::new(label) });
+    let text = list.iter().find(|(v, _)| v.map(String::from) == *cur).map(|(_, n)| *n).unwrap_or("Any");
+    egui::ComboBox::from_id_salt(id).selected_text(text).width(110.0).show_ui(ui, |ui| {
+        for (v, name) in list {
+            if ui.selectable_label(v.map(String::from) == *cur, *name).clicked() {
+                out = Some(v.map(String::from));
+            }
+        }
+    });
+    out
+}
+
+/// Column header that sorts the list when clicked. Shows ▲ or ▼ on the sorted column.
+fn sort_header(ui: &mut egui::Ui, title: &str, col: Option<SortCol>, q: &ImageQuery, clicked: &mut Option<SortCol>) {
+    let Some(col) = col else {
+        ui.strong(title).on_hover_text("This column is only known on this PC, so it can't be sorted");
+        return;
+    };
+    // Highlight the column unless it is the normal order (# ascending).
+    let active = q.sort == col && (col != SortCol::Id || q.desc);
+    let text = if q.sort == col && (active || col == SortCol::Id) {
+        // ▲ and ▼ are not in the bundled fonts. These arrows are.
+        format!("{title} {}", if q.desc { "⬇" } else { "⬆" })
+    } else {
+        title.to_string()
+    };
+    let rt = if active { RichText::new(text).strong().color(BLUE_INFO) } else { RichText::new(text).strong() };
+    let tip = if q.sort == col && q.desc && col != SortCol::Id {
+        "Click to go back to the normal order"
+    } else if q.sort == col {
+        "Click to sort the other way"
+    } else {
+        "Click to sort by this column"
+    };
+    if ui.add(egui::Button::new(rt).frame(false)).on_hover_text(tip).clicked() {
+        *clicked = Some(col);
+    }
+}
 
 impl App {
     pub fn ui_images(&mut self, ctx: &egui::Context) {
@@ -25,7 +82,8 @@ impl App {
             return;
         };
         let mut back = false;
-        let mut new_filter: Option<Option<String>> = None;
+        let mut new_query: Option<ImageQuery> = None;
+        let mut sort_clicked: Option<SortCol> = None;
         let mut new_page: Option<i64> = None;
         let mut open: Option<usize> = None;
         let mut refresh = false;
@@ -43,15 +101,6 @@ impl App {
                 ui.label(RichText::new(&l.batch.name).size(16.0).strong());
                 ui.label(RichText::new(format!("{}/{} done", l.completed, l.total)).color(MUTED));
                 ui.separator();
-                ui.label("Show:");
-                let cur = FILTERS.iter().find(|(f, _)| f.map(String::from) == l.filter).map(|(_, n)| *n).unwrap_or("All images");
-                egui::ComboBox::from_id_salt("status_filter").selected_text(cur).show_ui(ui, |ui| {
-                    for (f, name) in FILTERS {
-                        if ui.selectable_label(f.map(String::from) == l.filter, name).clicked() {
-                            new_filter = Some(f.map(String::from));
-                        }
-                    }
-                });
                 if ui.add_enabled(!l.loading, egui::Button::new("⟳ Refresh")).clicked() {
                     refresh = true;
                 }
@@ -63,6 +112,122 @@ impl App {
                 });
             });
         });
+
+        // ---------- filter bar ----------
+        let now = App::now(ctx);
+        let mut search_changed = false;
+        let mut search_now = false;
+        egui::TopBottomPanel::top("images_filters").frame(egui::Frame::new().fill(BG_DARK).inner_margin(egui::Margin::symmetric(8, 6))).show(ctx, |ui| {
+            let l = self.list.as_mut().unwrap();
+            let q = &l.query;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let mut set = |f: &dyn Fn(&mut ImageQuery)| {
+                    let mut n = new_query.take().unwrap_or_else(|| q.clone());
+                    f(&mut n);
+                    new_query = Some(n);
+                };
+                if let Some(v) = choice(ui, "f_status", "Status", &q.status, STATUS) {
+                    set(&|n| n.status = v.clone());
+                }
+                ui.add_space(6.0);
+                if let Some(v) = choice(ui, "f_review", "Review", &q.review, REVIEW) {
+                    set(&|n| n.review = v.clone());
+                }
+                ui.add_space(6.0);
+                if let Some(v) = choice(ui, "f_boxes", "Boxes", &q.boxes, BOXES) {
+                    set(&|n| n.boxes = v.clone());
+                }
+                ui.add_space(6.0);
+                if let Some(v) = choice(ui, "f_quality", "Quality", &q.quality, QUALITY) {
+                    set(&|n| n.quality = v.clone());
+                }
+                ui.add_space(6.0);
+
+                // Classes: pick any number. An image matches if it has a box of any picked class.
+                let on = !q.classes.is_empty();
+                ui.label(if on { RichText::new("Classes").color(BLUE_INFO).strong() } else { RichText::new("Classes") });
+                let text = match q.classes.len() {
+                    0 => "Any".to_string(),
+                    1 => l.classes.iter().find(|c| c.class_id == q.classes[0]).map(|c| c.name.clone()).unwrap_or_else(|| "1 class".into()),
+                    n => format!("{n} classes"),
+                };
+                egui::ComboBox::from_id_salt("f_classes")
+                    .selected_text(text)
+                    .width(140.0)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show_ui(ui, |ui| {
+                        if l.classes.is_empty() {
+                            ui.label(RichText::new("Classes are still loading").color(MUTED));
+                            return;
+                        }
+                        if ui.add_enabled(on, egui::Button::new("Clear").small()).clicked() {
+                            set(&|n| n.classes.clear());
+                        }
+                        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                            for c in &l.classes {
+                                let mut picked = q.classes.contains(&c.class_id);
+                                let swatch = crate::app::parse_color(&c.color, c.class_id);
+                                ui.horizontal(|ui| {
+                                    if ui.checkbox(&mut picked, "").changed() {
+                                        let id = c.class_id;
+                                        set(&|n| {
+                                            if picked {
+                                                n.classes.push(id);
+                                                n.classes.sort_unstable();
+                                                n.classes.dedup();
+                                            } else {
+                                                n.classes.retain(|x| *x != id);
+                                            }
+                                        });
+                                    }
+                                    ui.label(RichText::new("■").color(swatch));
+                                    ui.label(&c.name);
+                                });
+                            }
+                        });
+                    });
+                ui.add_space(6.0);
+
+                let on = !q.filename.trim().is_empty();
+                ui.label(if on { RichText::new("Filename").color(BLUE_INFO).strong() } else { RichText::new("Filename") });
+                let r = ui.add(egui::TextEdit::singleline(&mut l.search_text).hint_text("contains...").desired_width(160.0));
+                if r.changed() {
+                    search_changed = true;
+                }
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    search_now = true;
+                }
+                ui.add_space(6.0);
+
+                let any = q.has_filters() || !l.search_text.trim().is_empty();
+                if ui.add_enabled(any, egui::Button::new("✖ Clear filters")).clicked() {
+                    l.search_text.clear();
+                    l.search_edited_at = None;
+                    set(&|n| n.clear_filters());
+                }
+            });
+        });
+
+        // Filename box: ask the server once the user stops typing, or right away on Enter.
+        if let Some(l) = self.list.as_mut() {
+            if search_changed {
+                l.search_edited_at = Some(now);
+            }
+            let due = l.search_edited_at.map(|t| now - t >= SEARCH_DELAY).unwrap_or(false);
+            if search_now || due {
+                l.search_edited_at = None;
+                let text = l.search_text.trim().to_string();
+                let cur = new_query.as_ref().unwrap_or(&l.query);
+                if cur.filename != text {
+                    let mut n = cur.clone();
+                    n.filename = text;
+                    new_query = Some(n);
+                }
+            } else if l.search_edited_at.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(SEARCH_DELAY));
+            }
+        }
 
         let l = self.list.as_ref().unwrap();
         egui::TopBottomPanel::bottom("images_bottom").frame(egui::Frame::new().fill(BG_DARK).inner_margin(8.0)).show(ctx, |ui| {
@@ -78,7 +243,18 @@ impl App {
                     let start = (l.page - 1) * PAGE_SIZE + 1;
                     let end = start + d.results.len() as i64 - 1;
                     ui.separator();
-                    ui.label(format!("Showing {}-{} of {} images", start.min(d.total_count), end.max(0), d.total_count));
+                    let what = if l.query.has_filters() { "matching images" } else { "images" };
+                    ui.label(format!("Showing {}-{} of {} {what}", start.min(d.total_count), end.max(0), d.total_count));
+                }
+                // Here and not in the filter bar, so the table does not jump when it appears.
+                if l.query.sort != SortCol::Id || l.query.desc {
+                    ui.separator();
+                    if ui.button("↺ Normal order").on_hover_text("Sort by image number again").clicked() {
+                        let mut n = l.query.clone();
+                        n.sort = SortCol::Id;
+                        n.desc = false;
+                        new_query = Some(n);
+                    }
                 }
                 if l.loading {
                     ui.spinner();
@@ -106,7 +282,20 @@ impl App {
                 return;
             };
             if d.results.is_empty() {
-                ui.centered_and_justified(|ui| ui.label("No images here."));
+                if l.query.has_filters() {
+                    ui.add_space(40.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("No images match these filters").size(16.0));
+                        ui.add_space(6.0);
+                        if ui.button("✖ Clear filters").clicked() {
+                            let mut n = l.query.clone();
+                            n.clear_filters();
+                            new_query = Some(n);
+                        }
+                    });
+                } else {
+                    ui.centered_and_justified(|ui| ui.label("No images here."));
+                }
                 return;
             }
 
@@ -148,10 +337,21 @@ impl App {
                 .column(Column::initial(200.0).clip(true))
                 .column(Column::remainder().at_least(90.0))
                 .header(24.0, |mut h| {
-                    for t in ["#", "Filename", "Status", "Review", "Boxes", "Classes", "Size", "Annotated by", "QA", "Flag reason", "On this PC"] {
-                        h.col(|ui| {
-                            ui.strong(t);
-                        });
+                    let cols = [
+                        ("#", Some(SortCol::Id)),
+                        ("Filename", Some(SortCol::Filename)),
+                        ("Status", Some(SortCol::Status)),
+                        ("Review", Some(SortCol::Review)),
+                        ("Boxes", Some(SortCol::Boxes)),
+                        ("Classes", Some(SortCol::Classes)),
+                        ("Size", Some(SortCol::Size)),
+                        ("Annotated by", Some(SortCol::AnnotatedBy)),
+                        ("QA", Some(SortCol::Quality)),
+                        ("Flag reason", Some(SortCol::FlagReason)),
+                        ("On this PC", None),
+                    ];
+                    for (t, col) in cols {
+                        h.col(|ui| sort_header(ui, t, col, &l.query, &mut sort_clicked));
                     }
                 })
                 .body(|body| {
@@ -183,9 +383,9 @@ impl App {
                             ui.label(it.annotation_count.to_string());
                         });
                         row.col(|ui| {
-                            let mut ids = it.class_ids.clone();
-                            ids.sort_unstable();
-                            let names: Vec<&str> = ids.iter().map(|c| class_names.get(c).copied().unwrap_or("?")).collect();
+                            // A to Z, so the first name is the one the Classes sort uses.
+                            let mut names: Vec<&str> = it.class_ids.iter().map(|c| class_names.get(c).copied().unwrap_or("?")).collect();
+                            names.sort_unstable();
                             ui.label(names.join(", "));
                         });
                         row.col(|ui| {
@@ -243,13 +443,34 @@ impl App {
             self.refresh_work();
             return;
         }
-        if let Some(f) = new_filter {
-            if let Some(l) = self.list.as_mut() {
-                l.filter = f;
-                l.page = 1;
-                l.selected_row = None;
+        if let Some(col) = sort_clicked {
+            let cur = self.list.as_ref().map(|l| l.query.clone()).unwrap_or_default();
+            let mut n = new_query.take().unwrap_or(cur);
+            // New column: A to Z. Same column: Z to A. Third click: back to the normal order.
+            // "#" just flips between the two directions.
+            if n.sort != col {
+                n.sort = col;
+                n.desc = false;
+            } else if !n.desc {
+                n.desc = true;
+            } else if col == SortCol::Id {
+                n.desc = false;
+            } else {
+                n.sort = SortCol::Id;
+                n.desc = false;
             }
-            self.request_page();
+            new_query = Some(n);
+        }
+        if let Some(q) = new_query {
+            let changed = self.list.as_ref().map(|l| l.query != q).unwrap_or(false);
+            if changed {
+                if let Some(l) = self.list.as_mut() {
+                    l.query = q;
+                    l.page = 1;
+                    l.selected_row = None;
+                }
+                self.request_page();
+            }
         }
         if let Some(p) = new_page {
             if let Some(l) = self.list.as_mut() {

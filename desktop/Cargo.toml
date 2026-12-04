@@ -1,6 +1,6 @@
 [package]
 name = "drishti-desktop"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Drishti annotator desktop client. Talks to the Drishti webapp backend."
 license = "MIT"
