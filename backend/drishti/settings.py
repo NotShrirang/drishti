@@ -8,8 +8,9 @@ import os
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-drishti-yolo-annotation-tool-change-in-production'
+# The secret key signs login tokens and sessions. A real server must set its own SECRET_KEY
+# in backend/.env. The default below is public, so it is only good for dev and load tests.
+SECRET_KEY = os.getenv('SECRET_KEY') or 'django-insecure-drishti-yolo-annotation-tool-change-in-production'
 
 # SECURITY WARNING: don't run with debug turned on in production!
 # Off when ENV=prod (docker-compose.prod.yml and backend/Dockerfile set it), on otherwise.
@@ -18,7 +19,9 @@ SECRET_KEY = 'django-insecure-drishti-yolo-annotation-tool-change-in-production'
 ENV = os.getenv('ENV', 'dev')
 DEBUG = os.getenv('DJANGO_DEBUG', '0' if ENV == 'prod' else '1') == '1'
 
-ALLOWED_HOSTS = ['*']
+# Host names and IPs that users type to reach this server, comma separated.
+# Example: ALLOWED_HOSTS=192.168.1.60,drishti.local. Not set means any host is accepted.
+ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', '').split(',') if h.strip()] or ['*']
 
 # Application definition
 INSTALLED_APPS = [
@@ -92,6 +95,12 @@ DATABASES = {
         "PASSWORD": os.getenv("DB_PASS"),
         "HOST": os.getenv("DB_HOST"),
         "PORT": os.getenv("DB_PORT"),
+        # Keep each DB connection open for reuse instead of opening a new one for every
+        # request (loadtest/BUGS.md #10). Off in dev, because runserver starts a new thread
+        # per request and would leave connections open. DB_CONN_MAX_AGE (seconds) overrides it.
+        "CONN_MAX_AGE": int(os.getenv("DB_CONN_MAX_AGE", "0" if DEBUG else "60")),
+        # Test a reused connection first, so a DB restart does not cause failed requests.
+        "CONN_HEALTH_CHECKS": True,
     }
 }
 
