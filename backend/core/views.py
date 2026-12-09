@@ -4222,6 +4222,11 @@ class AnalyticsView(APIView):
         '1year': ('year', 1), '2year': ('year', 2), '5year': ('year', 5), '10year': ('year', 10),
     }
 
+    @staticmethod
+    def _id_list(raw):
+        """Turn "3" or "3,7" from the query string into [3] or [3, 7]. Bad values are skipped."""
+        return [int(part) for part in (raw or '').split(',') if part.strip().isdigit()]
+
     def _floor_period(self, period, base_unit, multiplier):
         """Floor a datetime to the nearest N-unit boundary for multi-unit aggregation."""
         if base_unit == 'minute':
@@ -4295,10 +4300,31 @@ class AnalyticsView(APIView):
         # Determine aggregation
         base_unit, multiplier = self.AGGREGATE_MAP.get(aggregate, ('day', 1))
         trunc_func = trunc_funcs[base_unit]
-        
+
+        # === Filters (optional) ===
+        # ?batch=3 or ?batch=3,7 and ?annotator=5. Every number on the page follows them.
+        batch_ids = self._id_list(request.query_params.get('batch'))
+        annotator_ids = self._id_list(request.query_params.get('annotator'))
+
+        def ann_scope(qs):
+            """Apply the filters to an Annotation queryset. The annotator is who made the box."""
+            if batch_ids:
+                qs = qs.filter(image__batch_id__in=batch_ids)
+            if annotator_ids:
+                qs = qs.filter(created_by_id__in=annotator_ids)
+            return qs
+
+        def img_scope(qs):
+            """Apply the filters to an Image queryset. The annotator is who annotated the image."""
+            if batch_ids:
+                qs = qs.filter(batch_id__in=batch_ids)
+            if annotator_ids:
+                qs = qs.filter(annotated_by_id__in=annotator_ids)
+            return qs
+
         # === Annotation Trends ===
         # Annotations created over time (boxes created)
-        ann_qs = Annotation.objects.all()
+        ann_qs = ann_scope(Annotation.objects.all())
         if time_filter:
             ann_qs = ann_qs.filter(created_at__gte=time_filter)
         annotation_trend = ann_qs.annotate(
@@ -4308,7 +4334,7 @@ class AnalyticsView(APIView):
         ).order_by('period')
 
         # Images annotated over time
-        img_qs = Image.objects.filter(annotated_at__isnull=False)
+        img_qs = img_scope(Image.objects.filter(annotated_at__isnull=False))
         if time_filter:
             img_qs = img_qs.filter(annotated_at__gte=time_filter)
         image_trend = img_qs.annotate(
@@ -4318,31 +4344,40 @@ class AnalyticsView(APIView):
         ).order_by('period')
         
         # === Overall Stats (filtered by time range) ===
-        ann_stats_qs = Annotation.objects.all()
+        ann_stats_qs = ann_scope(Annotation.objects.all())
         if time_filter:
             ann_stats_qs = ann_stats_qs.filter(created_at__gte=time_filter)
         total_annotations = ann_stats_qs.count()
 
-        total_images = Image.objects.filter(is_active=True).count()
+        # The pool of images the work is measured against. With an annotator filter this is
+        # the images given to that person, plus any they annotated without an assignment.
+        total_images_qs = Image.objects.filter(is_active=True)
+        if batch_ids:
+            total_images_qs = total_images_qs.filter(batch_id__in=batch_ids)
+        if annotator_ids:
+            total_images_qs = total_images_qs.filter(
+                Q(assigned_to_id__in=annotator_ids) | Q(annotated_by_id__in=annotator_ids)
+            )
+        total_images = total_images_qs.count()
 
-        annotated_qs = Image.objects.filter(
+        annotated_qs = img_scope(Image.objects.filter(
             is_active=True,
             status__in=['annotated', 'verified']
-        )
+        ))
         if time_filter:
             annotated_qs = annotated_qs.filter(annotated_at__gte=time_filter)
         annotated_images = annotated_qs.count()
 
-        verified_qs = Image.objects.filter(
+        verified_qs = img_scope(Image.objects.filter(
             is_active=True,
             status='verified'
-        )
+        ))
         if time_filter:
             verified_qs = verified_qs.filter(verified_at__gte=time_filter)
         verified_images = verified_qs.count()
 
         # === Quality Stats (filtered by time range) ===
-        quality_ann_qs = Annotation.objects.all()
+        quality_ann_qs = ann_scope(Annotation.objects.all())
         if time_filter:
             quality_ann_qs = quality_ann_qs.filter(created_at__gte=time_filter)
         quality_distribution = quality_ann_qs.values('quality_status').annotate(
@@ -4357,17 +4392,17 @@ class AnalyticsView(APIView):
         )
         
         # === Flagged Images Stats ===
-        flagged_images = Image.objects.filter(
+        flagged_images = img_scope(Image.objects.filter(
             is_active=True,
             verification_status='flagged'
-        ).count()
-        rectified_images = Image.objects.filter(
+        )).count()
+        rectified_images = img_scope(Image.objects.filter(
             is_active=True,
             verification_status='rectified'
-        ).count()
-        
+        )).count()
+
         # Flagged images trend
-        flagged_qs = Image.objects.filter(flagged_at__isnull=False)
+        flagged_qs = img_scope(Image.objects.filter(flagged_at__isnull=False))
         if time_filter:
             flagged_qs = flagged_qs.filter(flagged_at__gte=time_filter)
         flagged_trend = flagged_qs.annotate(
@@ -4377,10 +4412,10 @@ class AnalyticsView(APIView):
         ).order_by('period')
 
         # === Per-Annotator Trend (Images completed over time by annotator) ===
-        ann_trend_qs = Image.objects.filter(
+        ann_trend_qs = img_scope(Image.objects.filter(
             annotated_at__isnull=False,
             annotated_by__isnull=False
-        )
+        ))
         if time_filter:
             ann_trend_qs = ann_trend_qs.filter(annotated_at__gte=time_filter)
         annotator_trend_raw = ann_trend_qs.annotate(
@@ -4429,16 +4464,25 @@ class AnalyticsView(APIView):
             }
         
         # === Class Distribution ===
-        class_distribution = Annotation.objects.values(
+        class_qs = ann_scope(Annotation.objects.all())
+        if time_filter:
+            class_qs = class_qs.filter(created_at__gte=time_filter)
+        class_distribution = class_qs.values(
             'class_label__name', 'class_label__color'
         ).annotate(
             count=Count('id')
         ).order_by('-count')[:15]
-        
+
         # === Annotator Performance ===
-        annotator_stats = AnnotatorStats.objects.filter(
-            batch__isnull=False
-        ).values(
+        # These are running totals kept per annotator and batch. They have no dates, so
+        # they follow the batch and annotator filters but not the time range.
+        annotator_stats_qs = AnnotatorStats.objects.filter(batch__isnull=False)
+        if batch_ids:
+            annotator_stats_qs = annotator_stats_qs.filter(batch_id__in=batch_ids)
+        if annotator_ids:
+            annotator_stats_qs = annotator_stats_qs.filter(annotator_id__in=annotator_ids)
+        annotator_stats = annotator_stats_qs.values(
+            'annotator__id',
             'annotator__username', 'annotator__first_name', 'annotator__last_name'
         ).annotate(
             total_images=Sum('total_images_annotated'),
@@ -4448,15 +4492,77 @@ class AnalyticsView(APIView):
         ).order_by('-total_images')[:10]
         
         # === Batch Stats ===
-        batch_stats = Batch.objects.filter(
+        batch_base_qs = Batch.objects.filter(is_deleted=False)
+        if batch_ids:
+            batch_base_qs = batch_base_qs.filter(id__in=batch_ids)
+
+        batch_stats = batch_base_qs.filter(
             status__in=['ready', 'in_progress', 'completed']
         ).values('status').annotate(
             count=Count('id')
         )
         batch_dict = {item['status']: item['count'] for item in batch_stats}
-        
+
+        # === Breakdown by batch (the drill-down table) ===
+        # One row per batch. With an annotator filter the work columns count only that
+        # person's images. All counts come from one join on images, so they do not multiply.
+        active_q = Q(images__is_active=True)
+        who_q = Q(images__annotated_by_id__in=annotator_ids) if annotator_ids else Q()
+        done_q = active_q & who_q & Q(images__status__in=['annotated', 'verified'])
+        range_q = Q(images__annotated_at__gte=time_filter) if time_filter else Q()
+        by_batch_rows = batch_base_qs.filter(
+            status__in=['ready', 'in_progress', 'completed']
+        ).annotate(
+            n_total=Count('images', filter=active_q),
+            n_done=Count('images', filter=done_q),
+            n_done_in_range=Count('images', filter=done_q & range_q),
+            n_verified=Count('images', filter=active_q & who_q & Q(images__status='verified')),
+            n_flagged=Count('images', filter=active_q & who_q & Q(images__verification_status='flagged')),
+            n_annotators=Count(
+                'images__annotated_by',
+                filter=active_q & Q(images__annotated_by__isnull=False),
+                distinct=True,
+            ),
+        ).values(
+            'id', 'name', 'status',
+            'n_total', 'n_done', 'n_done_in_range', 'n_verified', 'n_flagged', 'n_annotators',
+        ).order_by('-n_done_in_range', '-n_done', 'name')[:200]
+        by_batch = [
+            {
+                'id': row['id'],
+                'name': row['name'],
+                'status': row['status'],
+                'total_images': row['n_total'],
+                'done': row['n_done'],
+                'done_in_range': row['n_done_in_range'],
+                'verified': row['n_verified'],
+                'flagged': row['n_flagged'],
+                'annotators': row['n_annotators'],
+                'progress': round(row['n_done'] / row['n_total'] * 100, 1) if row['n_total'] else 0,
+            }
+            for row in by_batch_rows
+            # With an annotator filter, hide the batches that person did not work on.
+            if not annotator_ids or row['n_done'] or row['n_flagged']
+        ]
+
+        # === Choices for the filter dropdowns ===
+        filter_batches = list(
+            Batch.objects.filter(
+                is_deleted=False, status__in=['ready', 'in_progress', 'completed']
+            ).order_by('name').values('id', 'name')
+        )
+        filter_annotators = [
+            {
+                'id': u['id'],
+                'name': f"{u['first_name'] or ''} {u['last_name'] or ''}".strip() or u['username'],
+            }
+            for u in User.objects.filter(is_active=True).order_by('username').values(
+                'id', 'username', 'first_name', 'last_name'
+            )
+        ]
+
         # Active batches with progress
-        active_batches = Batch.objects.filter(
+        active_batches = batch_base_qs.filter(
             status__in=['ready', 'in_progress']
         ).annotate(
             active_images=Count('images', filter=Q(images__is_active=True)),
@@ -4467,10 +4573,14 @@ class AnalyticsView(APIView):
         ).values('id', 'name', 'active_images', 'done_images')[:10]
         
         # === QA Issues by Annotator ===
-        qa_by_annotator = User.objects.filter(
+        # These counters live on the user and have no batch, so only the annotator filter applies.
+        qa_users_qs = User.objects.filter(
             role='data_annotator',
             qa_annotations_validated__gt=0
-        ).values(
+        )
+        if annotator_ids:
+            qa_users_qs = qa_users_qs.filter(id__in=annotator_ids)
+        qa_by_annotator = qa_users_qs.values(
             'username', 'first_name', 'last_name',
             'qa_annotations_validated', 'qa_issues_found',
             'qa_blurry_count', 'qa_pixelated_count', 'qa_small_object_count'
@@ -4494,18 +4604,24 @@ class AnalyticsView(APIView):
             })
         
         # === Recent Activity ===
-        recent_annotations = Annotation.objects.filter(
+        recent_annotations = ann_scope(Annotation.objects.filter(
             created_at__gte=now - timedelta(hours=24)
-        ).count()
-        
-        recent_images_done = Image.objects.filter(
+        )).count()
+
+        recent_images_done = img_scope(Image.objects.filter(
             annotated_at__gte=now - timedelta(hours=24),
             annotated_at__isnull=False
-        ).count()
-        
+        )).count()
+
         return Response({
             'time_range': time_range,
             'aggregate': aggregate,
+            'filters': {
+                'batches': filter_batches,
+                'annotators': filter_annotators,
+                'applied': {'batch': batch_ids, 'annotator': annotator_ids},
+            },
+            'by_batch': by_batch,
             'overview': {
                 'total_annotations': total_annotations,
                 'total_images': total_images,
@@ -4538,6 +4654,7 @@ class AnalyticsView(APIView):
             ],
             'annotator_performance': [
                 {
+                    'id': item['annotator__id'],
                     'name': f"{item['annotator__first_name'] or ''} {item['annotator__last_name'] or ''}".strip() or item['annotator__username'],
                     'images': item['total_images'] or 0,
                     'boxes': item['total_boxes'] or 0,

@@ -1,6 +1,10 @@
 import { useState, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import Plot from "react-plotly.js";
 import {
+  Filter,
+  FolderOpen,
+  X,
   BarChart3,
   TrendingUp,
   AlertTriangle,
@@ -143,15 +147,32 @@ export default function Analytics() {
   // Format period for display based on aggregation
   const formatPeriod = (period) => toIST(period, aggregation);
 
+  // The batch and annotator filters live in the URL (?batch=3&annotator=5), so a
+  // filtered view can be bookmarked or shared, and the browser Back button undoes a drill-down.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const batchId = searchParams.get("batch") || "";
+  const annotatorId = searchParams.get("annotator") || "";
+
+  const setFilter = (key, value) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, String(value));
+    else next.delete(key);
+    setSearchParams(next);
+  };
+  const clearFilters = () => setSearchParams(new URLSearchParams());
+
   useEffect(() => {
     loadAnalytics();
-  }, [timeRange, aggregation]);
+  }, [timeRange, aggregation, batchId, annotatorId]);
 
   const loadAnalytics = async () => {
     try {
       setIsLoading(true);
       setError(null);
-      const res = await analyticsAPI.get({ range: timeRange, aggregate: aggregation });
+      const params = { range: timeRange, aggregate: aggregation };
+      if (batchId) params.batch = batchId;
+      if (annotatorId) params.annotator = annotatorId;
+      const res = await analyticsAPI.get(params);
       setData(res.data);
     } catch (err) {
       console.error("Failed to load analytics:", err);
@@ -176,7 +197,9 @@ export default function Analytics() {
     </div>
   );
 
-  if (isLoading) {
+  // Full-page spinner only on the first load. Later reloads keep the page and dim it,
+  // so a filter change does not lose the scroll position.
+  if (isLoading && !data) {
     return (
       <div className="flex items-center justify-center h-full">
         <div className="w-8 h-8 border-3 border-blue-600/30 border-t-blue-600 rounded-full animate-spin" />
@@ -218,8 +241,16 @@ export default function Analytics() {
     responsive: true,
   };
 
+  const filterBatches = data.filters?.batches || [];
+  const filterAnnotators = data.filters?.annotators || [];
+  const activeBatch = filterBatches.find((b) => String(b.id) === batchId);
+  const activeAnnotator = filterAnnotators.find((a) => String(a.id) === annotatorId);
+  const hasFilters = Boolean(batchId || annotatorId);
+  const selectClass =
+    "px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-[16rem]";
+
   return (
-    <div className="p-6 space-y-6">
+    <div className={`p-6 space-y-6 transition-opacity ${isLoading ? "opacity-60" : ""}`}>
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -268,6 +299,75 @@ export default function Analytics() {
         </div>
       </div>
 
+      {/* Filters. Everything below follows them. */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 px-4 py-3 flex flex-wrap items-center gap-3">
+        <span className="flex items-center gap-1.5 text-sm font-medium text-slate-600">
+          <Filter className="w-4 h-4" />
+          Filter
+        </span>
+        <select
+          value={batchId}
+          onChange={(e) => setFilter("batch", e.target.value)}
+          className={selectClass}
+          aria-label="Filter by batch"
+        >
+          <option value="">All batches</option>
+          {filterBatches.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={annotatorId}
+          onChange={(e) => setFilter("annotator", e.target.value)}
+          className={selectClass}
+          aria-label="Filter by annotator"
+        >
+          <option value="">All annotators</option>
+          {filterAnnotators.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+        {activeBatch && (
+          <span className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-medium">
+            Batch: {activeBatch.name}
+            <button
+              onClick={() => setFilter("batch", "")}
+              className="p-0.5 rounded-full hover:bg-blue-100"
+              title="Remove the batch filter"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </span>
+        )}
+        {activeAnnotator && (
+          <span className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-purple-50 text-purple-700 text-xs font-medium">
+            Annotator: {activeAnnotator.name}
+            <button
+              onClick={() => setFilter("annotator", "")}
+              className="p-0.5 rounded-full hover:bg-purple-100"
+              title="Remove the annotator filter"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </span>
+        )}
+        {hasFilters && (
+          <button
+            onClick={clearFilters}
+            className="text-xs text-slate-500 hover:text-slate-800 underline"
+          >
+            Clear all
+          </button>
+        )}
+        <span className="ml-auto text-xs text-slate-400">
+          Tip: click a row in a table below to drill down.
+        </span>
+      </div>
+
       {/* Overview KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
@@ -298,6 +398,88 @@ export default function Analytics() {
           subtext={`${data.quality.issue_rate}% issue rate`}
           color="amber"
         />
+      </div>
+
+      {/* Breakdown by batch. Click a row to filter the whole page to that batch. */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <h3 className="font-semibold text-slate-800 mb-1 flex items-center gap-2">
+          <FolderOpen className="w-5 h-5 text-blue-600" />
+          By Batch
+        </h3>
+        <p className="text-xs text-slate-400 mb-4">
+          {activeAnnotator
+            ? `Only the work of ${activeAnnotator.name} is counted in Done, Verified and Flagged.`
+            : "Click a batch to see only its numbers on this page."}
+        </p>
+        <div className="overflow-x-auto max-h-96 overflow-y-auto">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 bg-white">
+              <tr className="border-b border-slate-200">
+                <th className="text-left py-2 px-2 text-slate-500 font-medium">Batch</th>
+                <th className="text-right py-2 px-2 text-slate-500 font-medium">Images</th>
+                <th className="text-right py-2 px-2 text-slate-500 font-medium">Done</th>
+                <th className="text-left py-2 px-2 text-slate-500 font-medium w-40">Progress</th>
+                <th className="text-right py-2 px-2 text-slate-500 font-medium">Done in range</th>
+                <th className="text-right py-2 px-2 text-slate-500 font-medium">Verified</th>
+                <th className="text-right py-2 px-2 text-slate-500 font-medium">Flagged</th>
+                <th className="text-right py-2 px-2 text-slate-500 font-medium">Annotators</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data.by_batch || []).map((b) => {
+                const selected = String(b.id) === batchId;
+                return (
+                  <tr
+                    key={b.id}
+                    onClick={() => setFilter("batch", selected ? "" : b.id)}
+                    title={selected ? "Click to remove this filter" : "Click to filter by this batch"}
+                    className={`border-b border-slate-100 cursor-pointer ${
+                      selected ? "bg-blue-50" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <td className="py-2 px-2 text-slate-700 font-medium">{b.name}</td>
+                    <td className="py-2 px-2 text-right text-slate-600">
+                      {b.total_images.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-600">
+                      {b.done.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2">
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-blue-500 rounded-full"
+                            style={{ width: `${Math.min(b.progress, 100)}%` }}
+                          />
+                        </div>
+                        <span className="text-xs text-slate-500 w-12 text-right">
+                          {b.progress}%
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-600">
+                      {b.done_in_range.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-600">
+                      {b.verified.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-600">
+                      {b.flagged.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2 text-right text-slate-600">{b.annotators}</td>
+                  </tr>
+                );
+              })}
+              {(data.by_batch || []).length === 0 && (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-slate-500">
+                    No batches match these filters
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Charts Row 1: Trends */}
@@ -587,6 +769,11 @@ export default function Analytics() {
           <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
             <Users className="w-5 h-5 text-blue-600" />
             Top Annotators by Volume
+            {activeBatch && (
+              <span className="text-xs font-normal text-slate-400">
+                in {activeBatch.name}
+              </span>
+            )}
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -613,7 +800,22 @@ export default function Analytics() {
                 {data.annotator_performance.map((annotator, idx) => (
                   <tr
                     key={idx}
-                    className="border-b border-slate-100 hover:bg-slate-50"
+                    onClick={() =>
+                      setFilter(
+                        "annotator",
+                        String(annotator.id) === annotatorId ? "" : annotator.id,
+                      )
+                    }
+                    title={
+                      String(annotator.id) === annotatorId
+                        ? "Click to remove this filter"
+                        : "Click to filter by this annotator"
+                    }
+                    className={`border-b border-slate-100 cursor-pointer ${
+                      String(annotator.id) === annotatorId
+                        ? "bg-purple-50"
+                        : "hover:bg-slate-50"
+                    }`}
                   >
                     <td className="py-2 px-2 text-slate-700">
                       {annotator.name}
@@ -659,6 +861,11 @@ export default function Analytics() {
           <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
             <AlertTriangle className="w-5 h-5 text-amber-600" />
             QA Issues by Annotator
+            {activeBatch && (
+              <span className="text-xs font-normal text-slate-400">
+                all batches (not stored per batch)
+              </span>
+            )}
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
