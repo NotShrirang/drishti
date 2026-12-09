@@ -19,4 +19,7 @@ COPY requirements.txt .
 # --no-cache keeps the download cache out of the image, so the image stays smaller.
 RUN uv pip install --system --no-cache -r requirements.txt
 WORKDIR /opt
-CMD ["gunicorn", "drishti.wsgi:application", "--bind", "0.0.0.0:8000", "--reload", "--workers", "8", "--threads", "8", "--timeout", "120"]
+# 8 workers x 8 threads = 64 requests at the same time.
+# No --reload here: it restarts the workers when a file changes, which kills running
+# requests and R2 imports. After a code update, restart the backend container instead.
+CMD ["gunicorn", "drishti.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "8", "--threads", "8", "--timeout", "120"]
