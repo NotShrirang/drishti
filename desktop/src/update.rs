@@ -12,10 +12,15 @@
 //! The update lives in the user's home folder. So it works the same for the .deb (root owned
 //! /usr/bin) and the tar.gz install, and it never needs sudo.
 //!
+//! Windows works the same way. The update goes to `%LOCALAPPDATA%\drishti-desktop\app\`, and
+//! latest.json has a `windows` section with its own file and signature. Linux apps ignore it.
+//!
 //! Builds without a public key (plain `cargo build`) never update. This keeps dev builds safe.
 
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -51,7 +56,8 @@ fn app_dir() -> PathBuf {
 }
 
 fn bin_path(version: &str) -> PathBuf {
-    app_dir().join(format!("drishti-desktop-{version}"))
+    // ".exe" on Windows, nothing on Linux.
+    app_dir().join(format!("drishti-desktop-{version}{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// "1.2.3" or "v1.2.3". Anything after "-" or "+" is ignored.
@@ -93,8 +99,18 @@ pub fn run_newer_if_any() {
         return;
     }
     let path = bin_path(&v);
-    let err = Command::new(&path).args(std::env::args_os().skip(1)).env(ENV_CHILD, "1").exec();
-    // exec only returns on failure. Fall back to the installed version.
+    let mut cmd = Command::new(&path);
+    cmd.args(std::env::args_os().skip(1)).env(ENV_CHILD, "1");
+    // Linux: replace this process with the new version. exec only returns on failure.
+    #[cfg(unix)]
+    let err = cmd.exec();
+    // Windows has no exec. Start the new version and quit this one.
+    #[cfg(windows)]
+    let err = match cmd.spawn() {
+        Ok(_) => std::process::exit(0),
+        Err(e) => e,
+    };
+    // Fall back to the installed version.
     eprintln!("Could not start update {}: {err}. Using version {VERSION}.", path.display());
 }
 
@@ -125,6 +141,8 @@ pub enum State {
     Failed(String),
 }
 
+/// One release for one OS. The top level of latest.json is the Linux release (older Linux
+/// apps only know that). The `windows` key holds the same fields for Windows.
 #[derive(Deserialize)]
 struct Manifest {
     version: String,
@@ -134,6 +152,28 @@ struct Manifest {
     signature: String,
     #[serde(default)]
     notes: String,
+    #[serde(default)]
+    windows: Option<Box<Manifest>>,
+}
+
+impl Manifest {
+    /// The release for the OS this app runs on. None if the server has none for it.
+    fn for_this_os(self) -> Option<Manifest> {
+        if cfg!(windows) {
+            self.windows.map(|b| *b)
+        } else {
+            Some(self)
+        }
+    }
+}
+
+/// First bytes of a program file for this OS, so a Linux binary is never saved on Windows.
+fn is_program_for_this_os(bin: &[u8]) -> bool {
+    if cfg!(windows) {
+        bin.starts_with(b"MZ")
+    } else {
+        bin.starts_with(b"\x7fELF")
+    }
 }
 
 enum Cmd {
@@ -240,6 +280,8 @@ fn check_once(base: &str, set: &dyn Fn(State), download: bool) -> Result<State, 
         Err(ureq::Error::Status(code, _)) => return Err(format!("server said HTTP {code}")),
         Err(_) => return Err("server not reachable".into()),
     };
+    // No release for this OS published yet.
+    let Some(m) = m.for_this_os() else { return Ok(State::UpToDate) };
     if parse_version(&m.version).is_none() {
         return Err(format!("bad version in latest.json: {:?}", m.version));
     }
@@ -284,8 +326,8 @@ fn check_once(base: &str, set: &dyn Fn(State), download: bool) -> Result<State, 
     } else {
         raw
     };
-    if !bin.starts_with(b"\x7fELF") {
-        return Err("download is not a Linux program".into());
+    if !is_program_for_this_os(&bin) {
+        return Err(format!("download is not a {} program", if cfg!(windows) { "Windows" } else { "Linux" }));
     }
     verify(&bin, &m.version, &m.signature)?;
     install(&bin, &m.version).map_err(|e| format!("could not save update: {e}"))?;
@@ -322,6 +364,7 @@ fn install(bin: &[u8], version: &str) -> std::io::Result<()> {
     {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bin)?;
+        #[cfg(unix)]
         f.set_permissions(std::fs::Permissions::from_mode(0o755))?;
         f.sync_all()?;
     }
@@ -353,6 +396,18 @@ mod tests {
         assert!(is_newer("0.10.0", "0.9.9"));
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("junk", "0.1.0"));
+    }
+
+    #[test]
+    fn manifest_per_os() {
+        let linux_only = r#"{"version":"0.1.2","file":"a.gz","signature":"00"}"#;
+        let both = r#"{"version":"0.1.3","file":"a.gz","signature":"00",
+            "windows":{"version":"0.1.3","file":"w.gz","signature":"11","notes":"hi"}}"#;
+        let m: Manifest = serde_json::from_str(linux_only).unwrap();
+        assert_eq!(m.for_this_os().map(|m| m.file), (!cfg!(windows)).then(|| "a.gz".to_string()));
+        let m: Manifest = serde_json::from_str(both).unwrap();
+        let want = if cfg!(windows) { "w.gz" } else { "a.gz" };
+        assert_eq!(m.for_this_os().unwrap().file, want);
     }
 
     #[test]

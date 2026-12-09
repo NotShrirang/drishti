@@ -12,7 +12,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = 'django-insecure-drishti-yolo-annotation-tool-change-in-production'
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# Off when ENV=prod (docker-compose.prod.yml and backend/Dockerfile set it), on otherwise.
+# DEBUG also turns on the debug toolbar, which records every SQL query of every request.
+# DJANGO_DEBUG=1 or 0 overrides it.
+ENV = os.getenv('ENV', 'dev')
+DEBUG = os.getenv('DJANGO_DEBUG', '0' if ENV == 'prod' else '1') == '1'
 
 ALLOWED_HOSTS = ['*']
 
@@ -27,19 +31,17 @@ INSTALLED_APPS = [
     # Third party
     'rest_framework',
     'corsheaders',
-    'silk',
     # Local
     'core',
 ]
 
-# Add debug toolbar in development
+# Dev only: debug toolbar and the Silk profiler. Silk writes every request into the main
+# database, which deadlocks under load (loadtest/BUGS.md #3), so it is never on in prod.
 if DEBUG:
-    INSTALLED_APPS += ['debug_toolbar']
+    INSTALLED_APPS += ['debug_toolbar', 'silk']
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
-    # Profiling — must be early to wrap the full request lifecycle
-    'silk.middleware.SilkyMiddleware',
     'core.middleware.RequestTimingMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -53,7 +55,13 @@ MIDDLEWARE = [
 
 # Add debug toolbar middleware in development
 if DEBUG:
+    # Silk goes right after CORS, early, so it wraps the full request.
+    MIDDLEWARE.insert(MIDDLEWARE.index('corsheaders.middleware.CorsMiddleware') + 1, 'silk.middleware.SilkyMiddleware')
     MIDDLEWARE.insert(0, 'debug_toolbar.middleware.DebugToolbarMiddleware')
+
+# Fault injection for the load test stack only (loadtest/). Never set this on a real server.
+if os.getenv('DRISHTI_CHAOS_FILE'):
+    MIDDLEWARE.insert(MIDDLEWARE.index('core.middleware.RequestTimingMiddleware') + 1, 'core.chaos.ChaosMiddleware')
 
 ROOT_URLCONF = 'drishti.urls'
 
@@ -158,7 +166,12 @@ SILKY_PYTHON_PROFILER_BINARY = False
 SILKY_MAX_RECORDED_REQUESTS = 1_000        # Keep the last 1K requests in DB
 SILKY_MAX_RECORDED_REQUESTS_CHECK_PERCENT = 10  # Check cleanup on 10% of requests
 SILKY_META = False                         # Don't record Silk's own overhead
-SILKY_INTERCEPT_PERCENT = 100              # Record 100% of requests (reduce in prod)
+
+if DEBUG:
+    SILKY_INTERCEPT_PERCENT = 100              # Record 100% of requests (reduce in prod)
+else:
+    SILKY_INTERCEPT_PERCENT = 0
+
 SILKY_MAX_REQUEST_BODY_SIZE = 1024         # Cap stored request body at 1KB
 SILKY_MAX_RESPONSE_BODY_SIZE = 1024        # Cap stored response body at 1KB
 SILKY_AUTHENTICATION = False               # No Django session auth required (app uses JWT)

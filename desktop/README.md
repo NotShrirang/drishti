@@ -1,6 +1,6 @@
 # Drishti Desktop (annotator app)
 
-A small native Linux app for data annotators. It has the same layout and controls as the old PyQt Drishti tool, but it works on the Drishti webapp backend instead of local folders.
+A small native app for data annotators, for Linux and Windows 10/11. It has the same layout and controls as the old PyQt Drishti tool, but it works on the Drishti webapp backend instead of local folders.
 
 - Annotator view only: log in, see assigned work, annotate, log out.
 - No uploads, batch creation or class editing. Admins do that in the webapp.
@@ -30,6 +30,16 @@ Then open "Drishti" from the applications menu.
 
 The binary is linked against glibc 2.17, so it runs on any x86-64 distro from about 2014 onwards. It needs X11 or Wayland and an OpenGL driver (Mesa is installed by default on every desktop distro).
 
+**Windows 10 / 11 (64-bit):**
+
+1. Run `drishti-desktop-0.1.3-windows-x64-setup.exe`. It needs no admin rights. It installs for the current Windows user into `%LOCALAPPDATA%\Programs\Drishti`, and adds a Start Menu and a desktop shortcut.
+2. Windows SmartScreen may say "Windows protected your PC", because the installer is not code signed. Click **More info**, then **Run anyway**.
+3. Uninstall from **Settings > Apps**. Login, cache and unsynced work are kept.
+
+If installers are blocked on a PC, use `drishti-desktop-0.1.3-windows-x64.zip` instead. Unzip it anywhere and run `drishti-desktop.exe`. Auto update works the same way.
+
+On Windows the app keeps its settings in `%APPDATA%\drishti-desktop` and its cache, outbox and updates in `%LOCALAPPDATA%\drishti-desktop`. It needs an OpenGL 2 driver. Every Intel, AMD and NVIDIA driver from Windows Update has one. A virtual machine without a graphics driver may not.
+
 ## Server address
 
 The login screen has an **Advanced** section with the server address. It accepts `10.0.0.5:8000`, `http://10.0.0.5:8000` or `http://10.0.0.5:8000/api`. All of them become `http://10.0.0.5:8000/api`.
@@ -57,6 +67,13 @@ uv tool install cargo-zigbuild
 uv tool install ziglang
 ```
 
+The same `./packaging/build.sh` also builds the Windows installer and zip, from Linux. It needs:
+
+1. `rustup target add x86_64-pc-windows-gnu` once. zig (above) is the Windows linker.
+2. Docker, or `makensis` + ImageMagick + `zip`. Without them installed, the script builds a small Docker image from `packaging/windows/Dockerfile` and packages inside it.
+
+Skip Windows with `DRISHTI_SKIP_WINDOWS=1 ./packaging/build.sh`. The installer script is `packaging/windows/installer.nsi`.
+
 ## How it works
 
 1. **Login.** `POST /api/auth/login/` gives a JWT token (valid 7 days). The app saves it, so the next start goes straight to My Work. When the token expires, the app asks for the password again. Unsynced work stays safe.
@@ -75,6 +92,8 @@ Installed apps update themselves from the Drishti backend. Nobody needs to touch
 2. If the server has a newer version, the app downloads it in the background and checks its signature. An update with a bad signature is thrown away.
 3. The new version is saved in `~/.local/share/drishti-desktop/app/`. My Work shows a blue **Restart to update** button. It saves the current work, then restarts into the new version.
 4. If nobody clicks it, the new version starts by itself the next time the app is opened.
+
+On Windows the update goes to `%LOCALAPPDATA%\drishti-desktop\app\`. `latest.json` has a `windows` section with its own file and signature, signed with the same key. Old Linux apps ignore that section, and Windows apps say "Up to date" if it is missing.
 
 The update lives in the user's home folder. So it needs no sudo and works the same for the .deb and the tar.gz install. If someone later installs a newer .deb by hand, the app uses that and deletes the old download.
 

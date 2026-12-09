@@ -4,6 +4,12 @@
 # Output (in desktop/dist/):
 #   drishti-desktop_<version>_amd64.deb        for Ubuntu / Debian / Mint / Pop!_OS
 #   drishti-desktop-<version>-linux-x86_64.tar.gz   for any other distro (has install.sh)
+#   drishti-desktop-<version>-windows-x64-setup.exe  Windows 10/11 installer (no admin needed)
+#   drishti-desktop-<version>-windows-x64.zip        Windows portable zip
+#
+# The Windows build needs cargo-zigbuild (below), the Rust target
+# (rustup target add x86_64-pc-windows-gnu), and either makensis + ImageMagick + zip or Docker.
+# Skip it with DRISHTI_SKIP_WINDOWS=1.
 #
 # The binary is linked against glibc 2.17 using cargo-zigbuild, so it runs on any
 # x86-64 distro from about 2014 onwards. Without cargo-zigbuild it falls back to a
@@ -87,21 +93,69 @@ echo ">> Built $TGZ"
 
 rm -rf dist/deb dist/tar
 
+# ---------------- Windows .exe, installer and zip ----------------
+WIN_EXE=""
+if [ "${DRISHTI_SKIP_WINDOWS:-0}" != "1" ]; then
+    if ! command -v cargo-zigbuild >/dev/null 2>&1; then
+        echo ">> WARNING: cargo-zigbuild not found, skipping Windows. See the notes at the top."
+    elif ! rustup target list --installed | grep -qx x86_64-pc-windows-gnu; then
+        echo ">> WARNING: Rust Windows target missing, skipping Windows. Run: rustup target add x86_64-pc-windows-gnu"
+    else
+        echo ">> Windows build with cargo-zigbuild"
+        cargo zigbuild --release --target x86_64-pc-windows-gnu
+        WIN_EXE="target/x86_64-pc-windows-gnu/release/${NAME}.exe"
+        if command -v makensis >/dev/null 2>&1 && command -v convert >/dev/null 2>&1 && command -v zip >/dev/null 2>&1; then
+            packaging/windows/package.sh "$VERSION" "$WIN_EXE" dist
+        else
+            echo ">> Packaging the Windows installer in Docker (makensis not installed here)"
+            docker build -q -t drishti-desktop-wintools packaging/windows >/dev/null
+            docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src drishti-desktop-wintools \
+                packaging/windows/package.sh "$VERSION" "$WIN_EXE" dist
+        fi
+    fi
+fi
+
 # ---------------- auto update files ----------------
 # Copy everything in dist/update/ to the server's backend/desktop_releases/ (see publish.sh).
 U=dist/update
 rm -rf "$U"
 mkdir -p "$U"
+
+# The signature covers the binary plus its version, so an old build cannot pose as a new one.
+sign() {
+    local msg
+    msg=$(mktemp)
+    { cat "$1"; printf 'drishti-desktop-version:%s' "$VERSION"; } > "$msg"
+    openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$msg" | od -An -v -tx1 | tr -d ' \n'
+    rm -f "$msg"
+}
+
 GZ="${NAME}-${VERSION}.gz"
 gzip -9 -n -c "$BIN" > "$U/$GZ"
-# The signature covers the binary plus its version, so an old build cannot pose as a new one.
-MSG=$(mktemp)
-{ cat "$BIN"; printf 'drishti-desktop-version:%s' "$VERSION"; } > "$MSG"
-SIG=$(openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$MSG" | od -An -v -tx1 | tr -d ' \n')
-rm -f "$MSG"
+SIG=$(sign "$BIN")
 # Optional release notes, shown in the app's tooltip:
 #   DRISHTI_RELEASE_NOTES="Fixed zoom on small screens" ./packaging/build.sh
 NOTES=$(printf '%s' "${DRISHTI_RELEASE_NOTES:-}" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/ /g' | awk 'NR>1{printf "\\n"} {printf "%s", $0}')
+
+# The top level is the Linux release (older Linux apps only read that). Windows apps read the
+# "windows" section. Old Linux apps ignore it.
+WIN_JSON=""
+if [ -n "$WIN_EXE" ]; then
+    WGZ="${NAME}-${VERSION}-windows.gz"
+    gzip -9 -n -c "$WIN_EXE" > "$U/$WGZ"
+    WIN_JSON=$(cat <<EOF
+,
+  "windows": {
+    "version": "${VERSION}",
+    "file": "${WGZ}",
+    "signature": "$(sign "$WIN_EXE")",
+    "size": $(stat -c%s "$WIN_EXE"),
+    "notes": "${NOTES}"
+  }
+EOF
+)
+fi
+
 cat > "$U/latest.json" <<EOF
 {
   "version": "${VERSION}",
@@ -109,10 +163,12 @@ cat > "$U/latest.json" <<EOF
   "signature": "${SIG}",
   "size": $(stat -c%s "$BIN"),
   "notes": "${NOTES}",
-  "released": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  "released": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"${WIN_JSON}
 }
 EOF
+python3 -m json.tool "$U/latest.json" >/dev/null || { echo ">> ERROR: latest.json is not valid JSON"; exit 1; }
 cp "$DEB" "$TGZ" "$U/"
+[ -n "$WIN_EXE" ] && cp dist/${NAME}-${VERSION}-windows-x64-setup.exe dist/${NAME}-${VERSION}-windows-x64.zip "$U/"
 echo ">> Built $U/ (auto update files)"
 
 ls -la dist/ "$U"
