@@ -35,11 +35,14 @@ services:
       HOME: /opt
     # Update the database tables and the admin CSS/JS on every start, then run gunicorn.
     # Keep the gunicorn options the same as in backend/Dockerfile.
-    command: >
-      sh -c "python manage.py migrate --noinput &&
-             python manage.py collectstatic --noinput &&
-             exec gunicorn drishti.wsgi:application --bind 0.0.0.0:8000
-             --workers 8 --threads 8 --timeout 120"
+    # The gunicorn command must stay on one line, or its options get cut off.
+    command:
+      - sh
+      - -c
+      - >-
+        python manage.py migrate --noinput &&
+        python manage.py collectstatic --noinput &&
+        exec gunicorn drishti.wsgi:application --bind 0.0.0.0:8000 --workers 8 --threads 8 --timeout 120
     volumes:
       - ./backend:/opt/:Z
       - ./downloads:/downloads:Z
