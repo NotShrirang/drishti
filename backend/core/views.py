@@ -1728,22 +1728,55 @@ class BatchViewSet(viewsets.ModelViewSet):
     
     @action(detail=True, methods=['post'])
     def update_labels(self, request, pk=None):
-        """Update class labels for a batch"""
+        """Rename, recolor or add class labels for a batch (admins only)"""
         batch = self.get_object()
+
+        # Only data admins and above can change the class list.
+        user_role = getattr(request.user, 'role', None)
+        if user_role not in ['data_admin', 'ml_engineer', 'super_admin']:
+            return Response(
+                {'error': 'Only data admins and above can edit classes'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         serializer = ClassLabelUpdateSerializer(data=request.data)
-        
+
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        
+
+        # Clean the input first, so a bad row does not leave a half saved list.
+        cleaned = []
+        seen_ids = set()
         for label_data in serializer.validated_data['labels']:
-            ClassLabel.objects.filter(
-                batch=batch,
-                class_id=label_data['class_id']
-            ).update(
-                name=label_data.get('name', f"Class_{label_data['class_id']}"),
-                color=label_data.get('color', '#00FF00')
-            )
-        
+            try:
+                class_id = int(label_data['class_id'])
+            except (KeyError, TypeError, ValueError):
+                return Response(
+                    {'error': 'Each label needs a numeric class_id'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            if class_id < 0 or class_id in seen_ids:
+                return Response(
+                    {'error': f'Class ID {class_id} is negative or repeated'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            seen_ids.add(class_id)
+            name = str(label_data.get('name') or '').strip() or f"Class_{class_id}"
+            cleaned.append((class_id, name[:100], label_data.get('color') or '#00FF00'))
+
+        existing_ids = set(batch.class_labels.values_list('class_id', flat=True))
+
+        # Existing class IDs are updated. IDs the batch does not have are added.
+        for class_id, name, color in cleaned:
+            if class_id in existing_ids:
+                ClassLabel.objects.filter(batch=batch, class_id=class_id).update(
+                    name=name, color=color
+                )
+            else:
+                ClassLabel.objects.create(
+                    batch=batch, class_id=class_id, name=name, color=color
+                )
+
         return Response(BatchDetailSerializer(batch).data)
     
     @action(detail=True, methods=['post'])

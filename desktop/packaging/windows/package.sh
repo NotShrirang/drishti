@@ -8,7 +8,8 @@
 set -euo pipefail
 VERSION="$1"
 EXE="$2"
-OUT="$3"
+# Absolute, because makensis reads OutFile relative to the .nsi file's folder.
+OUT="$(cd "$3" && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 STAGE=$(mktemp -d)

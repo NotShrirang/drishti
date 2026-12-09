@@ -4049,11 +4049,50 @@ function ReassignImagesModal({ batchId, onClose, onSuccess }) {
 
 // Improved Labels Modal
 function LabelsModal({ batch, onClose, onSuccess }) {
-  const [labels, setLabels] = useState(batch.class_labels || []);
+  // Copy each label, so typing here does not change the batch object.
+  const [labels, setLabels] = useState(
+    (batch.class_labels || []).map((l) => ({ ...l })),
+  );
   const [isLoading, setIsLoading] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newColor, setNewColor] = useState("#ef4444");
+
+  const newClassColors = [
+    "#ef4444",
+    "#3b82f6",
+    "#22c55e",
+    "#f59e0b",
+    "#a855f7",
+    "#06b6d4",
+    "#ec4899",
+    "#84cc16",
+  ];
+
+  // New classes take the next free class ID. Existing IDs never change,
+  // because saved annotations and YOLO exports use them.
+  const addLabel = () => {
+    const name = newName.trim();
+    if (!name) return;
+    const nextId = labels.length
+      ? Math.max(...labels.map((l) => l.class_id)) + 1
+      : 0;
+    setLabels([
+      ...labels,
+      { class_id: nextId, name, color: newColor, count: 0, isNew: true },
+    ]);
+    setNewName("");
+    setNewColor(newClassColors[(labels.length + 1) % newClassColors.length]);
+  };
+
+  const removeNewLabel = (index) => {
+    setLabels(labels.filter((_, i) => i !== index));
+  };
+
+  const hasEmptyName = labels.some((l) => !l.name.trim());
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (hasEmptyName) return;
     setIsLoading(true);
     try {
       await batchesAPI.updateLabels(
@@ -4067,7 +4106,10 @@ function LabelsModal({ batch, onClose, onSuccess }) {
       onSuccess();
     } catch (error) {
       console.error("Failed to update labels:", error);
-      alert("Failed to update labels. Please try again.");
+      alert(
+        error.response?.data?.error ||
+          "Failed to update labels. Please try again.",
+      );
     } finally {
       setIsLoading(false);
     }
@@ -4118,7 +4160,7 @@ function LabelsModal({ batch, onClose, onSuccess }) {
               <div className="space-y-3">
                 {labels.map((label, index) => (
                   <div
-                    key={label.id}
+                    key={label.class_id}
                     className="flex items-center gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200 hover:border-slate-300 transition-all"
                   >
                     {/* Class ID Badge */}
@@ -4165,17 +4207,66 @@ function LabelsModal({ batch, onClose, onSuccess }) {
                       />
                     </div>
 
-                    {/* Box Count Info */}
-                    <div className="flex-shrink-0 text-right">
-                      <div className="text-xs text-slate-500 mb-1">Boxes</div>
-                      <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold text-slate-700">
-                        {label.count || 0}
+                    {/* Box count, or a remove button for a class not saved yet */}
+                    {label.isNew ? (
+                      <button
+                        type="button"
+                        onClick={() => removeNewLabel(index)}
+                        className="flex-shrink-0 p-2.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Remove this new class"
+                      >
+                        <Trash2 className="w-5 h-5" />
+                      </button>
+                    ) : (
+                      <div className="flex-shrink-0 text-right">
+                        <div className="text-xs text-slate-500 mb-1">Boxes</div>
+                        <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold text-slate-700">
+                          {label.count || 0}
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 ))}
               </div>
             )}
+
+            {/* Add a new class */}
+            <div className="mt-4 p-4 rounded-xl border-2 border-dashed border-slate-300">
+              <label className="block text-xs text-slate-500 mb-2 font-medium">
+                Add a class
+              </label>
+              <div className="flex items-center gap-3">
+                <input
+                  type="color"
+                  value={newColor}
+                  onChange={(e) => setNewColor(e.target.value)}
+                  className="w-11 h-11 flex-shrink-0 rounded-lg cursor-pointer border-2 border-slate-300"
+                />
+                <input
+                  type="text"
+                  value={newName}
+                  maxLength={100}
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Enter adds the class. It must not submit the whole form.
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addLabel();
+                    }
+                  }}
+                  className="flex-1 min-w-0 px-4 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white"
+                  placeholder="New class name..."
+                />
+                <button
+                  type="button"
+                  onClick={addLabel}
+                  disabled={!newName.trim()}
+                  className="flex-shrink-0 px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  Add
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Footer */}
@@ -4189,7 +4280,7 @@ function LabelsModal({ batch, onClose, onSuccess }) {
             </button>
             <button
               type="submit"
-              disabled={isLoading || labels.length === 0}
+              disabled={isLoading || labels.length === 0 || hasEmptyName}
               className="flex-1 flex items-center justify-center gap-2 bg-violet-600 hover:bg-violet-700 text-white px-4 py-3 rounded-xl font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm hover:shadow-md"
             >
               {isLoading ? (

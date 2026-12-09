@@ -14,7 +14,8 @@ cd "$(dirname "$0")/.."
 DEST="${1:?Usage: $0 <user@host:/path/to/backend/desktop_releases | local folder>}"
 U=dist/update
 [ -f "$U/latest.json" ] || { echo "No $U/latest.json. Run ./packaging/build.sh first."; exit 1; }
-VERSION=$(grep -o '"version": *"[^"]*"' "$U/latest.json" | cut -d'"' -f4)
+# The first "version" is the top one. The windows section has its own.
+VERSION=$(grep -o '"version": *"[^"]*"' "$U/latest.json" | head -1 | cut -d'"' -f4)
 FILES=("$U/drishti-desktop-${VERSION}.gz" "$U"/*.deb "$U"/*.tar.gz)
 # Windows files, if this build has them.
 shopt -s nullglob
