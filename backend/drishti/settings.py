@@ -23,6 +23,11 @@ DEBUG = os.getenv('DJANGO_DEBUG', '0' if ENV == 'prod' else '1') == '1'
 # Example: ALLOWED_HOSTS=192.168.1.60,drishti.local. Not set means any host is accepted.
 ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', '').split(',') if h.strip()] or ['*']
 
+# Full addresses (with https://) that may submit forms to /admin, comma separated. Needed
+# when the server sits behind an HTTPS proxy, or the admin login fails with a CSRF error.
+# Example: CSRF_TRUSTED_ORIGINS=https://drishti.example.com
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
+
 # Application definition
 INSTALLED_APPS = [
     'django.contrib.admin',
