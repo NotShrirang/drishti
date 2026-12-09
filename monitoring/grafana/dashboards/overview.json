@@ -35,7 +35,7 @@
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
     },
     {
-      "id": 2, "type": "stat", "title": "Requests per minute", "description": "Average over the selected time range.",
+      "id": 2, "type": "stat", "title": "Per minute", "description": "Requests per minute, as an average over the selected time range.",
       "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [{ "refId": "A", "queryType": "instant", "expr": "sum(count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__range])) / ($__range_s / 60)" }],
@@ -43,7 +43,7 @@
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
     },
     {
-      "id": 3, "type": "stat", "title": "Active users (last 5 min)", "description": "Logged-in users with at least one request in the last 5 minutes before the end of the time range.",
+      "id": 3, "type": "stat", "title": "Active users", "description": "Logged-in users with at least one request in the last 5 minutes before the end of the time range.",
       "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [{ "refId": "A", "queryType": "instant", "expr": "count(sum by (user) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | user!=\"anon\" | client=~\"$client\" | user=~\"$user\" [5m])))" }],
@@ -51,7 +51,7 @@
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
     },
     {
-      "id": 4, "type": "stat", "title": "Normal request (p50)", "description": "p50: half of the requests are faster than this.",
+      "id": 4, "type": "stat", "title": "p50 time", "description": "p50: half of the requests are faster than this.",
       "gridPos": { "x": 12, "y": 0, "w": 3, "h": 4 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [{ "refId": "A", "queryType": "instant", "expr": "quantile_over_time(0.5, {container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__range]) by (job)" }],
@@ -59,7 +59,7 @@
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
     },
     {
-      "id": 5, "type": "stat", "title": "Slow request (p95)", "description": "p95: 95 of 100 requests are faster than this. This is what users feel as slow.",
+      "id": 5, "type": "stat", "title": "p95 time", "description": "p95: 95 of 100 requests are faster than this. This is what users feel as slow.",
       "gridPos": { "x": 15, "y": 0, "w": 3, "h": 4 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [{ "refId": "A", "queryType": "instant", "expr": "quantile_over_time(0.95, {container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__range]) by (job)" }],
@@ -67,7 +67,7 @@
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
     },
     {
-      "id": 6, "type": "stat", "title": "Server errors", "description": "Share of requests answered with a 5xx status.",
+      "id": 6, "type": "stat", "title": "Errors", "description": "Share of requests answered with a 5xx status.",
       "gridPos": { "x": 18, "y": 0, "w": 3, "h": 4 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [{ "refId": "A", "queryType": "instant", "expr": "(sum(count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | status >= 500 | client=~\"$client\" | user=~\"$user\" [$__range])) or vector(0)) / sum(count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__range]))" }],
@@ -75,7 +75,7 @@
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
     },
     {
-      "id": 7, "type": "stat", "title": "Over 1 second", "description": "The list is in the dashboard \"Drishti - Slow requests and errors\".",
+      "id": 7, "type": "stat", "title": "Over 1 s", "description": "Requests that took 1 second or more. The list is in the dashboard \"Drishti - Slow requests and errors\".",
       "gridPos": { "x": 21, "y": 0, "w": 3, "h": 4 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [{ "refId": "A", "queryType": "instant", "expr": "sum(count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | ms >= 1000 | client=~\"$client\" | user=~\"$user\" [$__range])) or vector(0)" }],
@@ -83,15 +83,15 @@
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
     },
     {
-      "id": 10, "type": "timeseries", "title": "Load: requests per minute, by client", "description": "Which app sends the load: the desktop app, the web app, or the mobile app.",
+      "id": 10, "type": "timeseries", "interval": "1m", "title": "Load: requests by client", "description": "Which app sends the load: the desktop app, the web app, or the mobile app. Each bar is the number of requests in one time step. The step is 1 minute for ranges up to a few hours, and longer after that. Total is the exact number for the whole range.",
       "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
       "datasource": { "type": "loki", "uid": "loki" },
-      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "{{client}}", "expr": "sum by (client) (rate({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__auto])) * 60" }],
+      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "{{client}}", "expr": "sum by (client) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__auto]))" }],
       "fieldConfig": { "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 0, "stacking": { "mode": "normal" } } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
     },
     {
-      "id": 11, "type": "timeseries", "title": "Response time", "description": "p50 is the normal request. p95 is the slow one in 20. If p95 goes up while the load goes up, the server is getting full.",
+      "id": 11, "type": "timeseries", "interval": "1m", "title": "Response time", "description": "p50 is the normal request. p95 is the slow one in 20. If p95 goes up while the load goes up, the server is getting full.",
       "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
@@ -103,18 +103,18 @@
       "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi" } }
     },
     {
-      "id": 12, "type": "timeseries", "title": "Load: requests per minute, by user", "description": "Who sends the load. \"anon\" means requests without a login (login page, update checks, bots).",
+      "id": 12, "type": "timeseries", "interval": "1m", "title": "Load: requests by user", "description": "Who sends the load. Each bar is the number of requests in one time step (1 minute for ranges up to a few hours). Total is the exact number for the whole range. \"anon\" means requests without a login (login page, update checks, bots).",
       "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
       "datasource": { "type": "loki", "uid": "loki" },
-      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "{{user}}", "expr": "sum by (user) (rate({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__auto])) * 60" }],
+      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "{{user}}", "expr": "sum by (user) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__auto]))" }],
       "fieldConfig": { "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 0, "stacking": { "mode": "normal" } } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["mean", "max"], "sortBy": "Mean", "sortDesc": true }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["sum", "max"], "sortBy": "Total", "sortDesc": true }, "tooltip": { "mode": "multi", "sort": "desc" } }
     },
     {
-      "id": 13, "type": "timeseries", "title": "Answers per minute, by status", "description": "2xx is fine. 4xx is a client mistake (wrong password, missing login). 5xx is a server error.",
+      "id": 13, "type": "timeseries", "interval": "1m", "title": "Answers by status", "description": "Each bar is the number of answers in one time step (1 minute for ranges up to a few hours). Total is the exact number for the whole range. 2xx is fine. 4xx is a client mistake (wrong password, missing login). 5xx is a server error.",
       "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
       "datasource": { "type": "loki", "uid": "loki" },
-      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "{{status}}", "expr": "sum by (status) (rate({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__auto])) * 60" }],
+      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "{{status}}", "expr": "sum by (status) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__auto]))" }],
       "fieldConfig": {
         "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 0, "stacking": { "mode": "normal" } } },
         "overrides": [
@@ -154,7 +154,7 @@
       "transformations": [{ "id": "labelsToFields", "options": { "mode": "columns" } }, { "id": "merge", "options": {} }, { "id": "sortBy", "options": { "sort": [{ "field": "Value #A", "desc": true }] } }]
     },
     {
-      "id": 30, "type": "timeseries", "title": "How full the workers are", "description": "The most requests running at the same time inside one worker process. A worker has 8 threads. When a line stays at 8, that worker is full and new requests wait.",
+      "id": 30, "type": "timeseries", "interval": "1m", "title": "How full the workers are", "description": "The most requests running at the same time inside one worker process. A worker has 8 threads. When a line stays at 8, that worker is full and new requests wait.",
       "gridPos": { "x": 0, "y": 28, "w": 12, "h": 8 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
@@ -165,7 +165,7 @@
       "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
     },
     {
-      "id": 31, "type": "timeseries", "title": "Share of the time spent in SQL", "description": "Database time divided by total response time. High means the database is the slow part. Low means Python code or file reading is.",
+      "id": 31, "type": "timeseries", "interval": "1m", "title": "Share of the time spent in SQL", "description": "Database time divided by total response time. High means the database is the slow part. Low means Python code or file reading is.",
       "gridPos": { "x": 12, "y": 28, "w": 12, "h": 8 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "SQL share", "expr": "sum(sum_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap sql_ms | __error__=\"\" [$__auto])) / sum(sum_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__auto]))" }],

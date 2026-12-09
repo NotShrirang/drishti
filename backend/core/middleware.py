@@ -121,7 +121,8 @@ def _client_of(request):
     agent = request.headers.get('User-Agent', '')
     if agent.startswith('drishti-desktop'):
         return 'desktop'
-    if agent.startswith('drishti-mobile'):
+    # The mobile app loads images with Flutter's own HTTP client, which sends "Dart/...".
+    if agent.startswith('drishti-mobile') or agent.startswith('Dart/'):
         return 'mobile'
     if 'Mozilla' in agent:
         return 'web'

@@ -38,7 +38,7 @@
   },
   "panels": [
     {
-      "id": 1, "type": "timeseries", "title": "Slow requests and server errors per minute", "description": "Slow means the answer took 1 second or more. Server error means a 5xx status.",
+      "id": 1, "type": "timeseries", "interval": "1m", "title": "Slow requests and server errors per minute", "description": "Slow means the answer took 1 second or more. Server error means a 5xx status.",
       "gridPos": { "x": 0, "y": 0, "w": 24, "h": 7 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
