@@ -11,7 +11,12 @@ use crate::models::*;
 
 impl App {
     fn handle_annotate_keys(&mut self, ctx: &egui::Context) {
-        if self.ann.popup.is_some() || self.ann.confirm_clear || self.relogin.is_some() || ctx.wants_keyboard_input() {
+        if self.ann.popup.is_some() || self.ann.confirm_clear || self.ann.flag_dialog.is_some() || self.relogin.is_some() || ctx.wants_keyboard_input() {
+            return;
+        }
+        // Admins: Ctrl+E = Verify & Next, like the webapp.
+        if self.is_admin() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::E)) && !self.ann.canvas.is_busy() {
+            self.verify_and_next(ctx);
             return;
         }
         // egui turns Ctrl+C / Ctrl+V into Copy / Paste events, not key presses.
@@ -113,6 +118,7 @@ impl App {
 
         self.ui_status_bar(ctx);
         self.ui_right_panel(ctx, &classes);
+        self.ui_problem_banner(ctx);
 
         // ---------- canvas ----------
         let mut events = Vec::new();
@@ -130,7 +136,7 @@ impl App {
                 });
                 return;
             }
-            let interactive = self.ann.popup.is_none() && !self.ann.confirm_clear && self.relogin.is_none();
+            let interactive = self.ann.popup.is_none() && !self.ann.confirm_clear && self.ann.flag_dialog.is_none() && self.relogin.is_none();
             let color_of = |a: &Annotation| parse_color(&a.class_color, a.class_id);
             let ann = &mut self.ann;
             events = ann.canvas.show(
@@ -166,7 +172,13 @@ impl App {
                     self.ann.popup = Some(ClassPopup::new(PopupTarget::Edit(i), pre));
                 }
                 CanvasEvent::BeginEdit => self.push_undo(),
-                CanvasEvent::Modified => self.mark_changed(ctx),
+                CanvasEvent::Modified => {
+                    // A moved or resized box is a new judgement. Its old QA result no longer applies.
+                    if let Some(b) = self.ann.canvas.selected.and_then(|i| self.ann.boxes.get_mut(i)) {
+                        b.quality_status.clear();
+                    }
+                    self.mark_changed(ctx);
+                }
             }
         }
 
@@ -218,6 +230,108 @@ impl App {
                 self.ann.confirm_clear = false;
             }
         }
+
+        self.ui_flag_dialog(ctx);
+    }
+
+    /// Admins: "Flag as wrong" with a reason. The annotator sees the reason on the image.
+    fn ui_flag_dialog(&mut self, ctx: &egui::Context) {
+        let Some(reason) = self.ann.flag_dialog.as_mut() else { return };
+        const QUICK: [&str; 5] = ["Missing boxes", "Wrong class", "Boxes not tight", "Extra boxes on nothing", "Duplicate boxes"];
+        let (mut go, mut close) = (false, false);
+        egui::Modal::new(egui::Id::new("flag_dialog")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("🚩 Flag as wrong");
+            ui.label("Tell the annotator what to fix. They see this text on the image.");
+            ui.add_space(4.0);
+            let mut picked = false;
+            ui.horizontal_wrapped(|ui| {
+                for q in QUICK {
+                    if ui.small_button(q).clicked() {
+                        if !reason.trim().is_empty() {
+                            reason.push_str(", ");
+                        }
+                        reason.push_str(q);
+                        picked = true;
+                    }
+                }
+            });
+            let mut out = egui::TextEdit::multiline(reason).hint_text("For example: two cars on the left have no box").desired_rows(3).desired_width(f32::INFINITY).show(ui);
+            // Focus the box when the dialog opens, and after a quick reason, with the cursor at the end.
+            let first = ui.ctx().memory_mut(|m| {
+                let id = egui::Id::new("flag_dialog_open");
+                let seen = m.data.get_temp::<bool>(id).unwrap_or(false);
+                m.data.insert_temp(id, true);
+                !seen
+            });
+            if first || picked {
+                out.response.request_focus();
+                let end = egui::text::CCursor::new(reason.chars().count());
+                out.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                out.state.store(ui.ctx(), out.response.id);
+            }
+            ui.horizontal(|ui| {
+                let ok = !reason.trim().is_empty();
+                go = ui.add_enabled(ok, egui::Button::new(RichText::new("🚩 Flag").color(RED).strong())).clicked();
+                close = ui.button("Cancel").clicked();
+            });
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                close = true;
+            }
+        });
+        if go || close {
+            ctx.memory_mut(|m| m.data.remove::<bool>(egui::Id::new("flag_dialog_open")));
+        }
+        if go {
+            let text = reason.trim().to_string();
+            self.ann.flag_dialog = None;
+            self.flag(ctx, text);
+        } else if close {
+            self.ann.flag_dialog = None;
+        }
+    }
+
+    /// Bar over the image that says what is wrong with it: the reviewer's flag, and boxes the
+    /// quality check did not like. This is what annotators look at to fix their work.
+    fn ui_problem_banner(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.ann.detail.as_ref() else { return };
+        let flagged = d.verification_status == "flagged";
+        let mut kinds: Vec<(&str, usize)> = vec![];
+        for b in self.ann.boxes.iter().filter(|b| b.has_quality_issue()) {
+            match kinds.iter_mut().find(|(k, _)| *k == b.quality_status) {
+                Some((_, n)) => *n += 1,
+                None => kinds.push((b.quality_status.as_str(), 1)),
+            }
+        }
+        if !flagged && kinds.is_empty() {
+            return;
+        }
+        let reason = d.flag_reason.clone().filter(|s| !s.trim().is_empty());
+        let by = d.flagged_by_name.clone().unwrap_or_else(|| "a reviewer".into());
+        let admin = self.is_admin();
+        let kinds: Vec<(String, usize)> = kinds.into_iter().map(|(k, n)| (k.to_string(), n)).collect();
+        let fill = if flagged { Color32::from_rgb(0x4a, 0x1c, 0x1c) } else { Color32::from_rgb(0x45, 0x32, 0x0c) };
+        egui::TopBottomPanel::top("problem_banner").frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(10, 6))).show(ctx, |ui| {
+            if flagged {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("🚩 Flagged as wrong by {by}:")).color(RED).strong().size(15.0));
+                    ui.label(RichText::new(reason.as_deref().unwrap_or("(no reason given)")).color(Color32::WHITE).strong().size(15.0));
+                });
+                if !admin {
+                    ui.label(RichText::new("Fix the boxes, then click \"✔ Mark as Rectified\" on the right.").color(Color32::from_gray(0xdd)));
+                }
+            }
+            if !kinds.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    let n: usize = kinds.iter().map(|(_, n)| n).sum();
+                    ui.label(RichText::new(format!("⚠ {n} box{} failed the quality check:", if n == 1 { "" } else { "es" })).color(AMBER).strong());
+                    for (k, c) in &kinds {
+                        ui.label(RichText::new(format!("{c} {}", qa_text(k))).color(super::review::qa_color(k)).strong()).on_hover_text(qa_hint(k));
+                    }
+                    ui.label(RichText::new("They have a ⚠ tag on the image. Click one in the box list to see what to check.").color(Color32::from_gray(0xdd)));
+                });
+            }
+        });
     }
 
     fn ui_right_panel(&mut self, ctx: &egui::Context, classes: &[ClassLabel]) {
@@ -228,7 +342,11 @@ impl App {
             .frame(egui::Frame::new().fill(BG).inner_margin(8.0))
             .show(ctx, |ui| {
                 // ---------- file controls ----------
-                if full_button(ui, "◀ Back to image list", true).clicked() {
+                let back = match self.list.as_ref().and_then(|l| l.custom.clone()) {
+                    Some(t) => format!("◀ Back to {t}"),
+                    None => "◀ Back to image list".into(),
+                };
+                if full_button(ui, back, true).clicked() {
                     self.leave_annotate();
                     return;
                 }
@@ -276,11 +394,39 @@ impl App {
                             line.push_str(&format!("  ·  by {by}"));
                         }
                         ui.label(RichText::new(line).color(status_color(&d.status, "")).small());
+                        if self.is_admin() {
+                            let who = d.assigned_to_name.as_deref().unwrap_or("nobody");
+                            ui.label(RichText::new(format!("Assigned to {who}")).color(MUTED).small());
+                        }
                         if d.verification_status == "verified" {
                             ui.label(RichText::new(format!("✔ Verified by {}", d.verified_by_name.as_deref().unwrap_or("admin"))).color(VIOLET).small());
                         }
                     }
                 });
+
+                // ---------- review (admins) ----------
+                if self.is_admin() {
+                    let ok = self.ann.detail.is_some() && !self.ann.loading;
+                    let verified = self.ann.detail.as_ref().map(|d| d.verification_status == "verified").unwrap_or(false);
+                    ui.add_space(2.0);
+                    egui::Frame::new().fill(BG_DARK).stroke(egui::Stroke::new(1.0, BORDER)).inner_margin(6.0).corner_radius(3.0).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Review").strong());
+                        ui.columns(2, |c| {
+                            let v = egui::Button::new(RichText::new("✔ Verify").color(EMERALD).strong());
+                            if c[0].add_enabled(ok && !verified, v.min_size(egui::vec2(c[0].available_width(), 28.0))).on_hover_text("The boxes are correct").clicked() {
+                                self.verify(ctx);
+                            }
+                            let f = egui::Button::new(RichText::new("🚩 Flag…").color(RED).strong());
+                            if c[1].add_enabled(ok, f.min_size(egui::vec2(c[1].available_width(), 28.0))).on_hover_text("The boxes are wrong. You give a reason the annotator will see.").clicked() {
+                                self.ann.flag_dialog = Some(String::new());
+                            }
+                        });
+                        if full_button(ui, RichText::new("✔ Verify & Next (Ctrl+E)").color(EMERALD), ok).on_hover_text("Verify, then open the next annotated image that is not verified yet").clicked() {
+                            self.verify_and_next(ctx);
+                        }
+                    });
+                }
 
                 // ---------- flagged ----------
                 let flagged = self.ann.detail.as_ref().filter(|d| d.verification_status == "flagged").map(|d| (d.flag_reason.clone().unwrap_or_default(), d.flagged_by_name.clone().unwrap_or_default()));
@@ -331,12 +477,16 @@ impl App {
                     egui::ScrollArea::vertical().id_salt("box_list").max_height(list_h).min_scrolled_height(list_h).auto_shrink([false, false]).show_rows(ui, 20.0, visible_idx.len(), |ui, range| {
                         for &i in &visible_idx[range] {
                             let a = &self.ann.boxes[i];
-                            let text = if a.has_quality_issue() {
-                                RichText::new(format!("{}. {}   ⚠ {}", i + 1, a.class_name, a.quality_status.replace('_', " ")))
+                            let issue = a.has_quality_issue();
+                            let text = if issue {
+                                RichText::new(format!("{}. {}   ⚠ {}", i + 1, a.class_name, qa_text(&a.quality_status))).color(super::review::qa_color(&a.quality_status))
                             } else {
                                 RichText::new(format!("{}. {}", i + 1, a.class_name))
                             };
-                            let r = list_row(ui, self.ann.canvas.selected == Some(i), Some(parse_color(&a.class_color, a.class_id)), text, 20.0);
+                            let mut r = list_row(ui, self.ann.canvas.selected == Some(i), Some(parse_color(&a.class_color, a.class_id)), text, 20.0);
+                            if issue {
+                                r = r.on_hover_text(qa_hint(&a.quality_status));
+                            }
                             if r.clicked() {
                                 self.ann.canvas.selected = Some(i);
                             }
@@ -347,6 +497,10 @@ impl App {
                         }
                     });
                 });
+                // What to check on the selected box, when the quality check flagged it.
+                if let Some(a) = self.ann.canvas.selected.and_then(|i| self.ann.boxes.get(i)).filter(|a| a.has_quality_issue()) {
+                    ui.label(RichText::new(format!("⚠ {}", qa_hint(&a.quality_status))).color(super::review::qa_color(&a.quality_status)).small());
+                }
                 if full_button(ui, "Delete Box (Del)", self.ann.canvas.selected.is_some()).clicked() {
                     self.delete_selected(ctx);
                 }

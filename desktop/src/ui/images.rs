@@ -6,7 +6,7 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::*;
-use crate::app::{App, Screen};
+use crate::app::{App, BatchTab, Screen};
 use crate::models::*;
 use crate::store::PAGE_SIZE;
 
@@ -88,30 +88,90 @@ impl App {
         let mut open: Option<usize> = None;
         let mut refresh = false;
         let mut continue_clicked = false;
+        let mut new_tab: Option<BatchTab> = None;
+        let admin = self.is_admin();
 
         let total_pages = l.data.as_ref().map(|d| ((d.total_count + PAGE_SIZE - 1) / PAGE_SIZE).max(1)).unwrap_or(1);
         let has_next = l.data.as_ref().map(|d| d.has_next).unwrap_or(false);
 
         egui::TopBottomPanel::top("images_top").frame(egui::Frame::new().fill(BG_DARK).inner_margin(8.0)).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("◀ My Work").clicked() {
+                if ui.button(if admin { "◀ Batches" } else { "◀ My Work" }).clicked() {
                     back = true;
                 }
                 ui.separator();
                 ui.label(RichText::new(&l.batch.name).size(16.0).strong());
                 ui.label(RichText::new(format!("{}/{} done", l.completed, l.total)).color(MUTED));
                 ui.separator();
-                if ui.add_enabled(!l.loading, egui::Button::new("⟳ Refresh")).clicked() {
+                let busy = match l.tab {
+                    BatchTab::Images => l.loading,
+                    BatchTab::Stats => l.review.stats_loading,
+                    BatchTab::Issues => l.review.issues_loading,
+                    BatchTab::Flagged => l.review.flagged_loading,
+                };
+                if ui.add_enabled(!busy, egui::Button::new("⟳ Refresh")).clicked() {
                     refresh = true;
                 }
-                if ui.button("▶ Continue").on_hover_text("Open the first image on this page that is not done yet").clicked() {
+                if l.tab == BatchTab::Images && ui.button("▶ Continue").on_hover_text("Open the first image on this page that is not done yet").clicked() {
                     continue_clicked = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.connection_badge(ui);
                 });
             });
+            ui.add_space(4.0);
+            // ---------- tabs ----------
+            ui.horizontal(|ui| {
+                let flagged_n = match &l.review.flagged {
+                    Some(Ok(v)) => Some(v.iter().filter(|i| i.verification_status == "flagged").count()),
+                    _ => None,
+                };
+                // Red text when there is something to fix.
+                let alert = flagged_n.unwrap_or(0) > 0;
+                let mut tab = |ui: &mut egui::Ui, t: BatchTab, text: String, tip: &str| {
+                    let on = l.tab == t;
+                    let rt = if on {
+                        RichText::new(text).strong().color(Color32::WHITE)
+                    } else if t == BatchTab::Flagged && alert {
+                        RichText::new(text).strong().color(RED)
+                    } else {
+                        RichText::new(text)
+                    };
+                    let b = egui::Button::new(rt).fill(if on { SELECTION } else { BUTTON });
+                    if ui.add(b).on_hover_text(tip).clicked() {
+                        new_tab = Some(t);
+                    }
+                };
+                tab(ui, BatchTab::Images, "🖼 Images".into(), "All images of this batch");
+                if admin {
+                    tab(ui, BatchTab::Stats, "📊 Stats".into(), "Progress, speed and QA error rate of each annotator");
+                    let qa = if l.batch.qa_issues > 0 { format!("⚠ QA Issues ({})", l.batch.qa_issues) } else { "⚠ QA Issues".into() };
+                    tab(ui, BatchTab::Issues, qa, "Boxes the quality check marked as blurry, pixelated or too small");
+                    let f = flagged_n.map(|n| format!("🚩 Flagged ({n})")).unwrap_or_else(|| "🚩 Flagged".into());
+                    tab(ui, BatchTab::Flagged, f, "Images you or other admins flagged, and images the annotator fixed");
+                } else {
+                    let f = flagged_n.map(|n| format!("🚩 Needs fixing ({n})")).unwrap_or_else(|| "🚩 Needs fixing".into());
+                    tab(ui, BatchTab::Flagged, f, "Images a reviewer marked as wrong. Fix them, then click \"Mark as Rectified\".");
+                }
+            });
         });
+
+        if let Some(t) = new_tab {
+            self.set_tab(t);
+        }
+        if self.list.as_ref().map(|l| l.tab != BatchTab::Images).unwrap_or(false) {
+            if back {
+                self.list = None;
+                self.screen = Screen::Work;
+                self.refresh_work();
+                return;
+            }
+            if refresh {
+                self.refresh_tab();
+            }
+            self.ui_review_tab(ctx);
+            return;
+        }
 
         // ---------- filter bar ----------
         let now = App::now(ctx);
@@ -143,6 +203,37 @@ impl App {
                     set(&|n| n.quality = v.clone());
                 }
                 ui.add_space(6.0);
+
+                // Admins: whose work. The names come from the batch stats.
+                if admin {
+                    let people: Vec<(i64, String)> = match &l.review.stats {
+                        Some(Ok((s, _))) => s.annotator_progress.iter().map(|a| (a.id, a.username.clone())).collect(),
+                        _ => vec![],
+                    };
+                    let on = q.assigned_to.is_some();
+                    ui.label(if on { RichText::new("Annotator").color(BLUE_INFO).strong() } else { RichText::new("Annotator") });
+                    let text = match q.assigned_to {
+                        None => "Anyone".to_string(),
+                        Some(id) => people.iter().find(|(p, _)| *p == id).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("user {id}")),
+                    };
+                    egui::ComboBox::from_id_salt("f_annotator").selected_text(text).width(130.0).show_ui(ui, |ui| {
+                        if ui.selectable_label(q.assigned_to.is_none(), "Anyone").clicked() {
+                            set(&|n| n.assigned_to = None);
+                        }
+                        if people.is_empty() {
+                            ui.label(RichText::new(if l.review.stats_loading { "Loading names..." } else { "No one is assigned yet" }).color(MUTED));
+                        }
+                        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                            for (id, name) in &people {
+                                if ui.selectable_label(q.assigned_to == Some(*id), name).clicked() {
+                                    let id = *id;
+                                    set(&|n| n.assigned_to = Some(id));
+                                }
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                }
 
                 // Classes: pick any number. An image matches if it has a box of any picked class.
                 let on = !q.classes.is_empty();

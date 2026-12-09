@@ -17,7 +17,7 @@ impl App {
                             ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(72.0, 72.0)).corner_radius(10));
                         }
                         ui.label(RichText::new("Drishti").size(26.0).strong());
-                        ui.label(RichText::new("Annotator login").color(MUTED));
+                        ui.label(RichText::new("Log in to annotate or review").color(MUTED));
                     });
                     ui.add_space(16.0);
                     ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {

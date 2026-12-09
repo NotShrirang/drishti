@@ -1,9 +1,28 @@
-# Drishti Desktop (annotator app)
+# Drishti Desktop (annotator and review app)
 
-A small native app for data annotators, for Linux and Windows 10/11. It has the same layout and controls as the old PyQt Drishti tool, but it works on the Drishti webapp backend instead of local folders.
+A small native app for data annotators and reviewers, for Linux and Windows 10/11. It has the same layout and controls as the old PyQt Drishti tool, but it works on the Drishti webapp backend instead of local folders.
 
-- Annotator view only: log in, see assigned work, annotate, log out.
-- No uploads, batch creation or class editing. Admins do that in the webapp.
+- Annotators: see assigned work, annotate, and fix what reviewers flagged.
+- Admins (data admin, ML engineer, super admin): review work. See below.
+- No uploads, batch creation, class editing or image assignment. Admins do that in the webapp.
+
+## What annotators see about mistakes
+
+1. **Needs fixing tab** in each batch. It lists their images a reviewer flagged, with the reason.
+2. **A red bar over the image** with the flag reason and who flagged it. After fixing, they click "Mark as Rectified".
+3. **Quality check problems on the boxes.** Boxes the quality check found blurry, pixelated or too small get a dashed outline and a "⚠ blurry" tag. Clicking the box in the list says what to check. Moving or resizing the box clears the tag.
+
+## Review (admins)
+
+1. **Batches** instead of My Work: every batch with progress, verified count and QA issues.
+2. **Tabs in a batch**, like the webapp:
+   - **Images**: all filters, plus an Annotator filter.
+   - **Stats**: image and box counts, the "Annotator QA performance" table (issues and error rate per person, worst first), progress and speed per annotator, and class counts. "Show" on a row opens that person's images with issues. "Check quality" runs the webapp's blur, pixelation and size checks on the whole batch, with progress and Stop.
+   - **QA Issues**: boxes with problems. Filter by kind, and by open or marked okay. "Mark okay" (with a note) and "Reopen".
+   - **Flagged**: flagged and rectified images.
+3. **In the annotate screen**: Verify, Verify & Next (Ctrl+E), and Flag with a reason. Verify and Flag are saved on the PC first, like annotations, so they also work offline.
+
+Smart assign and reassign are not in the app. Use the webapp for those.
 - Works offline. Changes are saved on the PC first and sent to the server when it is reachable.
 - Built for slow PCs: about 8 MB, about 150 MB of RAM, and 0% CPU when idle.
 

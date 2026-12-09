@@ -188,6 +188,14 @@ impl Store {
         read_json(&self.root.join("my_work.json"))
     }
 
+    // ----- all batches (admins) -----
+    pub fn save_batches(&self, b: &[BatchSummary]) {
+        write_json(&self.root.join("batches.json"), &b);
+    }
+    pub fn load_batches(&self) -> Option<Vec<BatchSummary>> {
+        read_json(&self.root.join("batches.json"))
+    }
+
     // ----- batch detail -----
     pub fn save_batch(&self, b: &BatchDetail) {
         write_json(&self.root.join("batches").join(format!("{}.json", b.id)), b);
@@ -290,6 +298,21 @@ pub enum OutboxKind {
     Save { boxes: Vec<SaveBox>, status: String, time_spent: f64 },
     SetStatus { status: String },
     Rectify,
+    /// Admin review. Saved like the rest, so review also works offline.
+    Verify,
+    Flag { reason: String },
+}
+
+impl OutboxKind {
+    pub fn describe(&self) -> String {
+        match self {
+            OutboxKind::Save { boxes, .. } => format!("Save {} boxes", boxes.len()),
+            OutboxKind::SetStatus { status } => format!("Status {status}"),
+            OutboxKind::Rectify => "Rectify".into(),
+            OutboxKind::Verify => "Verify".into(),
+            OutboxKind::Flag { reason } => format!("Flag: {reason}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -397,6 +420,25 @@ impl Outbox {
         let rev = self.bump();
         self.items.push(OutboxItem { image_id, batch_id, kind: OutboxKind::Rectify, created_at: now_secs(), rev });
         self.persist();
+    }
+
+    /// Verify or flag. The latest review decision replaces an unsent one for the same image.
+    /// Saves stay in front of it, so the server gets the fixed boxes before the verdict.
+    pub fn push_review(&mut self, image_id: i64, batch_id: i64, kind: OutboxKind) {
+        debug_assert!(matches!(kind, OutboxKind::Verify | OutboxKind::Flag { .. }));
+        self.items.retain(|i| !(i.image_id == image_id && matches!(i.kind, OutboxKind::Verify | OutboxKind::Flag { .. })));
+        let rev = self.bump();
+        self.items.push(OutboxItem { image_id, batch_id, kind, created_at: now_secs(), rev });
+        self.persist();
+    }
+
+    /// Unsent verify or flag for an image.
+    pub fn pending_review(&self, image_id: i64) -> Option<OutboxKind> {
+        self.items
+            .iter()
+            .rev()
+            .find(|i| i.image_id == image_id && matches!(i.kind, OutboxKind::Verify | OutboxKind::Flag { .. }))
+            .map(|i| i.kind.clone())
     }
 
     pub fn front(&self) -> Option<OutboxItem> {

@@ -12,7 +12,7 @@ use crate::store::*;
 use crate::ui::canvas::Canvas;
 use crate::ui::class_popup::ClassPopup;
 use crate::update::{self, Updater};
-use crate::worker::{self, Job, Msg, Shared};
+use crate::worker::{self, Job, Msg, ReviewCall, ReviewData, Shared};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
@@ -31,9 +31,15 @@ pub struct LoginState {
     pub error: Option<String>,
 }
 
+/// (done, total, issues found, finished, error) of a "Check quality" run.
+pub type ValidateProgress = (usize, usize, usize, bool, Option<String>);
+
 #[derive(Default)]
 pub struct WorkState {
     pub data: Option<MyWork>,
+    /// Admins: every batch, instead of My Work.
+    pub batches: Option<Vec<BatchSummary>>,
+    pub validate: HashMap<i64, ValidateProgress>,
     pub from_cache: bool,
     pub loading: bool,
     pub error: Option<String>,
@@ -62,6 +68,56 @@ pub struct ListState {
     /// Batch level counts for the progress bar (from my_work).
     pub total: i64,
     pub completed: i64,
+    pub tab: BatchTab,
+    pub review: ReviewState,
+    /// Set while annotating a list that came from the Flagged or QA Issues tab instead of
+    /// the image table. Holds the tab name, for the "Back" button.
+    pub custom: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BatchTab {
+    Images,
+    Stats,
+    Issues,
+    Flagged,
+}
+
+pub type StatsData = (BatchStats, Result<Vec<AnnotatorQa>, String>);
+
+/// Data of the review tabs. Loaded from the server when a tab opens.
+pub struct ReviewState {
+    pub stats: Option<Result<StatsData, String>>,
+    pub stats_loading: bool,
+    pub flagged: Option<Result<Vec<ImageListItem>, String>>,
+    pub flagged_loading: bool,
+    pub issues: Option<Result<Vec<QualityIssue>, String>>,
+    pub issues_loading: bool,
+    /// QA Issues filters: kind (None = all), and "false" / "true" / "all" for suppressed.
+    pub issue_status: Option<String>,
+    pub issue_suppressed: String,
+    /// Suppress dialog: annotation id and the note being typed.
+    pub suppress_dialog: Option<(i64, String)>,
+    pub suppress_busy: HashSet<i64>,
+    pub confirm_validate: bool,
+}
+
+impl Default for ReviewState {
+    fn default() -> Self {
+        Self {
+            stats: None,
+            stats_loading: false,
+            flagged: None,
+            flagged_loading: false,
+            issues: None,
+            issues_loading: false,
+            issue_status: None,
+            issue_suppressed: "false".into(),
+            suppress_dialog: None,
+            suppress_busy: HashSet::new(),
+            confirm_validate: false,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -107,6 +163,8 @@ pub struct AnnotateState {
     pub active_secs: f64,
     pub last_activity: Option<Instant>,
     pub autosave_at: Option<f64>,
+    /// Flag dialog (admins): the reason being typed.
+    pub flag_dialog: Option<String>,
 }
 
 impl Default for AnnotateState {
@@ -140,6 +198,7 @@ impl Default for AnnotateState {
             active_secs: 0.0,
             last_activity: None,
             autosave_at: None,
+            flag_dialog: None,
         }
     }
 }
@@ -290,11 +349,91 @@ impl App {
     // Requests
     // -----------------------------------------------------------------------
 
+    /// Admins review work: all batches, review tabs, verify and flag.
+    pub fn is_admin(&self) -> bool {
+        self.session.as_ref().map(|s| s.user.is_admin()).unwrap_or(false)
+    }
+
     pub fn refresh_work(&mut self) {
+        let admin = self.is_admin();
         if let Some(b) = &self.backend {
             self.work.loading = true;
-            b.submit(Job::MyWork, true);
+            b.submit(if admin { Job::Batches } else { Job::MyWork }, true);
         }
+    }
+
+    pub fn open_admin_batch(&mut self, b: &BatchSummary) {
+        let mb = MyWorkBatch {
+            batch: b.clone(),
+            total: b.total_images,
+            completed: b.annotated_images,
+            pending: (b.total_images - b.annotated_images).max(0),
+        };
+        self.open_batch(&mb);
+        // The Annotator filter needs the names of the people in this batch.
+        if self.is_online() {
+            self.request_review(ReviewCall::Stats);
+        }
+    }
+
+    /// Load the data of a review tab from the server.
+    pub fn request_review(&mut self, call: ReviewCall) {
+        let (Some(b), Some(l)) = (&self.backend, self.list.as_mut()) else { return };
+        let r = &mut l.review;
+        // Stats can take seconds on big batches. Don't ask twice at once.
+        if (matches!(call, ReviewCall::Stats) && r.stats_loading) || (matches!(call, ReviewCall::Flagged) && r.flagged_loading) {
+            return;
+        }
+        match &call {
+            ReviewCall::Stats => r.stats_loading = true,
+            ReviewCall::Flagged => r.flagged_loading = true,
+            ReviewCall::Issues { .. } => r.issues_loading = true,
+            ReviewCall::Suppress { annotation_id, .. } => {
+                r.suppress_busy.insert(*annotation_id);
+            }
+        }
+        b.submit(Job::Review { batch_id: l.batch.id, call }, true);
+    }
+
+    pub fn issues_call(&self) -> ReviewCall {
+        let r = self.list.as_ref().map(|l| &l.review);
+        ReviewCall::Issues {
+            status: r.and_then(|r| r.issue_status.clone()),
+            suppressed: r.map(|r| r.issue_suppressed.clone()).unwrap_or_else(|| "false".into()),
+        }
+    }
+
+    /// Reload whatever the open tab shows.
+    pub fn refresh_tab(&mut self) {
+        let Some(tab) = self.list.as_ref().map(|l| l.tab) else { return };
+        match tab {
+            BatchTab::Images => self.request_page(),
+            BatchTab::Stats => self.request_review(ReviewCall::Stats),
+            BatchTab::Issues => self.request_review(self.issues_call()),
+            BatchTab::Flagged => self.request_review(ReviewCall::Flagged),
+        }
+    }
+
+    pub fn set_tab(&mut self, tab: BatchTab) {
+        let Some(l) = self.list.as_mut() else { return };
+        if l.tab == tab {
+            return;
+        }
+        l.tab = tab;
+        self.refresh_tab();
+    }
+
+    /// Annotate a list from a review tab (flagged images, or images with QA issues).
+    /// It replaces the page in memory. Leaving the annotate screen loads the real page again.
+    pub fn open_review_list(&mut self, ctx: &egui::Context, items: Vec<ImageListItem>, index: usize, label: &str) {
+        let Some(l) = self.list.as_mut() else { return };
+        let n = items.len() as i64;
+        l.data = Some(ImagePage { results: items, total_count: n, page: 1, page_size: n, has_next: false, has_previous: false });
+        l.cached = vec![];
+        l.page = 1;
+        l.loading = false;
+        l.custom = Some(label.to_string());
+        self.enter_annotate(ctx, index);
     }
 
     pub fn open_batch(&mut self, mb: &MyWorkBatch) {
@@ -317,15 +456,25 @@ impl App {
             selected_row: None,
             total: mb.total,
             completed: mb.completed,
+            tab: BatchTab::Images,
+            review: ReviewState::default(),
+            custom: None,
         });
         b.submit(Job::Batch { batch_id: mb.batch.id }, true);
         self.request_page();
+        // Annotators see "Needs fixing (n)" on the tab, so load it now.
+        if self.is_online() {
+            self.request_review(ReviewCall::Flagged);
+        }
         self.ann = AnnotateState { clipboard: std::mem::take(&mut self.ann.clipboard), ..Default::default() };
         self.screen = Screen::Images;
     }
 
     pub fn request_page(&mut self) {
         let (Some(b), Some(l)) = (&self.backend, self.list.as_mut()) else { return };
+        if l.custom.is_some() {
+            return;
+        }
         l.loading = true;
         l.error = None;
         b.submit(Job::Page { batch_id: l.batch.id, query: l.query.clone(), page: l.page }, true);
@@ -360,6 +509,32 @@ impl App {
                     self.work.from_cache = from_cache;
                     self.work.offline_counts = offline_counts;
                 }
+                Msg::Batches { result, from_cache, offline_counts } => {
+                    self.work.loading = false;
+                    match result {
+                        Ok(b) => {
+                            self.work.batches = Some(b);
+                            self.work.error = None;
+                        }
+                        Err(e) => self.work.error = Some(e),
+                    }
+                    self.work.from_cache = from_cache;
+                    self.work.offline_counts = offline_counts;
+                }
+                Msg::Review { batch_id, call, result } => self.on_review(ctx, batch_id, call, result),
+                Msg::Validate { batch_id, done, total, issues, finished, error } => {
+                    if finished {
+                        match &error {
+                            Some(e) => self.toast(ctx, format!("Quality check ended: {e}. Checked {done} of {total} images, {issues} problem boxes found."), true),
+                            None => self.toast(ctx, format!("Quality check done: {total} images, {issues} problem boxes found."), false),
+                        }
+                        if self.list.as_ref().map(|l| l.batch.id == batch_id).unwrap_or(false) {
+                            self.refresh_tab();
+                        }
+                        self.refresh_work();
+                    }
+                    self.work.validate.insert(batch_id, (done, total, issues, finished, error));
+                }
                 Msg::Batch(d) => {
                     if let Some(l) = self.list.as_mut() {
                         if l.batch.id == d.id {
@@ -392,11 +567,24 @@ impl App {
                     // Update the list row with the server's view, unless the user has newer local edits.
                     let pending = self.backend.as_ref().map(|b| b.outbox.lock().unwrap().has_pending(image_id)).unwrap_or(false);
                     if let (Some(d), false) = (detail, pending) {
-                        if let Some(row) = self.list.as_mut().and_then(|l| l.data.as_mut()).and_then(|p| p.results.iter_mut().find(|r| r.id == image_id)) {
+                        self.update_row(image_id, |row| {
                             row.status = d.status.clone();
                             row.verification_status = d.verification_status.clone();
                             row.annotation_count = d.annotations.len() as i64;
                             row.annotated_by_name = d.annotated_by_name.clone();
+                            row.flag_reason = d.flag_reason.clone();
+                            row.flagged_by_name = d.flagged_by_name.clone();
+                        });
+                        // The open image: show who verified or flagged it, as the server says.
+                        if self.ann.image_id == Some(image_id) && !self.ann.dirty {
+                            if let Some(cur) = self.ann.detail.as_mut() {
+                                cur.status = d.status.clone();
+                                cur.verification_status = d.verification_status.clone();
+                                cur.verified_by_name = d.verified_by_name.clone();
+                                cur.flagged_by_name = d.flagged_by_name.clone();
+                                cur.flag_reason = d.flag_reason.clone();
+                                cur.rectified_by_name = d.rectified_by_name.clone();
+                            }
                         }
                     }
                 }
@@ -430,10 +618,6 @@ impl App {
             }
             return;
         }
-        if s.user.role != "data_annotator" {
-            // This app is the annotator view only. Admins use the webapp.
-            self.toast(ctx, format!("Logged in as {} ({}). This app shows annotator work only.", s.user.username, s.user.role), false);
-        }
         self.login.busy = false;
         self.login.password.clear();
         self.cfg.last_username = self.login.username.clone();
@@ -442,6 +626,135 @@ impl App {
         self.cfg.save();
         self.updater.check(&s.server);
         self.start_session(s, ctx);
+    }
+
+    fn on_review(&mut self, ctx: &egui::Context, batch_id: i64, call: ReviewCall, result: Result<ReviewData, String>) {
+        let cur_issues = self.issues_call();
+        let Some(l) = self.list.as_mut() else { return };
+        if l.batch.id != batch_id {
+            return;
+        }
+        let r = &mut l.review;
+        match call {
+            ReviewCall::Stats => {
+                r.stats_loading = false;
+                r.stats = Some(result.and_then(|d| match d {
+                    ReviewData::Stats(s, qa) => Ok((*s, qa)),
+                    _ => Err("unexpected reply".into()),
+                }));
+            }
+            ReviewCall::Flagged => {
+                r.flagged_loading = false;
+                r.flagged = Some(result.and_then(|d| match d {
+                    ReviewData::Flagged(v) => Ok(v),
+                    _ => Err("unexpected reply".into()),
+                }));
+            }
+            ref c @ ReviewCall::Issues { .. } => {
+                let same = matches!((c, &cur_issues), (ReviewCall::Issues { status: a, suppressed: b }, ReviewCall::Issues { status: x, suppressed: y }) if a == x && b == y);
+                if !same {
+                    return; // the filters changed meanwhile
+                }
+                r.issues_loading = false;
+                r.issues = Some(result.and_then(|d| match d {
+                    ReviewData::Issues(v) => Ok(v),
+                    _ => Err("unexpected reply".into()),
+                }));
+            }
+            ReviewCall::Suppress { annotation_id, suppress, .. } => {
+                r.suppress_busy.remove(&annotation_id);
+                match result {
+                    Ok(_) => {
+                        let hide = (suppress && r.issue_suppressed == "false") || (!suppress && r.issue_suppressed == "true");
+                        if let Some(Ok(list)) = r.issues.as_mut() {
+                            if hide {
+                                list.retain(|i| i.id != annotation_id);
+                            } else if let Some(i) = list.iter_mut().find(|i| i.id == annotation_id) {
+                                i.quality_issue_suppressed = suppress;
+                            }
+                        }
+                        self.toast(ctx, if suppress { "Issue marked as okay" } else { "Issue is open again" }, false);
+                    }
+                    Err(e) => self.toast(ctx, format!("Could not change the issue: {e}"), true),
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Review (admins)
+    // -----------------------------------------------------------------------
+
+    fn push_review(&mut self, kind: OutboxKind) -> Option<i64> {
+        let id = self.ann.image_id?;
+        if self.ann.loading || self.ann.detail.is_none() {
+            return None;
+        }
+        // Boxes first, so the verdict is about what is on screen.
+        self.save_current(true);
+        if let Some(b) = &self.backend {
+            b.outbox.lock().unwrap().push_review(id, self.batch_id(), kind.clone());
+            b.kick_sync();
+        }
+        if let Some(d) = self.ann.detail.as_mut() {
+            worker::apply_review(d, Some(&kind));
+            if matches!(kind, OutboxKind::Flag { .. }) {
+                d.flagged_by_name = self.session.as_ref().map(|s| s.user.username.clone());
+            } else {
+                d.verified_by_name = self.session.as_ref().map(|s| s.user.username.clone());
+            }
+        }
+        let was_done = self.page_items().iter().find(|r| r.id == id).map(|r| is_done(&r.status)).unwrap_or(true);
+        let verify = matches!(kind, OutboxKind::Verify);
+        let reason = match &kind {
+            OutboxKind::Flag { reason } => Some(reason.clone()),
+            _ => None,
+        };
+        let me = self.session.as_ref().map(|s| s.user.username.clone());
+        self.update_row(id, |r| {
+            if verify {
+                r.status = "verified".into();
+                r.verification_status = "verified".into();
+                r.flag_reason = None;
+                r.flagged_by_name = None;
+            } else {
+                r.verification_status = "flagged".into();
+                r.flag_reason = reason;
+                r.flagged_by_name = me;
+            }
+        });
+        if verify && !was_done {
+            if let Some(l) = self.list.as_mut() {
+                l.completed = (l.completed + 1).min(l.total);
+            }
+        }
+        Some(id)
+    }
+
+    pub fn verify(&mut self, ctx: &egui::Context) {
+        if self.push_review(OutboxKind::Verify).is_some() {
+            self.status(ctx, "✔ Verified");
+        }
+    }
+
+    /// Verify, then open the next image on this page that still needs review.
+    pub fn verify_and_next(&mut self, ctx: &egui::Context) {
+        if self.push_review(OutboxKind::Verify).is_none() {
+            return;
+        }
+        self.status(ctx, "✔ Verified");
+        let start = self.ann.index + 1;
+        let next = self.page_items().iter().enumerate().skip(start).find(|(_, i)| i.status == "annotated" && i.verification_status != "verified").map(|(n, _)| n);
+        match next {
+            Some(n) => self.open_index(ctx, n),
+            None => self.next_image(ctx),
+        }
+    }
+
+    pub fn flag(&mut self, ctx: &egui::Context, reason: String) {
+        if self.push_review(OutboxKind::Flag { reason }).is_some() {
+            self.status(ctx, "🚩 Flagged. The annotator will see your reason.");
+        }
     }
 
     /// "Restart to update": save, start the new version, close this window. The new copy
@@ -457,7 +770,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn on_page(&mut self, ctx: &egui::Context, batch_id: i64, query: ImageQuery, page: i64, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool>) {
         let Some(l) = self.list.as_mut() else { return };
-        if l.batch.id != batch_id || l.query != query || l.page != page {
+        if l.batch.id != batch_id || l.query != query || l.page != page || l.custom.is_some() {
             return; // stale
         }
         l.loading = false;
@@ -623,7 +936,8 @@ impl App {
         }
         // Same as the webapp: opening an untouched image marks it "being annotated".
         let mut d = d;
-        if d.status == "inferred" {
+        // Only for annotators. An admin looking at an image is not working on it.
+        if d.status == "inferred" && !self.is_admin() {
             if let Some(b) = &self.backend {
                 b.outbox.lock().unwrap().push_status(d.id, self.batch_id(), "being_annotated");
                 b.kick_sync();
@@ -702,6 +1016,7 @@ impl App {
 
     pub fn make_annotation(c: &ClassLabel, r: egui::Rect) -> Annotation {
         Annotation {
+            id: None,
             class_label: c.id,
             class_id: c.class_id,
             class_name: c.name.clone(),
@@ -711,6 +1026,7 @@ impl App {
             width: r.width(),
             height: r.height(),
             quality_status: String::new(),
+            quality_issue_suppressed: false,
         }
     }
 
@@ -924,9 +1240,23 @@ impl App {
         self.ann.mem.clear();
         self.ann.image_id = None;
         self.ann.detail = None;
+        self.ann.flag_dialog = None;
         self.screen = Screen::Images;
+        if let Some(l) = self.list.as_mut() {
+            if l.custom.take().is_some() {
+                // The page in memory was the review list. Drop it so the table reloads.
+                l.data = None;
+                l.selected_row = None;
+            }
+        }
         // Statuses changed while annotating. Reload so the list (and any filter) is correct.
         self.request_page();
+        if self.list.as_ref().map(|l| l.tab != BatchTab::Images).unwrap_or(false) {
+            self.refresh_tab();
+        } else if self.is_online() {
+            // Keeps the "Needs fixing" count right.
+            self.request_review(ReviewCall::Flagged);
+        }
     }
 
     /// Runs every frame: auto-save timer, offline image retry, toast expiry.
