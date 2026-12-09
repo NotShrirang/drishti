@@ -74,7 +74,13 @@ services:
       POSTGRES_HOST_AUTH_METHOD: trust
     # The backend can keep up to 64 connections open (8 workers x 8 threads), and Celery and
     # R2 imports add more. The default limit of 100 is too close to that.
-    command: postgres -c max_connections=200
+    # pg_stat_statements keeps totals per SQL statement (calls, total and average time).
+    # The Grafana "Database" dashboard reads it (see monitoring/README.md).
+    command: >-
+      postgres
+      -c max_connections=200
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=top
     # 127.0.0.1 means only this machine can reach the port, not the whole network.
     # The other containers do not need it. They use the Docker network.
     ports:

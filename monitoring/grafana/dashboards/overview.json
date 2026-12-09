@@ -1,0 +1,205 @@
+{
+  "uid": "drishti-overview",
+  "title": "Drishti - Load overview",
+  "description": "How much load the backend gets, where it comes from, and how well it copes. Built from the JSON line the backend logs for every request.",
+  "tags": ["drishti"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    { "title": "Other Drishti dashboards", "type": "dashboards", "tags": ["drishti"], "asDropdown": true, "includeVars": false, "keepTime": true }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "client", "label": "Client", "type": "custom", "query": "desktop,web,mobile,other",
+        "includeAll": true, "allValue": ".*", "multi": false,
+        "current": { "text": "All", "value": "$__all" }
+      },
+      {
+        "name": "user", "label": "User (regex)", "type": "textbox", "query": ".*",
+        "current": { "text": ".*", "value": ".*" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Requests", "description": "Requests in the selected time range.",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "expr": "sum(count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__range]))" }],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "0", "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 2, "type": "stat", "title": "Requests per minute", "description": "Average over the selected time range.",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "expr": "sum(count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__range])) / ($__range_s / 60)" }],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 1, "noValue": "0", "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 3, "type": "stat", "title": "Active users (last 5 min)", "description": "Logged-in users with at least one request in the last 5 minutes before the end of the time range.",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "expr": "count(sum by (user) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | user!=\"anon\" | client=~\"$client\" | user=~\"$user\" [5m])))" }],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "0", "color": { "mode": "fixed", "fixedColor": "green" } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 4, "type": "stat", "title": "Normal request (p50)", "description": "p50: half of the requests are faster than this.",
+      "gridPos": { "x": 12, "y": 0, "w": 3, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "expr": "quantile_over_time(0.5, {container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__range]) by (job)" }],
+      "fieldConfig": { "defaults": { "unit": "ms", "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 300 }, { "color": "red", "value": 1000 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 5, "type": "stat", "title": "Slow request (p95)", "description": "p95: 95 of 100 requests are faster than this. This is what users feel as slow.",
+      "gridPos": { "x": 15, "y": 0, "w": 3, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "expr": "quantile_over_time(0.95, {container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__range]) by (job)" }],
+      "fieldConfig": { "defaults": { "unit": "ms", "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 500 }, { "color": "red", "value": 2000 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 6, "type": "stat", "title": "Server errors", "description": "Share of requests answered with a 5xx status.",
+      "gridPos": { "x": 18, "y": 0, "w": 3, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "expr": "(sum(count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | status >= 500 | client=~\"$client\" | user=~\"$user\" [$__range])) or vector(0)) / sum(count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__range]))" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 2, "noValue": "0%", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 0.01 }, { "color": "red", "value": 0.05 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 7, "type": "stat", "title": "Over 1 second", "description": "The list is in the dashboard \"Drishti - Slow requests and errors\".",
+      "gridPos": { "x": 21, "y": 0, "w": 3, "h": 4 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "expr": "sum(count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | ms >= 1000 | client=~\"$client\" | user=~\"$user\" [$__range])) or vector(0)" }],
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "0", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 1 }, { "color": "red", "value": 50 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "Load: requests per minute, by client", "description": "Which app sends the load: the desktop app, the web app, or the mobile app.",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "{{client}}", "expr": "sum by (client) (rate({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__auto])) * 60" }],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 0, "stacking": { "mode": "normal" } } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "Response time", "description": "p50 is the normal request. p95 is the slow one in 20. If p95 goes up while the load goes up, the server is getting full.",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "refId": "A", "queryType": "range", "legendFormat": "p50", "expr": "quantile_over_time(0.5, {container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__auto]) by (job)" },
+        { "refId": "B", "queryType": "range", "legendFormat": "p95", "expr": "quantile_over_time(0.95, {container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__auto]) by (job)" },
+        { "refId": "C", "queryType": "range", "legendFormat": "p99", "expr": "quantile_over_time(0.99, {container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__auto]) by (job)" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms", "min": 0, "custom": { "lineWidth": 2, "fillOpacity": 5, "showPoints": "never", "scaleDistribution": { "type": "log", "log": 10 } } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 12, "type": "timeseries", "title": "Load: requests per minute, by user", "description": "Who sends the load. \"anon\" means requests without a login (login page, update checks, bots).",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "{{user}}", "expr": "sum by (user) (rate({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__auto])) * 60" }],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 0, "stacking": { "mode": "normal" } } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["mean", "max"], "sortBy": "Mean", "sortDesc": true }, "tooltip": { "mode": "multi", "sort": "desc" } }
+    },
+    {
+      "id": 13, "type": "timeseries", "title": "Answers per minute, by status", "description": "2xx is fine. 4xx is a client mistake (wrong password, missing login). 5xx is a server error.",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "{{status}}", "expr": "sum by (status) (rate({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__auto])) * 60" }],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 0, "stacking": { "mode": "normal" } } },
+        "overrides": [
+          { "matcher": { "id": "byRegexp", "options": "^2.." }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }] },
+          { "matcher": { "id": "byRegexp", "options": "^3.." }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "blue" } }] },
+          { "matcher": { "id": "byRegexp", "options": "^4.." }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }] },
+          { "matcher": { "id": "byRegexp", "options": "^5.." }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }] }
+        ]
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
+    },
+    {
+      "id": 20, "type": "bargauge", "title": "Requests by user", "description": "Total in the selected time range.",
+      "gridPos": { "x": 0, "y": 20, "w": 8, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "legendFormat": "{{user}}", "expr": "topk(15, sum by (user) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__range])))" }],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": { "values": true, "calcs": [], "fields": "/^Value/" } },
+      "transformations": [{ "id": "labelsToFields", "options": { "mode": "columns" } }, { "id": "merge", "options": {} }, { "id": "sortBy", "options": { "sort": [{ "field": "Value #A", "desc": true }] } }]
+    },
+    {
+      "id": 21, "type": "bargauge", "title": "Server time used, by user", "description": "Sum of the response times. A user with few but heavy requests shows up here.",
+      "gridPos": { "x": 8, "y": 20, "w": 8, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "legendFormat": "{{user}}", "expr": "topk(15, sum by (user) (sum_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__range]))) / 1000" }],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0, "color": { "mode": "fixed", "fixedColor": "purple" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": { "values": true, "calcs": [], "fields": "/^Value/" } },
+      "transformations": [{ "id": "labelsToFields", "options": { "mode": "columns" } }, { "id": "merge", "options": {} }, { "id": "sortBy", "options": { "sort": [{ "field": "Value #A", "desc": true }] } }]
+    },
+    {
+      "id": 22, "type": "bargauge", "title": "Requests by IP address (top 10)", "description": "Useful to spot bots and scanners, because the site is on the public internet.",
+      "gridPos": { "x": 16, "y": 20, "w": 8, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "legendFormat": "{{ip}}", "expr": "topk(10, sum by (ip) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" [$__range])))" }],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "color": { "mode": "fixed", "fixedColor": "orange" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": { "values": true, "calcs": [], "fields": "/^Value/" } },
+      "transformations": [{ "id": "labelsToFields", "options": { "mode": "columns" } }, { "id": "merge", "options": {} }, { "id": "sortBy", "options": { "sort": [{ "field": "Value #A", "desc": true }] } }]
+    },
+    {
+      "id": 30, "type": "timeseries", "title": "How full the workers are", "description": "The most requests running at the same time inside one worker process. A worker has 8 threads. When a line stays at 8, that worker is full and new requests wait.",
+      "gridPos": { "x": 0, "y": 28, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "refId": "A", "queryType": "range", "legendFormat": "busiest worker", "expr": "max(max_over_time({container=\"drishti-backend\", kind=\"req\"} | json | unwrap in_flight | __error__=\"\" [$__auto]) by (pid))" },
+        { "refId": "B", "queryType": "range", "legendFormat": "average over workers", "expr": "avg(max_over_time({container=\"drishti-backend\", kind=\"req\"} | json | unwrap in_flight | __error__=\"\" [$__auto]) by (pid))" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "max": 9, "custom": { "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "thresholdsStyle": { "mode": "line" } }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 8 }] } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 31, "type": "timeseries", "title": "Share of the time spent in SQL", "description": "Database time divided by total response time. High means the database is the slow part. Low means Python code or file reading is.",
+      "gridPos": { "x": 12, "y": 28, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "range", "legendFormat": "SQL share", "expr": "sum(sum_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap sql_ms | __error__=\"\" [$__auto])) / sum(sum_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | unwrap ms | __error__=\"\" [$__auto]))" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "lineWidth": 2, "fillOpacity": 15, "showPoints": "never" }, "color": { "mode": "fixed", "fixedColor": "purple" } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 40, "type": "table", "title": "Endpoints: what takes the time", "description": "One row per endpoint. \"Total s\" is requests times average time, so it shows where the server spends most of its work. Click a column to sort.",
+      "gridPos": { "x": 0, "y": 36, "w": 24, "h": 12 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "refId": "A", "queryType": "instant", "expr": "sum by (endpoint) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.method}} {{.route}}\" [$__range]))" },
+        { "refId": "B", "queryType": "instant", "expr": "sum by (endpoint) (sum_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.method}} {{.route}}\" | unwrap ms | __error__=\"\" [$__range])) / 1000" },
+        { "refId": "C", "queryType": "instant", "expr": "avg_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.method}} {{.route}}\" | unwrap ms | __error__=\"\" [$__range]) by (endpoint)" },
+        { "refId": "D", "queryType": "instant", "expr": "quantile_over_time(0.95, {container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.method}} {{.route}}\" | unwrap ms | __error__=\"\" [$__range]) by (endpoint)" },
+        { "refId": "E", "queryType": "instant", "expr": "max_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.method}} {{.route}}\" | unwrap ms | __error__=\"\" [$__range]) by (endpoint)" },
+        { "refId": "F", "queryType": "instant", "expr": "avg_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.method}} {{.route}}\" | unwrap sql_n | __error__=\"\" [$__range]) by (endpoint)" },
+        { "refId": "G", "queryType": "instant", "expr": "avg_over_time({container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.method}} {{.route}}\" | unwrap sql_ms | __error__=\"\" [$__range]) by (endpoint)" }
+      ],
+      "transformations": [
+        { "id": "labelsToFields", "options": { "mode": "columns" } },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "endpoint": "Endpoint", "Value #A": "Requests", "Value #B": "Total s", "Value #C": "Avg ms", "Value #D": "p95 ms", "Value #E": "Max ms", "Value #F": "SQL per request", "Value #G": "Avg SQL ms" } } }
+      ],
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "auto" }, "decimals": 0 },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "Endpoint" }, "properties": [{ "id": "custom.minWidth", "value": 300 }] },
+          { "matcher": { "id": "byName", "options": "Total s" }, "properties": [{ "id": "decimals", "value": 1 }, { "id": "custom.cellOptions", "value": { "type": "gauge", "mode": "basic" } }, { "id": "color", "value": { "mode": "continuous-BlPu" } }] },
+          { "matcher": { "id": "byName", "options": "SQL per request" }, "properties": [{ "id": "decimals", "value": 1 }] },
+          { "matcher": { "id": "byName", "options": "p95 ms" }, "properties": [{ "id": "custom.cellOptions", "value": { "type": "color-text" } }, { "id": "thresholds", "value": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 500 }, { "color": "red", "value": 2000 }] } }] }
+        ]
+      },
+      "options": { "showHeader": true, "cellHeight": "sm", "sortBy": [{ "displayName": "Total s", "desc": true }] }
+    }
+  ]
+}

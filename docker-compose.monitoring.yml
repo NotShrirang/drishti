@@ -1,0 +1,114 @@
+# Monitoring for Drishti: Grafana dashboards on top of Loki (logs) and Prometheus (server
+# numbers). It is a separate stack, so the app runs fine without it.
+#
+# Start the app stack first, because this one joins its network. Then:
+#   docker compose --env-file monitoring/.env -f docker-compose.monitoring.yml up -d
+#
+# Setup steps and the list of dashboards are in monitoring/README.md.
+
+name: drishti-monitoring
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  # ============== Loki (stores the logs) ==============
+  loki:
+    image: grafana/loki:3.7.11
+    container_name: "drishti-loki"
+    command: -config.file=/etc/loki/config.yml
+    volumes:
+      - ./monitoring/loki/config.yml:/etc/loki/config.yml:ro
+      - drishti-loki:/loki
+    restart: always
+    logging: *default-logging
+
+  # ============== Alloy (sends container logs to Loki) ==============
+  alloy:
+    image: grafana/alloy:v1.22.0
+    container_name: "drishti-alloy"
+    command: run --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # Read only. Alloy needs it to list the containers and read their logs.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - drishti-alloy:/var/lib/alloy/data
+    depends_on:
+      - loki
+    restart: always
+    logging: *default-logging
+
+  # ============== node-exporter (reads CPU, memory and disk of the server) ==============
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: "drishti-node-exporter"
+    command:
+      - --path.rootfs=/host
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    restart: always
+    logging: *default-logging
+
+  # ============== Prometheus (stores the server numbers) ==============
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: "drishti-prometheus"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - drishti-prometheus:/prometheus
+    depends_on:
+      - node-exporter
+    restart: always
+    logging: *default-logging
+
+  # ============== Grafana (the dashboards) ==============
+  grafana:
+    image: grafana/grafana:13.4.0
+    container_name: "drishti-grafana"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in monitoring/.env}
+      # The address people type to open Grafana. Behind the app's nginx it is
+      # https://<domain>/grafana/ and GRAFANA_SERVE_FROM_SUB_PATH must be true.
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3001/}
+      GF_SERVER_SERVE_FROM_SUB_PATH: ${GRAFANA_SERVE_FROM_SUB_PATH:-false}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/overview.json
+      # Used by monitoring/grafana/provisioning/datasources/datasources.yml.
+      GRAFANA_DB_NAME: ${GRAFANA_DB_NAME:-postgres}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Set GRAFANA_DB_PASSWORD in monitoring/.env}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - drishti-grafana:/var/lib/grafana
+    # Only this machine can reach the port. Other people use the app's nginx (/grafana/).
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - loki
+      - prometheus
+    restart: always
+    logging: *default-logging
+
+volumes:
+  drishti-loki:
+  drishti-alloy:
+  drishti-prometheus:
+  drishti-grafana:
+
+# The network of the app stack (docker-compose.yml and docker-compose.prod.yml make it).
+networks:
+  default:
+    name: drishti-network
+    external: true

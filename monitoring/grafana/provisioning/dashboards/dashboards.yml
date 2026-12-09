@@ -1,0 +1,13 @@
+# Load every dashboard file in monitoring/grafana/dashboards/ when Grafana starts.
+apiVersion: 1
+
+providers:
+  - name: drishti
+    folder: Drishti
+    type: file
+    # Changes made in the Grafana UI are not saved back to the files. To keep a change,
+    # export the dashboard as JSON and replace the file in the repo.
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

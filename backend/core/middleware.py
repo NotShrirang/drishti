@@ -1,14 +1,19 @@
+import json
+import os
+import threading
 import time
 import logging
 
 import jwt
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import connection, reset_queries
+from django.db import connection
 from django.http import JsonResponse
 
 User = get_user_model()
 timing_logger = logging.getLogger('core.middleware.timing')
+# One JSON line per request on stdout, for the monitoring stack (see monitoring/).
+request_logger = logging.getLogger('drishti.request')
 
 
 class JWTAuthenticationMiddleware:
@@ -82,10 +87,77 @@ class JWTAuthenticationMiddleware:
         return self.get_response(request)
 
 
+class _SqlTimer:
+    """Counts and times the SQL statements of one request.
+
+    Django only keeps a query log when DEBUG is on. This wrapper works with DEBUG off too,
+    and it is cheap: one clock read before and after each statement.
+    """
+
+    KEEP_SLOWEST = 3
+
+    def __init__(self):
+        self.count = 0
+        self.total_ms = 0.0
+        self.slowest = []  # (ms, sql text), longest first
+
+    def __call__(self, execute, sql, params, many, context):
+        start = time.monotonic()
+        try:
+            return execute(sql, params, many, context)
+        finally:
+            ms = (time.monotonic() - start) * 1000
+            self.count += 1
+            self.total_ms += ms
+            if len(self.slowest) < self.KEEP_SLOWEST or ms > self.slowest[-1][0]:
+                # Only the SQL text is kept, never the values, so no user data gets logged.
+                self.slowest.append((ms, str(sql)[:300]))
+                self.slowest.sort(key=lambda item: item[0], reverse=True)
+                del self.slowest[self.KEEP_SLOWEST:]
+
+
+def _client_of(request):
+    """Which app sent the request. The desktop and mobile apps send their own User-Agent."""
+    agent = request.headers.get('User-Agent', '')
+    if agent.startswith('drishti-desktop'):
+        return 'desktop'
+    if agent.startswith('drishti-mobile'):
+        return 'mobile'
+    if 'Mozilla' in agent:
+        return 'web'
+    return 'other'
+
+
+def _route_of(request):
+    """The URL with its ids replaced by names, so all images count as one endpoint.
+
+    /api/images/123/serve/ becomes /api/images/<pk>/serve/.
+    """
+    match = getattr(request, 'resolver_match', None)
+    if match is None:
+        # No view matched (a 404, or a request answered by a middleware). Random paths
+        # from bots must not each become their own endpoint in the dashboard.
+        return '(no route)'
+    names = {str(value): name for name, value in match.kwargs.items()}
+    parts = [f'<{names[part]}>' if part in names else part for part in request.path.split('/')]
+    return '/'.join(parts)
+
+
 class RequestTimingMiddleware:
-    """Logs per-request performance metrics: duration, query count, user."""
+    """Logs one line per request: endpoint, user, client, duration and SQL cost.
+
+    Two lines are written. A text line goes to logs/api_timing.log, as before. A JSON line
+    goes to stdout, where the monitoring stack (monitoring/, Grafana + Loki) picks it up.
+    """
 
     SKIP_PREFIXES = ('/silk/', '/__debug__/', '/static/', '/media/')
+    # A request slower than this also logs its slowest SQL statements.
+    SLOW_MS = 1000
+
+    # Requests running right now in this worker process. A worker has 8 threads, so 8 here
+    # means this worker is full and new requests have to wait.
+    _in_flight = 0
+    _in_flight_lock = threading.Lock()
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -95,18 +167,26 @@ class RequestTimingMiddleware:
         if any(request.path.startswith(p) for p in self.SKIP_PREFIXES):
             return self.get_response(request)
 
-        # Reset query log so we get an accurate count for this request only
-        reset_queries()
-        start = time.monotonic()
+        cls = RequestTimingMiddleware
+        with cls._in_flight_lock:
+            cls._in_flight += 1
+            in_flight = cls._in_flight
 
-        response = self.get_response(request)
+        sql = _SqlTimer()
+        start = time.monotonic()
+        try:
+            with connection.execute_wrapper(sql):
+                response = self.get_response(request)
+        finally:
+            with cls._in_flight_lock:
+                cls._in_flight -= 1
 
         duration_ms = (time.monotonic() - start) * 1000
-        query_count = len(connection.queries)
-        total_query_ms = sum(float(q.get('time', 0)) for q in connection.queries) * 1000
+        query_count = sql.count
+        total_query_ms = sql.total_ms
 
         user = getattr(request, 'user', None)
-        username = getattr(user, 'username', 'anon') if user else 'anon'
+        username = (getattr(user, 'username', '') or 'anon') if user else 'anon'
 
         log_msg = (
             f"{request.method} {request.path} "
@@ -123,8 +203,41 @@ class RequestTimingMiddleware:
         else:
             timing_logger.info(log_msg)
 
+        try:
+            self._log_json(request, response, username, duration_ms, sql, in_flight)
+        except Exception:
+            # Monitoring must never break a request.
+            pass
+
         # Add timing headers so frontend can also see them
         response['X-Request-Duration-Ms'] = f"{duration_ms:.0f}"
         response['X-Query-Count'] = str(query_count)
 
         return response
+
+    def _log_json(self, request, response, username, duration_ms, sql, in_flight):
+        """Write the JSON line that the monitoring dashboards read."""
+        forwarded = request.headers.get('X-Forwarded-For', '')
+        entry = {
+            't': 'req',
+            'method': request.method,
+            'route': _route_of(request),
+            'status': response.status_code,
+            'ms': round(duration_ms, 1),
+            'sql_n': sql.count,
+            'sql_ms': round(sql.total_ms, 1),
+            'user': username,
+            'client': _client_of(request),
+            'agent': request.headers.get('User-Agent', '')[:60],
+            'ip': request.headers.get('CF-Connecting-IP') or forwarded.split(',')[0].strip()
+                  or request.META.get('REMOTE_ADDR', ''),
+            'in_flight': in_flight,
+            'pid': os.getpid(),
+        }
+        if entry['route'] == '(no route)' or duration_ms >= self.SLOW_MS:
+            entry['path'] = request.path[:200]
+        if duration_ms >= self.SLOW_MS:
+            entry['slow_sql'] = [
+                {'ms': round(ms, 1), 'sql': text} for ms, text in sql.slowest
+            ]
+        request_logger.info(json.dumps(entry, separators=(',', ':')))

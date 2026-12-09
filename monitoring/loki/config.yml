@@ -1,0 +1,44 @@
+# Loki stores the logs. One process, files on local disk. This is enough for one server.
+
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2026-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  # Keep 30 days of logs. The compactor below deletes older data.
+  retention_period: 720h
+  # The dashboards group by endpoint and by user, which makes many series for one query.
+  max_query_series: 5000
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+# Do not send usage statistics to Grafana Labs.
+analytics:
+  reporting_enabled: false

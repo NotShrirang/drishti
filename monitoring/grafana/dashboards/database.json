@@ -1,0 +1,118 @@
+{
+  "uid": "drishti-database",
+  "title": "Drishti - Database",
+  "description": "What Postgres is doing right now, and which SQL statements cost the most. These panels show the current state. They do not follow the time range.",
+  "tags": ["drishti"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    { "title": "Other Drishti dashboards", "type": "dashboards", "tags": ["drishti"], "asDropdown": true, "includeVars": false, "keepTime": true }
+  ],
+  "panels": [
+    {
+      "id": 1, "type": "gauge", "title": "Connections in use", "description": "Open connections divided by the limit (max_connections). The backend keeps up to 64 open. Near 100% new requests start to fail.",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 5 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT count(*)::float / (SELECT setting::int FROM pg_settings WHERE name = 'max_connections') AS used FROM pg_stat_activity WHERE backend_type = 'client backend'" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 0.6 }, { "color": "red", "value": 0.85 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "showThresholdMarkers": true }
+    },
+    {
+      "id": 2, "type": "stat", "title": "Connections", "description": "Open connections and the limit.",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 5 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT count(*) FILTER (WHERE backend_type = 'client backend') AS \"open\", (SELECT setting::int FROM pg_settings WHERE name = 'max_connections') AS \"limit\" FROM pg_stat_activity" }],
+      "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/.*/" }, "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "orientation": "horizontal" }
+    },
+    {
+      "id": 3, "type": "stat", "title": "Statements running now", "description": "SQL statements that are executing at this moment.",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 5 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT count(*) AS running FROM pg_stat_activity WHERE state = 'active' AND pid <> pg_backend_pid() AND backend_type = 'client backend'" }],
+      "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 16 }, { "color": "red", "value": 48 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 4, "type": "stat", "title": "Waiting for a lock", "description": "Statements that are stopped because another one holds a row or table lock. More than 0 for a long time means requests are queueing behind each other.",
+      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 5 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT count(*) AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock'" }],
+      "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 1 }, { "color": "red", "value": 5 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 5, "type": "stat", "title": "Idle inside a transaction", "description": "Connections that started a transaction and are not doing anything. They can hold locks that block others.",
+      "gridPos": { "x": 16, "y": 0, "w": 4, "h": 5 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT count(*) AS idle_in_transaction FROM pg_stat_activity WHERE state LIKE 'idle in transaction%'" }],
+      "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 3 }, { "color": "red", "value": 10 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 6, "type": "stat", "title": "Database size", "description": "Size on disk of the app database, with indexes.",
+      "gridPos": { "x": 20, "y": 0, "w": 4, "h": 5 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT pg_database_size(current_database()) AS size" }],
+      "fieldConfig": { "defaults": { "unit": "bytes", "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 10, "type": "table", "title": "Statements running now, longest first", "description": "A statement that stays here for many seconds is a slow query, or it is waiting for a lock (see the column \"waiting for\").",
+      "gridPos": { "x": 0, "y": 5, "w": 24, "h": 7 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT pid, usename AS \"db user\", state, coalesce(wait_event_type || ': ' || wait_event, '-') AS \"waiting for\", round(extract(epoch FROM now() - query_start)::numeric, 1) AS seconds, left(query, 300) AS statement FROM pg_stat_activity WHERE state <> 'idle' AND pid <> pg_backend_pid() AND backend_type = 'client backend' ORDER BY query_start LIMIT 20" }],
+      "fieldConfig": { "defaults": { "custom": { "align": "auto" } }, "overrides": [{ "matcher": { "id": "byName", "options": "statement" }, "properties": [{ "id": "custom.minWidth", "value": 600 }] }] },
+      "options": { "showHeader": true, "cellHeight": "sm" }
+    },
+    {
+      "id": 11, "type": "table", "title": "Who blocks whom", "description": "Each row is a statement that waits for a lock, and the statement that holds it. Empty is good.",
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 6 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT blocked.pid AS \"waiting pid\", round(extract(epoch FROM now() - blocked.query_start)::numeric, 1) AS \"waiting seconds\", left(blocked.query, 200) AS \"waiting statement\", blocking.pid AS \"holding pid\", blocking.state AS \"holder state\", left(blocking.query, 200) AS \"holding statement\" FROM pg_stat_activity blocked JOIN LATERAL unnest(pg_blocking_pids(blocked.pid)) AS b(pid) ON true JOIN pg_stat_activity blocking ON blocking.pid = b.pid ORDER BY blocked.query_start LIMIT 20" }],
+      "fieldConfig": { "defaults": { "custom": { "align": "auto" } }, "overrides": [] },
+      "options": { "showHeader": true, "cellHeight": "sm" }
+    },
+    {
+      "id": 20, "type": "table", "title": "SQL statements that cost the most time in total", "description": "From pg_stat_statements, counted since the database last started. \"total s\" is calls times average time. The top rows are where an index or a smaller query helps most.",
+      "gridPos": { "x": 0, "y": 18, "w": 24, "h": 11 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT round((total_exec_time / 1000)::numeric, 1) AS \"total s\", calls, round(mean_exec_time::numeric, 2) AS \"avg ms\", round(max_exec_time::numeric, 1) AS \"max ms\", rows, left(query, 400) AS statement FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) AND query NOT ILIKE '%pg_stat_%' ORDER BY total_exec_time DESC LIMIT 25" }],
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "auto" } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "statement" }, "properties": [{ "id": "custom.minWidth", "value": 700 }] },
+          { "matcher": { "id": "byName", "options": "total s" }, "properties": [{ "id": "custom.cellOptions", "value": { "type": "gauge", "mode": "basic" } }, { "id": "color", "value": { "mode": "continuous-BlPu" } }] }
+        ]
+      },
+      "options": { "showHeader": true, "cellHeight": "sm" }
+    },
+    {
+      "id": 21, "type": "table", "title": "SQL statements that are slowest per call", "description": "Statements called at least 5 times, sorted by average time. These make single requests slow.",
+      "gridPos": { "x": 0, "y": 29, "w": 24, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT round(mean_exec_time::numeric, 2) AS \"avg ms\", round(max_exec_time::numeric, 1) AS \"max ms\", calls, round((total_exec_time / 1000)::numeric, 1) AS \"total s\", left(query, 400) AS statement FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) AND calls >= 5 AND query NOT ILIKE '%pg_stat_%' ORDER BY mean_exec_time DESC LIMIT 15" }],
+      "fieldConfig": { "defaults": { "custom": { "align": "auto" } }, "overrides": [{ "matcher": { "id": "byName", "options": "statement" }, "properties": [{ "id": "custom.minWidth", "value": 700 }] }] },
+      "options": { "showHeader": true, "cellHeight": "sm" }
+    },
+    {
+      "id": 30, "type": "table", "title": "Biggest tables", "description": "\"seq scans\" are full reads of the table. Many of them on a big table usually mean a missing index. \"dead rows\" are old row versions waiting for cleanup.",
+      "gridPos": { "x": 0, "y": 38, "w": 16, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT c.relname AS \"table\", c.reltuples::bigint AS \"rows (estimate)\", pg_total_relation_size(c.oid) AS size, s.seq_scan AS \"seq scans\", s.idx_scan AS \"index scans\", s.n_tup_ins AS inserts, s.n_tup_upd AS updates, s.n_dead_tup AS \"dead rows\" FROM pg_class c JOIN pg_stat_user_tables s ON s.relid = c.oid ORDER BY pg_total_relation_size(c.oid) DESC LIMIT 15" }],
+      "fieldConfig": { "defaults": { "custom": { "align": "auto" } }, "overrides": [{ "matcher": { "id": "byName", "options": "size" }, "properties": [{ "id": "unit", "value": "bytes" }] }] },
+      "options": { "showHeader": true, "cellHeight": "sm" }
+    },
+    {
+      "id": 31, "type": "stat", "title": "Since the database started", "description": "Cache hit: share of data read from memory and not from disk. Under 95% means the database wants more memory. Deadlocks: two requests that blocked each other, so Postgres cancelled one.",
+      "gridPos": { "x": 16, "y": 38, "w": 8, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres" },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true, "editorMode": "code", "rawSql": "SELECT round((100 * blks_hit::float / nullif(blks_hit + blks_read, 0))::numeric, 2) AS \"cache hit %\", deadlocks, xact_commit AS \"transactions ok\", xact_rollback AS \"transactions rolled back\" FROM pg_stat_database WHERE datname = current_database()" }],
+      "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/.*/" }, "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "orientation": "horizontal" }
+    }
+  ]
+}

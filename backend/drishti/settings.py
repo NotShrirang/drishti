@@ -229,11 +229,21 @@ LOGGING = {
             'style': '{',
             'datefmt': '%Y-%m-%d %H:%M:%S',
         },
+        'raw': {
+            'format': '{message}',
+            'style': '{',
+        },
     },
     'handlers': {
         'console': {
             'class': 'logging.StreamHandler',
             'formatter': 'verbose',
+        },
+        # Prints the message as it is, with nothing added, so each line is valid JSON.
+        'request_json': {
+            'class': 'logging.StreamHandler',
+            'stream': 'ext://sys.stdout',
+            'formatter': 'raw',
         },
         'app_file': {
             'class': 'logging.handlers.RotatingFileHandler',
@@ -273,8 +283,16 @@ LOGGING = {
             'level': 'INFO',
             'propagate': False,
         },
+        # Text line per request, in logs/api_timing.log.
         'core.middleware.timing': {
-            'handlers': ['console', 'api_timing_file'],
+            'handlers': ['api_timing_file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        # JSON line per request on stdout. The monitoring stack (monitoring/) reads it
+        # from the container log and Grafana builds the dashboards from it.
+        'drishti.request': {
+            'handlers': ['request_json'],
             'level': 'INFO',
             'propagate': False,
         },

@@ -33,6 +33,9 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,  // 10 MB limit for large bundles
+        // These paths are not part of the web app. Without this list the service worker
+        // answers them with the app's own page, so /grafana/ and /admin/ would never open.
+        navigateFallbackDenylist: [/^\/grafana/, /^\/admin/, /^\/api/, /^\/static/, /^\/media/],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api') || url.pathname.startsWith('/media'),

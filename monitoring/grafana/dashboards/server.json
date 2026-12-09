@@ -1,0 +1,103 @@
+{
+  "uid": "drishti-server",
+  "title": "Drishti - Server",
+  "description": "CPU, memory and disk of the whole machine. Other programs on the machine (for example model training) count too, not only Drishti.",
+  "tags": ["drishti"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    { "title": "Other Drishti dashboards", "type": "dashboards", "tags": ["drishti"], "asDropdown": true, "includeVars": false, "keepTime": true }
+  ],
+  "panels": [
+    {
+      "id": 1, "type": "gauge", "title": "CPU in use", "description": "Average over all cores, last 5 minutes.",
+      "gridPos": { "x": 0, "y": 0, "w": 5, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m]))" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 0.7 }, { "color": "red", "value": 0.9 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "showThresholdMarkers": true }
+    },
+    {
+      "id": 2, "type": "gauge", "title": "Memory in use", "description": "Memory that programs really need. Memory that Linux only uses as file cache is not counted, because it is given back when needed.",
+      "gridPos": { "x": 5, "y": 0, "w": 5, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 0.8 }, { "color": "red", "value": 0.92 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "showThresholdMarkers": true }
+    },
+    {
+      "id": 3, "type": "bargauge", "title": "Disk space used", "description": "Per disk. Loki stops taking new logs when its disk is over 90% full, and Postgres fails when its disk is full.",
+      "gridPos": { "x": 10, "y": 0, "w": 9, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "instant": true, "legendFormat": "{{mountpoint}}", "expr": "1 - node_filesystem_avail_bytes{fstype=~\"ext4|xfs|btrfs|zfs\"} / node_filesystem_size_bytes{fstype=~\"ext4|xfs|btrfs|zfs\"}" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 0.8 }, { "color": "red", "value": 0.9 }] } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 4, "type": "stat", "title": "Load and cores", "description": "Load is the number of programs that want a CPU core at the same time (1 minute average). Load above the number of cores means programs wait for CPU.",
+      "gridPos": { "x": 19, "y": 0, "w": 5, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "instant": true, "legendFormat": "load", "expr": "node_load1" },
+        { "refId": "B", "instant": true, "legendFormat": "cores", "expr": "count(node_cpu_seconds_total{mode=\"idle\"})" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 1, "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "orientation": "horizontal" }
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "CPU, by kind of work", "description": "user: programs. system: the Linux kernel. iowait: CPU idle because it waits for a disk. High iowait means the disk is the slow part.",
+      "gridPos": { "x": 0, "y": 6, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "legendFormat": "{{mode}}", "expr": "sum by (mode) (rate(node_cpu_seconds_total{mode!=\"idle\"}[$__rate_interval])) / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "custom": { "lineWidth": 1, "fillOpacity": 40, "showPoints": "never", "stacking": { "mode": "normal" } } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "Memory", "description": "\"in use\" is what programs need. \"file cache\" is free memory that Linux uses to keep files ready.",
+      "gridPos": { "x": 12, "y": 6, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "legendFormat": "in use", "expr": "node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes" },
+        { "refId": "B", "legendFormat": "file cache", "expr": "node_memory_Cached_bytes + node_memory_Buffers_bytes" },
+        { "refId": "C", "legendFormat": "total", "expr": "node_memory_MemTotal_bytes" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0, "custom": { "lineWidth": 2, "fillOpacity": 10, "showPoints": "never" } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 12, "type": "timeseries", "title": "Load compared with the number of cores", "description": "When the load line goes above the cores line, programs wait for CPU.",
+      "gridPos": { "x": 0, "y": 14, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "legendFormat": "load (1 min)", "expr": "node_load1" },
+        { "refId": "B", "legendFormat": "load (15 min)", "expr": "node_load15" },
+        { "refId": "C", "legendFormat": "cores", "expr": "count(node_cpu_seconds_total{mode=\"idle\"})" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "custom": { "lineWidth": 2, "fillOpacity": 5, "showPoints": "never" } }, "overrides": [{ "matcher": { "id": "byName", "options": "cores" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }, { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [8, 8] } }, { "id": "custom.fillOpacity", "value": 0 }] }] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 13, "type": "timeseries", "title": "Disk reads and writes", "description": "Bytes per second, all disks together.",
+      "gridPos": { "x": 12, "y": 14, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "legendFormat": "read", "expr": "sum(rate(node_disk_read_bytes_total{device!~\"loop.*|dm-.*\"}[$__rate_interval]))" },
+        { "refId": "B", "legendFormat": "write", "expr": "sum(rate(node_disk_written_bytes_total{device!~\"loop.*|dm-.*\"}[$__rate_interval]))" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "Bps", "min": 0, "custom": { "lineWidth": 2, "fillOpacity": 10, "showPoints": "never" } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 14, "type": "timeseries", "title": "Free disk space", "description": "Per disk, over time. A line that falls fast shows what is filling the disk and when.",
+      "gridPos": { "x": 0, "y": 22, "w": 24, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "legendFormat": "{{mountpoint}}", "expr": "node_filesystem_avail_bytes{fstype=~\"ext4|xfs|btrfs|zfs\"}" }],
+      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0, "custom": { "lineWidth": 2, "fillOpacity": 5, "showPoints": "never" } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "min"] }, "tooltip": { "mode": "multi" } }
+    }
+  ]
+}

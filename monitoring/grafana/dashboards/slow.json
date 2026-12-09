@@ -1,0 +1,115 @@
+{
+  "uid": "drishti-slow",
+  "title": "Drishti - Slow requests and errors",
+  "description": "Which requests are slow, which fail, and what the containers log about it.",
+  "tags": ["drishti"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "time": { "from": "now-6h", "to": "now" },
+  "links": [
+    { "title": "Other Drishti dashboards", "type": "dashboards", "tags": ["drishti"], "asDropdown": true, "includeVars": false, "keepTime": true }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "client", "label": "Client", "type": "custom", "query": "desktop,web,mobile,other",
+        "includeAll": true, "allValue": ".*", "multi": false,
+        "current": { "text": "All", "value": "$__all" }
+      },
+      {
+        "name": "user", "label": "User (regex)", "type": "textbox", "query": ".*",
+        "current": { "text": ".*", "value": ".*" }
+      },
+      {
+        "name": "container", "label": "Container (for the log panel)", "type": "custom",
+        "query": "drishti-backend,drishti-celery,drishti-frontend,drishti-db,drishti-rabbitmq",
+        "includeAll": true, "allValue": ".+", "multi": false,
+        "current": { "text": "All", "value": "$__all" }
+      },
+      {
+        "name": "search", "label": "Search the logs (regex)", "type": "textbox",
+        "query": "error|exception|traceback|critical|fatal",
+        "current": { "text": "error|exception|traceback|critical|fatal", "value": "error|exception|traceback|critical|fatal" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "Slow requests and server errors per minute", "description": "Slow means the answer took 1 second or more. Server error means a 5xx status.",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 7 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "refId": "A", "queryType": "range", "legendFormat": "slow (1 s or more)", "expr": "sum(rate({container=\"drishti-backend\", kind=\"req\"} | json | ms >= 1000 | client=~\"$client\" | user=~\"$user\" [$__auto])) * 60" },
+        { "refId": "B", "queryType": "range", "legendFormat": "server errors (5xx)", "expr": "sum(rate({container=\"drishti-backend\", kind=\"req\"} | json | status >= 500 | client=~\"$client\" | user=~\"$user\" [$__auto])) * 60" }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 0 } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "slow (1 s or more)" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }] },
+          { "matcher": { "id": "byName", "options": "server errors (5xx)" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }] }
+        ]
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 2, "type": "bargauge", "title": "Slow requests by endpoint", "description": "How many requests took 1 second or more, per endpoint.",
+      "gridPos": { "x": 0, "y": 7, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "legendFormat": "{{endpoint}}", "expr": "topk(12, sum by (endpoint) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | ms >= 1000 | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.method}} {{.route}}\" [$__range])))" }],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "noValue": "No slow requests", "color": { "mode": "fixed", "fixedColor": "orange" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": { "values": true, "calcs": [], "fields": "/^Value/" } },
+      "transformations": [{ "id": "labelsToFields", "options": { "mode": "columns" } }, { "id": "merge", "options": {} }, { "id": "sortBy", "options": { "sort": [{ "field": "Value #A", "desc": true }] } }]
+    },
+    {
+      "id": 3, "type": "bargauge", "title": "Slowest endpoints (p95)", "description": "95 of 100 requests to the endpoint are faster than this.",
+      "gridPos": { "x": 12, "y": 7, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "legendFormat": "{{endpoint}}", "expr": "topk(12, quantile_over_time(0.95, {container=\"drishti-backend\", kind=\"req\"} | json | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.method}} {{.route}}\" | unwrap ms | __error__=\"\" [$__range]) by (endpoint))" }],
+      "fieldConfig": { "defaults": { "unit": "ms", "min": 0, "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 500 }, { "color": "red", "value": 2000 }] } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": { "values": true, "calcs": [], "fields": "/^Value/" } },
+      "transformations": [{ "id": "labelsToFields", "options": { "mode": "columns" } }, { "id": "merge", "options": {} }, { "id": "sortBy", "options": { "sort": [{ "field": "Value #A", "desc": true }] } }]
+    },
+    {
+      "id": 4, "type": "logs", "title": "Slow requests (1 s or more), newest first", "description": "Each line is one request. The slowest SQL statement of the request is shown at the end. Click a line to see all its fields.",
+      "gridPos": { "x": 0, "y": 15, "w": 24, "h": 10 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "range", "maxLines": 200, "expr": "{container=\"drishti-backend\", kind=\"req\"} | json | ms >= 1000 | client=~\"$client\" | user=~\"$user\" | json top_sql_ms=\"slow_sql[0].ms\", top_sql=\"slow_sql[0].sql\" | line_format \"{{.ms}} ms   {{.method}} {{.path}}   user={{.user}}  client={{.client}}  status={{.status}}   sql: {{.sql_n}} statements, {{.sql_ms}} ms   slowest ({{.top_sql_ms}} ms): {{.top_sql}}\"" }],
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true, "prettifyLogMessage": false, "dedupStrategy": "none" }
+    },
+    {
+      "id": 5, "type": "logs", "title": "Requests that ended in a server error (5xx)", "description": "The traceback of the error is in the container log panel below, at the same time.",
+      "gridPos": { "x": 0, "y": 25, "w": 24, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "range", "maxLines": 200, "expr": "{container=\"drishti-backend\", kind=\"req\"} | json | status >= 500 | client=~\"$client\" | user=~\"$user\" | line_format \"{{.status}}   {{.method}} {{.route}}   user={{.user}}  client={{.client}}  {{.ms}} ms\"" }],
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true, "dedupStrategy": "none" }
+    },
+    {
+      "id": 6, "type": "bargauge", "title": "Client errors (4xx) by endpoint", "description": "Wrong passwords, expired logins, bad input. Many of them on one endpoint can mean a bug in an app.",
+      "gridPos": { "x": 0, "y": 33, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "legendFormat": "{{endpoint}}", "expr": "topk(12, sum by (endpoint) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | status >= 400 | status < 500 | route != \"(no route)\" | client=~\"$client\" | user=~\"$user\" | label_format endpoint=\"{{.status}}  {{.method}} {{.route}}\" [$__range])))" }],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "noValue": "None", "color": { "mode": "fixed", "fixedColor": "yellow" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": { "values": true, "calcs": [], "fields": "/^Value/" } },
+      "transformations": [{ "id": "labelsToFields", "options": { "mode": "columns" } }, { "id": "merge", "options": {} }, { "id": "sortBy", "options": { "sort": [{ "field": "Value #A", "desc": true }] } }]
+    },
+    {
+      "id": 7, "type": "bargauge", "title": "Requests to addresses that do not exist", "description": "Paths with no matching endpoint. Requests without a valid login are counted here too. Paths like /wp-login.php are bots scanning the public site.",
+      "gridPos": { "x": 12, "y": 33, "w": 12, "h": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "instant", "legendFormat": "{{target}}", "expr": "topk(12, sum by (target) (count_over_time({container=\"drishti-backend\", kind=\"req\"} | json | route = \"(no route)\" | label_format target=\"{{.status}}  {{.path}}\" [$__range])))" }],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "noValue": "None", "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": { "values": true, "calcs": [], "fields": "/^Value/" } },
+      "transformations": [{ "id": "labelsToFields", "options": { "mode": "columns" } }, { "id": "merge", "options": {} }, { "id": "sortBy", "options": { "sort": [{ "field": "Value #A", "desc": true }] } }]
+    },
+    {
+      "id": 8, "type": "logs", "title": "Container logs matching the search", "description": "Log lines of all Drishti containers (without the request lines). Change \"Container\" and \"Search the logs\" at the top. Empty search shows everything.",
+      "gridPos": { "x": 0, "y": 41, "w": 24, "h": 14 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "queryType": "range", "maxLines": 500, "expr": "{job=\"drishti\", container=~\"$container\", kind!=\"req\"} |~ \"(?i)$search\"" }],
+      "options": { "showTime": true, "showLabels": false, "showCommonLabels": false, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true, "dedupStrategy": "none" }
+    }
+  ]
+}

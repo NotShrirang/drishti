@@ -1,0 +1,65 @@
+// Alloy reads the logs of the Drishti containers from Docker and sends them to Loki.
+
+// Find the running containers whose name contains "drishti-".
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "name"
+    values = ["drishti-"]
+  }
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  // Docker names start with a slash ("/drishti-backend"). Keep the name without it.
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  // Do not collect the logs of the monitoring containers themselves.
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/drishti-(grafana|loki|alloy|prometheus|node-exporter)"
+    action        = "drop"
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "drishti"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.containers.output
+  forward_to = [loki.process.backend.receiver]
+}
+
+loki.process "backend" {
+  // The backend prints one JSON line per request, with "t":"req" in it (see
+  // RequestTimingMiddleware in backend/core/middleware.py). Mark those lines with the
+  // label kind="req", so the dashboards can select them fast. Other lines get no "kind".
+  stage.match {
+    selector = "{container=\"drishti-backend\"}"
+
+    stage.json {
+      expressions = { t = "t" }
+    }
+
+    stage.labels {
+      values = { kind = "t" }
+    }
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
