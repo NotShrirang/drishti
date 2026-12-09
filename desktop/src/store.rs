@@ -1,7 +1,7 @@
 //! Everything that lives on disk: app config, saved session, cached server data,
 //! cached image files, and the offline outbox (changes waiting to be sent).
 //!
-//! Layout:
+//! Layout (on Windows: %APPDATA%\drishti-desktop and %LOCALAPPDATA%\drishti-desktop):
 //!   ~/.config/drishti-desktop/config.json
 //!   ~/.local/share/drishti-desktop/<server>/u<user_id>/
 //!       my_work.json
@@ -29,10 +29,12 @@ pub fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+#[cfg(not(windows))]
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
+#[cfg(not(windows))]
 fn config_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -41,12 +43,36 @@ fn config_dir() -> PathBuf {
         .join("drishti-desktop")
 }
 
+#[cfg(not(windows))]
 pub fn data_root() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home().join(".local/share"))
         .join("drishti-desktop")
+}
+
+/// A Windows folder from an environment variable, like `%APPDATA%`.
+#[cfg(windows)]
+fn win_dir(var: &str) -> PathBuf {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// `%APPDATA%\drishti-desktop`: settings and the login token. Private to the Windows user.
+#[cfg(windows)]
+fn config_dir() -> PathBuf {
+    win_dir("APPDATA").join("drishti-desktop")
+}
+
+/// `%LOCALAPPDATA%\drishti-desktop`: cache, outbox and downloaded updates. Local, because
+/// image caches should not roam with the user profile.
+#[cfg(windows)]
+pub fn data_root() -> PathBuf {
+    win_dir("LOCALAPPDATA").join("drishti-desktop")
 }
 
 /// Write to a temp file and rename, so a crash or power cut never leaves a half written file.

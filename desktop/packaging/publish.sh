@@ -16,6 +16,10 @@ U=dist/update
 [ -f "$U/latest.json" ] || { echo "No $U/latest.json. Run ./packaging/build.sh first."; exit 1; }
 VERSION=$(grep -o '"version": *"[^"]*"' "$U/latest.json" | cut -d'"' -f4)
 FILES=("$U/drishti-desktop-${VERSION}.gz" "$U"/*.deb "$U"/*.tar.gz)
+# Windows files, if this build has them.
+shopt -s nullglob
+FILES+=("$U"/drishti-desktop-"${VERSION}"-windows*)
+shopt -u nullglob
 
 if [[ "$DEST" == *:* ]]; then
     HOST="${DEST%%:*}"
