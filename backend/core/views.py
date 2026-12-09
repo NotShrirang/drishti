@@ -2900,154 +2900,165 @@ class ImageViewSet(viewsets.ModelViewSet):
         return response
     
     @action(detail=True, methods=['post'])
-    @transaction.atomic
     def save_annotations(self, request, pk=None):
         """Save annotations for an image with optimized database operations"""
         # Lock the image row to prevent concurrent modifications
-        image = Image.objects.select_for_update().select_related('batch').get(pk=pk)
-        
-        serializer = BulkAnnotationSaveSerializer(data=request.data)
-        
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        
-        data = serializer.validated_data
-        
-        # Get time spent from request (frontend tracks this)
-        time_spent_seconds = float(request.data.get('time_spent_seconds', 0))
-        
-        # Check if this is the first time this image is being annotated
-        is_first_annotation = image.status in ['inferred', 'being_annotated']
-        
-        # Check if stats have been recorded for this image (to avoid double-counting)
-        should_record_stats = not image.stats_recorded and time_spent_seconds > 0
-        
-        # Clear existing annotations (single DELETE query)
-        image.annotations.all().delete()
-        
-        # Create new annotations using bulk_create (single INSERT query)
-        annotations_to_create = [
-            Annotation(
-                image=image,
-                class_label_id=ann_data['class_label_id'],
-                x_center=ann_data['x_center'],
-                y_center=ann_data['y_center'],
-                width=ann_data['width'],
-                height=ann_data['height'],
-                created_by=request.user
-            )
-            for ann_data in data['annotations']
-        ]
-        Annotation.objects.bulk_create(annotations_to_create)
-        boxes_count = len(annotations_to_create)
-        
-        # Update image status
-        new_status = data.get('status', 'annotated')
-        old_status = image.status
+        with transaction.atomic():
+            image = Image.objects.select_for_update(of=('self',)).select_related('batch').get(pk=pk)
+            
+            serializer = BulkAnnotationSaveSerializer(data=request.data)
+            
+            if not serializer.is_valid():
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+            data = serializer.validated_data
+            
+            # Get time spent from request (frontend tracks this)
+            time_spent_seconds = float(request.data.get('time_spent_seconds', 0))
+            
+            # Check if this is the first time this image is being annotated
+            is_first_annotation = image.status in ['inferred', 'being_annotated']
+            
+            # Check if stats have been recorded for this image (to avoid double-counting)
+            should_record_stats = not image.stats_recorded and time_spent_seconds > 0
+            
+            # Clear existing annotations (single DELETE query)
+            image.annotations.all().delete()
+            
+            # Create new annotations using bulk_create (single INSERT query)
+            annotations_to_create = [
+                Annotation(
+                    image=image,
+                    class_label_id=ann_data['class_label_id'],
+                    x_center=ann_data['x_center'],
+                    y_center=ann_data['y_center'],
+                    width=ann_data['width'],
+                    height=ann_data['height'],
+                    created_by=request.user
+                )
+                for ann_data in data['annotations']
+            ]
+            Annotation.objects.bulk_create(annotations_to_create)
+            boxes_count = len(annotations_to_create)
+            
+            # Update image status
+            new_status = data.get('status', 'annotated')
+            old_status = image.status
 
-        # Safety net: never downgrade from 'verified' to 'annotated' via save_annotations.
-        # This prevents race conditions where a concurrent auto-save overwrites a verify action.
-        # Un-verification should only happen through explicit endpoints (flag, update_status).
-        if old_status == 'verified' and new_status == 'annotated':
-            new_status = 'verified'
+            # Safety net: never downgrade from 'verified' to 'annotated' via save_annotations.
+            # This prevents race conditions where a concurrent auto-save overwrites a verify action.
+            # Un-verification should only happen through explicit endpoints (flag, update_status).
+            if old_status == 'verified' and new_status == 'annotated':
+                new_status = 'verified'
 
-        image.status = new_status
-        if new_status == 'annotated' and old_status != 'annotated':
-            image.annotated_by = request.user
-            image.annotated_at = timezone.now()
-        
-        # Mark stats as recorded if we're about to record them
-        if should_record_stats:
-            image.stats_recorded = True
-        
-        image.save(update_fields=['status', 'annotated_by', 'annotated_at', 'stats_recorded', 'updated_at'])
-        
-        # Update user stats atomically - only on first annotation
-        if is_first_annotation:
-            User.objects.filter(pk=request.user.pk).update(
-                total_annotations=F('total_annotations') + 1
+            image.status = new_status
+            if new_status == 'annotated' and old_status != 'annotated':
+                image.annotated_by = request.user
+                image.annotated_at = timezone.now()
+            
+            # Mark stats as recorded if we're about to record them
+            if should_record_stats:
+                image.stats_recorded = True
+            
+            image.save(update_fields=['status', 'annotated_by', 'annotated_at', 'stats_recorded', 'updated_at'])
+            
+            # Update user stats atomically - only on first annotation
+            if is_first_annotation:
+                User.objects.filter(pk=request.user.pk).update(
+                    total_annotations=F('total_annotations') + 1
+                )
+            
+            batch = image.batch
+            
+            # Update annotator performance stats atomically
+            # Only record stats once per image (when time_spent_seconds > 0 and stats not yet recorded)
+            if should_record_stats:
+                now = timezone.now()
+                
+                # Batch-specific stats - use get_or_create then atomic update
+                batch_stats, created = AnnotatorStats.objects.get_or_create(
+                    annotator=request.user,
+                    batch=batch,
+                    defaults={
+                        'total_images_annotated': 0,
+                        'total_boxes_created': 0,
+                        'total_time_spent_seconds': 0,
+                    }
+                )
+                
+                # Atomic update using F() expressions
+                AnnotatorStats.objects.filter(pk=batch_stats.pk).update(
+                    total_images_annotated=F('total_images_annotated') + 1,
+                    total_boxes_created=F('total_boxes_created') + boxes_count,
+                    total_time_spent_seconds=F('total_time_spent_seconds') + time_spent_seconds,
+                    last_annotation_at=now
+                )
+                
+                # Refresh to get updated values for average calculations
+                batch_stats.refresh_from_db()
+                
+                # Update averages (these need the actual values, not F() expressions)
+                avg_updates = {}
+                if batch_stats.total_images_annotated > 0:
+                    avg_updates['avg_seconds_per_frame'] = batch_stats.total_time_spent_seconds / batch_stats.total_images_annotated
+                if batch_stats.total_time_spent_seconds > 0:
+                    avg_updates['avg_boxes_per_second'] = batch_stats.total_boxes_created / batch_stats.total_time_spent_seconds
+                if batch_stats.total_boxes_created > 0:
+                    avg_updates['avg_seconds_per_box'] = batch_stats.total_time_spent_seconds / batch_stats.total_boxes_created
+                
+                if avg_updates:
+                    AnnotatorStats.objects.filter(pk=batch_stats.pk).update(**avg_updates)
+                
+                # Overall stats (no batch) - same pattern
+                overall_stats, created = AnnotatorStats.objects.get_or_create(
+                    annotator=request.user,
+                    batch=None,
+                    defaults={
+                        'total_images_annotated': 0,
+                        'total_boxes_created': 0,
+                        'total_time_spent_seconds': 0,
+                    }
+                )
+                
+                AnnotatorStats.objects.filter(pk=overall_stats.pk).update(
+                    total_images_annotated=F('total_images_annotated') + 1,
+                    total_boxes_created=F('total_boxes_created') + boxes_count,
+                    total_time_spent_seconds=F('total_time_spent_seconds') + time_spent_seconds,
+                    last_annotation_at=now
+                )
+                
+                # Refresh and update averages
+                overall_stats.refresh_from_db()
+                avg_updates = {}
+                if overall_stats.total_images_annotated > 0:
+                    avg_updates['avg_seconds_per_frame'] = overall_stats.total_time_spent_seconds / overall_stats.total_images_annotated
+                if overall_stats.total_time_spent_seconds > 0:
+                    avg_updates['avg_boxes_per_second'] = overall_stats.total_boxes_created / overall_stats.total_time_spent_seconds
+                if overall_stats.total_boxes_created > 0:
+                    avg_updates['avg_seconds_per_box'] = overall_stats.total_time_spent_seconds / overall_stats.total_boxes_created
+                
+                if avg_updates:
+                    AnnotatorStats.objects.filter(pk=overall_stats.pk).update(**avg_updates)
+
+        # Update batch stats with single aggregate query (# TODO: Maybe can we use redpanda or kafka for async processing in future?)
+        # stats = batch.images.filter(is_active=True).aggregate(
+        #     annotated=Count('id', filter=Q(status__in=['annotated', 'verified'])),
+        #     verified=Count('id', filter=Q(status='verified'))
+        # )
+        # batch.annotated_images = stats['annotated']
+        # batch.verified_images = stats['verified']
+        # batch.save(update_fields=['annotated_images', 'verified_images'])
+        was = old_status in ['annotated', 'verified']
+        now = new_status in ['annotated', 'verified']
+        delta_annotated = int(now) - int(was)
+        delta_verified = int(new_status == 'verified') - int(old_status == 'verified')
+        if delta_annotated or delta_verified:
+            # .update() returns the row count, not the batch, so don't assign it
+            Batch.objects.filter(pk=image.batch_id).update(
+                annotated_images=F('annotated_images') + delta_annotated,
+                verified_images=F('verified_images') + delta_verified
             )
-        
-        # Update batch stats with single aggregate query
-        batch = image.batch
-        stats = batch.images.filter(is_active=True).aggregate(
-            annotated=Count('id', filter=Q(status__in=['annotated', 'verified'])),
-            verified=Count('id', filter=Q(status='verified'))
-        )
-        batch.annotated_images = stats['annotated']
-        batch.verified_images = stats['verified']
-        batch.save(update_fields=['annotated_images', 'verified_images'])
-        
-        # Update annotator performance stats atomically
-        # Only record stats once per image (when time_spent_seconds > 0 and stats not yet recorded)
-        if should_record_stats:
-            now = timezone.now()
-            
-            # Batch-specific stats - use get_or_create then atomic update
-            batch_stats, created = AnnotatorStats.objects.get_or_create(
-                annotator=request.user,
-                batch=batch,
-                defaults={
-                    'total_images_annotated': 0,
-                    'total_boxes_created': 0,
-                    'total_time_spent_seconds': 0,
-                }
-            )
-            
-            # Atomic update using F() expressions
-            AnnotatorStats.objects.filter(pk=batch_stats.pk).update(
-                total_images_annotated=F('total_images_annotated') + 1,
-                total_boxes_created=F('total_boxes_created') + boxes_count,
-                total_time_spent_seconds=F('total_time_spent_seconds') + time_spent_seconds,
-                last_annotation_at=now
-            )
-            
-            # Refresh to get updated values for average calculations
-            batch_stats.refresh_from_db()
-            
-            # Update averages (these need the actual values, not F() expressions)
-            avg_updates = {}
-            if batch_stats.total_images_annotated > 0:
-                avg_updates['avg_seconds_per_frame'] = batch_stats.total_time_spent_seconds / batch_stats.total_images_annotated
-            if batch_stats.total_time_spent_seconds > 0:
-                avg_updates['avg_boxes_per_second'] = batch_stats.total_boxes_created / batch_stats.total_time_spent_seconds
-            if batch_stats.total_boxes_created > 0:
-                avg_updates['avg_seconds_per_box'] = batch_stats.total_time_spent_seconds / batch_stats.total_boxes_created
-            
-            if avg_updates:
-                AnnotatorStats.objects.filter(pk=batch_stats.pk).update(**avg_updates)
-            
-            # Overall stats (no batch) - same pattern
-            overall_stats, created = AnnotatorStats.objects.get_or_create(
-                annotator=request.user,
-                batch=None,
-                defaults={
-                    'total_images_annotated': 0,
-                    'total_boxes_created': 0,
-                    'total_time_spent_seconds': 0,
-                }
-            )
-            
-            AnnotatorStats.objects.filter(pk=overall_stats.pk).update(
-                total_images_annotated=F('total_images_annotated') + 1,
-                total_boxes_created=F('total_boxes_created') + boxes_count,
-                total_time_spent_seconds=F('total_time_spent_seconds') + time_spent_seconds,
-                last_annotation_at=now
-            )
-            
-            # Refresh and update averages
-            overall_stats.refresh_from_db()
-            avg_updates = {}
-            if overall_stats.total_images_annotated > 0:
-                avg_updates['avg_seconds_per_frame'] = overall_stats.total_time_spent_seconds / overall_stats.total_images_annotated
-            if overall_stats.total_time_spent_seconds > 0:
-                avg_updates['avg_boxes_per_second'] = overall_stats.total_boxes_created / overall_stats.total_time_spent_seconds
-            if overall_stats.total_boxes_created > 0:
-                avg_updates['avg_seconds_per_box'] = overall_stats.total_time_spent_seconds / overall_stats.total_boxes_created
-            
-            if avg_updates:
-                AnnotatorStats.objects.filter(pk=overall_stats.pk).update(**avg_updates)
-        
+
         # Fetch fresh image with all related data for efficient serialization
         image = Image.objects.select_related(
             'batch', 'assigned_to', 'annotated_by', 'verified_by', 'flagged_by', 'rectified_by'
@@ -3055,6 +3066,7 @@ class ImageViewSet(viewsets.ModelViewSet):
             'annotations__class_label',
             'batch__class_labels'
         ).get(pk=pk)
+
         return Response(ImageDetailSerializer(image).data)
     
     @action(detail=True, methods=['post'])

@@ -1,0 +1,91 @@
+# Separate copy of the Drishti backend for load and chaos tests.
+#
+# It never touches the real stack: its own project name, network, database, port and log
+# folder. It has no R2 keys, so it can't read or write the real bucket. The chaos monkey
+# only acts on containers of this project (label com.docker.compose.project=drishti-loadtest).
+#
+# The backend runs the same gunicorn command as backend/Dockerfile (production), so the
+# numbers match production settings. Change LT_GUNICORN_* in loadtest/.env to try others.
+
+name: drishti-loadtest
+
+services:
+  db:
+    image: postgres:14
+    user: postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: drishti_loadtest
+      POSTGRES_HOST_AUTH_METHOD: trust
+    # pg_stat_statements lists the slowest SQL after a run. max_connections matches the
+    # postgres:14 default that production uses.
+    command: >
+      postgres
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+      -c max_connections=100
+      -c log_lock_waits=on
+      -c deadlock_timeout=500ms
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - lt-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: always
+    cpus: ${LT_DB_CPUS:-4}
+    mem_limit: ${LT_DB_MEM:-2g}
+
+  backend:
+    # backend/Dockerfile and Dockerfile.dev install the same packages. With ENV=prod and the
+    # prod gunicorn command below, this equals a fresh docker-compose.prod.yml build.
+    image: ${LT_BACKEND_IMAGE:-drishti-dev-backend:latest}
+    environment:
+      ENV: prod
+      HOME: /opt
+      DB_NAME: drishti_loadtest
+      DB_USER: postgres
+      DB_PASS: postgres
+      DB_HOST: db
+      DB_PORT: "5432"
+      # Empty R2 settings: images are served from local files only.
+      R2_ACCESS_KEY_ID: ""
+      R2_SECRET_ACCESS_KEY: ""
+      R2_ENDPOINT: ""
+      DRISHTI_LOADTEST: "1"
+      # 0 = like production (ENV=prod). Set LT_DJANGO_DEBUG=1 to measure what DEBUG costs.
+      DJANGO_DEBUG: ${LT_DJANGO_DEBUG:-0}
+      DRISHTI_CHAOS_FILE: /chaos/chaos.json
+    command: >
+      gunicorn drishti.wsgi:application --bind 0.0.0.0:8000
+      ${LT_GUNICORN_RELOAD---reload}
+      --workers ${LT_GUNICORN_WORKERS:-8}
+      --threads ${LT_GUNICORN_THREADS:-8}
+      --timeout ${LT_GUNICORN_TIMEOUT:-120}
+    volumes:
+      - ../backend:/opt/:Z
+      # Keep this stack's logs out of backend/logs.
+      - lt-logs:/opt/logs
+      - lt-media:/loadtest-media
+      - ./chaos:/chaos
+    ports:
+      - "127.0.0.1:8100:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: always
+    cpus: ${LT_BACKEND_CPUS:-6}
+    mem_limit: ${LT_BACKEND_MEM:-4g}
+
+volumes:
+  lt-db:
+  lt-logs:
+  lt-media:
+
+networks:
+  default:
+    name: drishti-loadtest-net

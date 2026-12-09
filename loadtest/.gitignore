@@ -1,0 +1,11 @@
+.venv/
+results/
+chaos/chaos.json
+chaos/chaos.json.tmp
+__pycache__/
+# Personal scaling notes and logs
+BUGS.md
+SCALING_LOG.md
+scaling_log.jsonl
+steps/
+.bench-index
