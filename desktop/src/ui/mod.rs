@@ -3,6 +3,7 @@ pub mod canvas;
 pub mod class_popup;
 pub mod images;
 pub mod login;
+pub mod review;
 pub mod work;
 
 use eframe::egui::{self, Color32, RichText, Stroke};

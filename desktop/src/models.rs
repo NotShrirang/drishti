@@ -19,6 +19,11 @@ pub struct User {
 }
 
 impl User {
+    /// Same roles as hasAdminAccess() in the webapp. These users review work.
+    pub fn is_admin(&self) -> bool {
+        matches!(self.role.as_str(), "super_admin" | "ml_engineer" | "data_admin")
+    }
+
     pub fn display_name(&self) -> String {
         let full = format!("{} {}", self.first_name, self.last_name);
         let full = full.trim();
@@ -54,6 +59,9 @@ pub struct BatchSummary {
     pub verified_images: i64,
     #[serde(default)]
     pub downloaded_at: Option<String>,
+    /// Boxes with open quality issues. Only in the admin batch list.
+    #[serde(default)]
+    pub qa_issues: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -115,6 +123,10 @@ pub struct ImageListItem {
     #[serde(default)]
     pub verification_status: String,
     #[serde(default)]
+    pub assigned_to: Option<i64>,
+    #[serde(default)]
+    pub assigned_to_name: Option<String>,
+    #[serde(default)]
     pub annotated_by_name: Option<String>,
     #[serde(default)]
     pub flagged_by_name: Option<String>,
@@ -153,6 +165,9 @@ pub struct ImagePage {
 /// AnnotationSerializer.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Annotation {
+    /// Server id. None for boxes drawn on this PC. A save gives every box a new id.
+    #[serde(default)]
+    pub id: Option<i64>,
     /// class_label primary key.
     pub class_label: i64,
     #[serde(default)]
@@ -167,14 +182,195 @@ pub struct Annotation {
     pub height: f32,
     #[serde(default)]
     pub quality_status: String,
+    /// An admin looked at the QA issue and said it is fine.
+    #[serde(default)]
+    pub quality_issue_suppressed: bool,
 }
 
 impl Annotation {
+    /// An open QA issue: blurry, pixelated or small, and not waved through by an admin.
     pub fn has_quality_issue(&self) -> bool {
-        !self.quality_status.is_empty()
-            && self.quality_status != "okay"
-            && self.quality_status != "unknown"
+        !self.quality_issue_suppressed && is_qa_issue(&self.quality_status)
     }
+}
+
+pub fn is_qa_issue(status: &str) -> bool {
+    matches!(status, "blurry" | "pixelated" | "small_object")
+}
+
+/// Plain words for a QA status, for annotators.
+pub fn qa_text(status: &str) -> &'static str {
+    match status {
+        "blurry" => "blurry",
+        "pixelated" => "pixelated",
+        "small_object" => "too small",
+        "okay" => "okay",
+        _ => "not checked",
+    }
+}
+
+/// What the annotator should do about a QA status.
+pub fn qa_hint(status: &str) -> &'static str {
+    match status {
+        "blurry" => "The object inside this box is blurry. Check the class is right, or remove the box if you can't tell what it is.",
+        "pixelated" => "The object inside this box is too low-res to see clearly. Check the class, or remove the box if you can't tell what it is.",
+        "small_object" => "This box is very small. Check it fits the object tightly, and that the object is really there.",
+        _ => "",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Review (admin) endpoints
+// ---------------------------------------------------------------------------
+
+/// GET /batches/{id}/stats/ (only the parts we show).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct BatchStats {
+    #[serde(default)]
+    pub status_distribution: std::collections::HashMap<String, i64>,
+    #[serde(default)]
+    pub class_distribution: Vec<ClassDist>,
+    #[serde(default)]
+    pub annotator_progress: Vec<AnnotatorProgress>,
+    #[serde(default)]
+    pub quality_stats: QualityStats,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ClassDist {
+    #[serde(default)]
+    pub class_id: i64,
+    #[serde(default)]
+    pub class_name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub instance_count: i64,
+    #[serde(default)]
+    pub image_count: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AnnotatorProgress {
+    #[serde(default, rename = "assigned_to__id")]
+    pub id: i64,
+    #[serde(default, rename = "assigned_to__username")]
+    pub username: String,
+    #[serde(default)]
+    pub total: i64,
+    #[serde(default)]
+    pub completed: i64,
+    #[serde(default)]
+    pub verified: i64,
+    #[serde(default)]
+    pub pending: i64,
+    #[serde(default)]
+    pub speed: Speed,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Speed {
+    #[serde(default)]
+    pub avg_seconds_per_frame: f64,
+    #[serde(default)]
+    pub avg_seconds_per_box: f64,
+    #[serde(default)]
+    pub total_boxes_created: i64,
+    #[serde(default)]
+    pub total_time_spent_seconds: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct QualityStats {
+    #[serde(default)]
+    pub total_annotations: i64,
+    #[serde(default)]
+    pub issue_rate: f64,
+    #[serde(default)]
+    pub blurry: i64,
+    #[serde(default)]
+    pub pixelated: i64,
+    #[serde(default)]
+    pub small_object: i64,
+    #[serde(default)]
+    pub okay: i64,
+    #[serde(default)]
+    pub unknown: i64,
+}
+
+/// One row of GET /batches/{id}/annotator_qa_stats/. The "blame" table.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AnnotatorQa {
+    #[serde(default)]
+    pub annotator_id: i64,
+    #[serde(default)]
+    pub annotator_name: String,
+    #[serde(default)]
+    pub images_count: i64,
+    #[serde(default)]
+    pub total_annotations: i64,
+    #[serde(default)]
+    pub okay: i64,
+    #[serde(default)]
+    pub blurry: i64,
+    #[serde(default)]
+    pub pixelated: i64,
+    #[serde(default)]
+    pub small_object: i64,
+    #[serde(default)]
+    pub issues: i64,
+    #[serde(default)]
+    pub error_rate: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AnnotatorQaList {
+    #[serde(default)]
+    pub annotator_stats: Vec<AnnotatorQa>,
+}
+
+/// One box with a QA issue, from GET /batches/{id}/quality_issues/.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct QualityIssue {
+    pub id: i64,
+    #[serde(default)]
+    pub image: i64,
+    #[serde(default)]
+    pub image_filename: String,
+    #[serde(default)]
+    pub class_id: i64,
+    #[serde(default)]
+    pub class_name: String,
+    #[serde(default)]
+    pub class_color: String,
+    #[serde(default)]
+    pub quality_status: String,
+    #[serde(default)]
+    pub quality_score: Option<f64>,
+    #[serde(default)]
+    pub quality_issue_suppressed: bool,
+    #[serde(default)]
+    pub quality_suppressed_by_name: Option<String>,
+    #[serde(default)]
+    pub quality_suppression_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct QualityIssueList {
+    #[serde(default)]
+    pub annotations: Vec<QualityIssue>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FlaggedList {
+    #[serde(default)]
+    pub images: Vec<ImageListItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ImageIds {
+    #[serde(default)]
+    pub image_ids: Vec<i64>,
 }
 
 /// ImageDetailSerializer.
@@ -191,6 +387,8 @@ pub struct ImageDetail {
     pub status: String,
     #[serde(default)]
     pub verification_status: String,
+    #[serde(default)]
+    pub assigned_to_name: Option<String>,
     #[serde(default)]
     pub annotated_by_name: Option<String>,
     #[serde(default)]
@@ -273,13 +471,25 @@ pub struct ImageQuery {
     /// "issues" or "okay".
     pub quality: Option<String>,
     pub filename: String,
+    /// Admins only: images assigned to this user id.
+    pub assigned_to: Option<i64>,
     pub sort: SortCol,
     pub desc: bool,
 }
 
 impl Default for ImageQuery {
     fn default() -> Self {
-        Self { status: None, review: None, boxes: None, classes: vec![], quality: None, filename: String::new(), sort: SortCol::Id, desc: false }
+        Self {
+            status: None,
+            review: None,
+            boxes: None,
+            classes: vec![],
+            quality: None,
+            filename: String::new(),
+            assigned_to: None,
+            sort: SortCol::Id,
+            desc: false,
+        }
     }
 }
 
@@ -318,6 +528,9 @@ impl ImageQuery {
         let f = self.filename.trim();
         if !f.is_empty() {
             q.push(("filename", f.to_string()));
+        }
+        if let Some(a) = self.assigned_to {
+            q.push(("assigned_to", a.to_string()));
         }
         if self.sort != SortCol::Id || self.desc {
             q.push(("ordering", format!("{}{}", if self.desc { "-" } else { "" }, self.sort.key())));
@@ -376,6 +589,9 @@ impl ImageQuery {
         }
         let f = self.filename.trim().to_lowercase();
         if !f.is_empty() && !it.filename.to_lowercase().contains(&f) {
+            return false;
+        }
+        if self.assigned_to.is_some() && self.assigned_to != it.assigned_to {
             return false;
         }
         true

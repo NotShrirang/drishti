@@ -1,4 +1,5 @@
-//! Thin blocking client for the Drishti backend. Only annotator endpoints are used.
+//! Thin blocking client for the Drishti backend. Annotator endpoints, plus the review
+//! endpoints that admins use.
 //! All calls run on worker threads, never on the UI thread.
 
 use std::io::Read;
@@ -211,6 +212,71 @@ impl Api {
 
     pub fn rectify(&self, image_id: i64) -> ApiResult<ImageDetail> {
         self.post_json(&format!("/images/{image_id}/rectify/"), json!({}))
+    }
+
+    // ---------- review (admins) ----------
+
+    /// All batches. The backend returns a plain list, or a page if pagination is turned on.
+    pub fn batches(&self) -> ApiResult<Vec<BatchSummary>> {
+        let v: Value = self.get_json("/batches/", &[])?;
+        let list = if v.is_array() { v } else { v.get("results").cloned().unwrap_or(Value::Array(vec![])) };
+        serde_json::from_value(list).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    pub fn verify(&self, image_id: i64) -> ApiResult<ImageDetail> {
+        self.post_json(&format!("/images/{image_id}/verify/"), json!({}))
+    }
+
+    pub fn flag(&self, image_id: i64, reason: &str) -> ApiResult<ImageDetail> {
+        self.post_json(&format!("/images/{image_id}/flag/"), json!({ "reason": reason }))
+    }
+
+    pub fn batch_stats(&self, batch_id: i64) -> ApiResult<BatchStats> {
+        self.get_json(&format!("/batches/{batch_id}/stats/"), &[])
+    }
+
+    pub fn annotator_qa_stats(&self, batch_id: i64) -> ApiResult<Vec<AnnotatorQa>> {
+        let r: AnnotatorQaList = self.get_json(&format!("/batches/{batch_id}/annotator_qa_stats/"), &[])?;
+        Ok(r.annotator_stats)
+    }
+
+    /// `status`: blurry, pixelated, small_object or None for all. `suppressed`: "true", "false" or "all".
+    pub fn quality_issues(&self, batch_id: i64, status: Option<&str>, suppressed: &str) -> ApiResult<Vec<QualityIssue>> {
+        let mut q = vec![("suppressed", suppressed.to_string())];
+        if let Some(s) = status {
+            q.push(("status", s.to_string()));
+        }
+        let r: QualityIssueList = self.get_json(&format!("/batches/{batch_id}/quality_issues/"), &q)?;
+        Ok(r.annotations)
+    }
+
+    pub fn suppress_issue(&self, annotation_id: i64, suppress: bool, note: &str) -> ApiResult<Value> {
+        self.post_json(&format!("/annotations/{annotation_id}/suppress_issue/"), json!({ "suppress": suppress, "note": note }))
+    }
+
+    /// Flagged and rectified images. Annotators only get their own.
+    pub fn flagged_images(&self, batch_id: i64) -> ApiResult<Vec<ImageListItem>> {
+        let r: FlaggedList = self.get_json(&format!("/batches/{batch_id}/flagged_images/"), &[])?;
+        Ok(r.images)
+    }
+
+    pub fn all_image_ids(&self, batch_id: i64) -> ApiResult<Vec<i64>> {
+        let r: ImageIds = self.get_json(&format!("/batches/{batch_id}/all_image_ids/"), &[])?;
+        Ok(r.image_ids)
+    }
+
+    /// Run the blur / pixelation / size checks on one image. Same settings as the webapp.
+    pub fn validate_image(&self, batch_id: i64, image_id: i64) -> ApiResult<Value> {
+        self.post_json(
+            &format!("/batches/{batch_id}/validate_image_annotations/"),
+            json!({
+                "image_id": image_id,
+                "blur_threshold": 50.0,
+                "pixelation_threshold": 8.0,
+                "min_area_ratio": 0.002,
+                "class_thresholds": {},
+            }),
+        )
     }
 }
 

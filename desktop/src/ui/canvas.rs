@@ -400,16 +400,27 @@ impl Canvas {
                 } else {
                     painter.rect_stroke(r, 0.0, Stroke::new(2.0, color), egui::StrokeKind::Middle);
                 }
+                let issue = a.has_quality_issue();
+                if issue {
+                    // Dashed outline in the QA colour, so problem boxes stand out even with labels hidden.
+                    let qc = crate::ui::review::qa_color(&a.quality_status);
+                    let o = r.expand(4.0);
+                    let pts = [o.left_top(), o.right_top(), o.right_bottom(), o.left_bottom(), o.left_top()];
+                    painter.extend(Shape::dashed_line(&pts, Stroke::new(2.0, qc), 6.0, 4.0));
+                }
                 if inp.labels_visible {
-                    let text = if a.has_quality_issue() {
-                        format!("{} ⚠{}", a.class_name, a.quality_status.replace('_', " "))
-                    } else {
-                        a.class_name.clone()
-                    };
-                    let galley = painter.layout_no_wrap(text, font.clone(), Color32::WHITE);
+                    let galley = painter.layout_no_wrap(a.class_name.clone(), font.clone(), Color32::WHITE);
                     let bg = Rect::from_min_size(Pos2::new(r.min.x, r.min.y - 20.0), Vec2::new(galley.size().x + 6.0, 20.0));
                     painter.rect_filled(bg, 0.0, color);
                     painter.galley(Pos2::new(bg.min.x + 3.0, bg.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+                }
+                if issue {
+                    // "⚠ blurry" tag under the box, in the QA colour.
+                    let qc = crate::ui::review::qa_color(&a.quality_status);
+                    let galley = painter.layout_no_wrap(format!("⚠ {}", crate::models::qa_text(&a.quality_status)), font.clone(), Color32::BLACK);
+                    let bg = Rect::from_min_size(Pos2::new(r.min.x - 4.0, r.max.y + 5.0), Vec2::new(galley.size().x + 6.0, 18.0));
+                    painter.rect_filled(bg, 2.0, qc);
+                    painter.galley(Pos2::new(bg.min.x + 3.0, bg.center().y - galley.size().y / 2.0), galley, Color32::BLACK);
                 }
             }
         }

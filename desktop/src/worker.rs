@@ -29,16 +29,42 @@ pub const OFFLINE_MISS: &str = "This image is not saved on this PC and the serve
 
 pub enum Job {
     MyWork,
+    /// All batches, for admins.
+    Batches,
     Batch { batch_id: i64 },
     Page { batch_id: i64, query: ImageQuery, page: i64 },
     Image { image_id: i64, batch_id: i64, prefetch: bool },
+    Review { batch_id: i64, call: ReviewCall },
+}
+
+/// Review screens. These need the server. Nothing here is cached on this PC.
+#[derive(Clone, Debug)]
+pub enum ReviewCall {
+    /// Batch stats and the per-annotator QA table (admins).
+    Stats,
+    /// Flagged and rectified images. Annotators get only their own.
+    Flagged,
+    /// Boxes with QA issues. `status` None means all kinds. `suppressed` is "true", "false" or "all".
+    Issues { status: Option<String>, suppressed: String },
+    Suppress { annotation_id: i64, suppress: bool, note: String },
+}
+
+pub enum ReviewData {
+    Stats(Box<BatchStats>, Result<Vec<AnnotatorQa>, String>),
+    Flagged(Vec<ImageListItem>),
+    Issues(Vec<QualityIssue>),
+    Suppressed,
 }
 
 pub enum Msg {
     LoginOk(Session),
     LoginErr(String),
     MyWork { work: Result<MyWork, String>, from_cache: bool, offline_counts: HashMap<i64, usize> },
+    Batches { result: Result<Vec<BatchSummary>, String>, from_cache: bool, offline_counts: HashMap<i64, usize> },
     Batch(BatchDetail),
+    Review { batch_id: i64, call: ReviewCall, result: Result<ReviewData, String> },
+    /// Progress of "Check quality" on a batch.
+    Validate { batch_id: i64, done: usize, total: usize, issues: usize, finished: bool, error: Option<String> },
     Page { batch_id: i64, query: ImageQuery, page: i64, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool> },
     Image { image_id: i64, detail: Option<ImageDetail>, pixels: Option<Arc<egui::ColorImage>>, error: Option<String>, prefetch: bool },
     Download { batch_id: i64, done: usize, total: usize, failed: usize, finished: bool, error: Option<String> },
@@ -74,6 +100,8 @@ pub struct Shared {
     pub auth_failed: AtomicBool,
     pub downloading: AtomicBool,
     pub cancel_download: AtomicBool,
+    pub validating: AtomicBool,
+    pub cancel_validate: AtomicBool,
     /// Unix time of the last successful contact with the server.
     pub last_contact: AtomicU64,
     tx: Sender<Msg>,
@@ -175,6 +203,7 @@ impl Shared {
         self.queues.lock().unwrap().stop = true;
         self.cv.notify_all();
         self.cancel_download.store(true, Ordering::Relaxed);
+        self.cancel_validate.store(true, Ordering::Relaxed);
         let mut g = self.sync_lock.lock().unwrap();
         *g = true;
         self.sync_cv.notify_one();
@@ -215,6 +244,8 @@ pub fn start(session: &Session, tx: Sender<Msg>, ctx: egui::Context) -> Arc<Shar
         auth_failed: AtomicBool::new(false),
         downloading: AtomicBool::new(false),
         cancel_download: AtomicBool::new(false),
+        validating: AtomicBool::new(false),
+        cancel_validate: AtomicBool::new(false),
         last_contact: AtomicU64::new(0),
         tx,
         ctx,
@@ -284,6 +315,56 @@ fn run_job(s: &Shared, job: Job) {
                 }
             }
             s.send(Msg::MyWork { work, from_cache, offline_counts });
+        }
+        Job::Batches => {
+            let r = s.api().batches();
+            s.note(&r);
+            let (result, from_cache) = match r {
+                Ok(b) => {
+                    s.store.save_batches(&b);
+                    (Ok(b), false)
+                }
+                Err(e) => match s.store.load_batches() {
+                    Some(b) => (Ok(b), true),
+                    None => (Err(e.to_string()), false),
+                },
+            };
+            let mut offline_counts = HashMap::new();
+            if let Ok(list) = &result {
+                for b in list {
+                    offline_counts.insert(b.id, count_cached(&s.store, b.id));
+                }
+            }
+            s.send(Msg::Batches { result, from_cache, offline_counts });
+        }
+        Job::Review { batch_id, call } => {
+            let api = s.api();
+            let result = match &call {
+                ReviewCall::Stats => {
+                    let r = api.batch_stats(batch_id);
+                    s.note(&r);
+                    r.map(|st| {
+                        let qa = api.annotator_qa_stats(batch_id).map_err(|e| e.to_string());
+                        ReviewData::Stats(Box::new(st), qa)
+                    })
+                }
+                ReviewCall::Flagged => {
+                    let r = api.flagged_images(batch_id);
+                    s.note(&r);
+                    r.map(ReviewData::Flagged)
+                }
+                ReviewCall::Issues { status, suppressed } => {
+                    let r = api.quality_issues(batch_id, status.as_deref(), suppressed);
+                    s.note(&r);
+                    r.map(ReviewData::Issues)
+                }
+                ReviewCall::Suppress { annotation_id, suppress, note } => {
+                    let r = api.suppress_issue(*annotation_id, *suppress, note);
+                    s.note(&r);
+                    r.map(|_| ReviewData::Suppressed)
+                }
+            };
+            s.send(Msg::Review { batch_id, call, result: result.map_err(|e| e.to_string()) });
         }
         Job::Batch { batch_id } => {
             let r = s.api().batch_detail(batch_id);
@@ -415,6 +496,7 @@ fn apply_local_edits(s: &Shared, d: &mut ImageDetail) {
             .map(|b| {
                 let c = labels.get(&b.class_label_id);
                 Annotation {
+                    id: None,
                     class_label: b.class_label_id,
                     class_id: c.map(|c| c.class_id).unwrap_or(0),
                     class_name: c.map(|c| c.name.clone()).unwrap_or_else(|| "?".into()),
@@ -424,6 +506,7 @@ fn apply_local_edits(s: &Shared, d: &mut ImageDetail) {
                     width: b.width,
                     height: b.height,
                     quality_status: String::new(),
+                    quality_issue_suppressed: false,
                 }
             })
             .collect();
@@ -433,6 +516,24 @@ fn apply_local_edits(s: &Shared, d: &mut ImageDetail) {
     }
     if ob.pending_rectify(d.id) {
         d.verification_status = "rectified".into();
+    }
+    apply_review(d, ob.pending_review(d.id).as_ref());
+}
+
+/// What the server does on verify / flag, done locally so the UI shows it before sync.
+pub fn apply_review(d: &mut ImageDetail, kind: Option<&OutboxKind>) {
+    match kind {
+        Some(OutboxKind::Verify) => {
+            d.verification_status = "verified".into();
+            d.status = "verified".into();
+            d.flag_reason = None;
+            d.flagged_by_name = None;
+        }
+        Some(OutboxKind::Flag { reason }) => {
+            d.verification_status = "flagged".into();
+            d.flag_reason = Some(reason.clone());
+        }
+        _ => {}
     }
 }
 
@@ -534,6 +635,72 @@ fn download_batch(s: &Shared, batch_id: i64) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
+// Quality check (admins): run the webapp's blur / pixelation / size checks
+// ---------------------------------------------------------------------------
+
+pub fn start_validate(s: &Arc<Shared>, batch_id: i64) {
+    if s.validating.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    s.cancel_validate.store(false, Ordering::SeqCst);
+    let s = s.clone();
+    thread::Builder::new()
+        .name("drishti-validate".into())
+        .spawn(move || {
+            validate_batch(&s, batch_id);
+            s.validating.store(false, Ordering::SeqCst);
+        })
+        .expect("spawn validate");
+}
+
+fn validate_batch(s: &Shared, batch_id: i64) {
+    let api = s.api();
+    let r = api.all_image_ids(batch_id);
+    s.note(&r);
+    let ids = match r {
+        Ok(ids) => ids,
+        Err(e) => {
+            s.send(Msg::Validate { batch_id, done: 0, total: 0, issues: 0, finished: true, error: Some(e.to_string()) });
+            return;
+        }
+    };
+    let total = ids.len();
+    let (mut done, mut issues, mut errors) = (0, 0, 0);
+    let mut last_msg = Instant::now();
+    for id in ids {
+        if s.cancel_validate.load(Ordering::Relaxed) {
+            s.send(Msg::Validate { batch_id, done, total, issues, finished: true, error: Some("Stopped".into()) });
+            return;
+        }
+        // One image at a time, like the webapp. The server decodes each image, so this is slow.
+        let r = api.validate_image(batch_id, id);
+        s.note(&r);
+        match r {
+            Ok(v) => {
+                if let Some(f) = v.get("issues_found") {
+                    for k in ["blurry", "pixelated", "small_object"] {
+                        issues += f.get(k).and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+                    }
+                }
+            }
+            Err(e) if e.is_network() => {
+                s.send(Msg::Validate { batch_id, done, total, issues, finished: true, error: Some(e.to_string()) });
+                return;
+            }
+            // A missing image file only skips that image.
+            Err(_) => errors += 1,
+        }
+        done += 1;
+        if last_msg.elapsed() > Duration::from_millis(300) {
+            last_msg = Instant::now();
+            s.send(Msg::Validate { batch_id, done, total, issues, finished: false, error: None });
+        }
+    }
+    let error = (errors > 0).then(|| format!("{errors} image(s) could not be checked"));
+    s.send(Msg::Validate { batch_id, done, total, issues, finished: true, error });
+}
+
+// ---------------------------------------------------------------------------
 // Sync thread
 // ---------------------------------------------------------------------------
 
@@ -557,6 +724,8 @@ fn sync_loop(s: Arc<Shared>) {
                     }
                     OutboxKind::SetStatus { status } => api.update_status(item.image_id, status).map(Some),
                     OutboxKind::Rectify => api.rectify(item.image_id).map(Some),
+                    OutboxKind::Verify => api.verify(item.image_id).map(Some),
+                    OutboxKind::Flag { reason } => api.flag(item.image_id, reason).map(Some),
                 };
                 s.note(&r);
                 match r {
