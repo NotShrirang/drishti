@@ -185,5 +185,10 @@ export const analyticsAPI = {
   get: (params) => api.get('/analytics/', { params }),
 };
 
+// Installers for the desktop and Android apps. Public, works without a login.
+export const downloadsAPI = {
+  get: () => api.get('/downloads/'),
+};
+
 export default api;
 

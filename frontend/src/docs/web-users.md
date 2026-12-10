@@ -1,0 +1,74 @@
+# Users
+
+The **Users** page is for admins. It shows who has an account, and how the annotators are doing.
+
+## Add a user
+
+1. Click **Add User**. The window **Create New User** opens.
+2. Fill in the fields:
+
+   | Field | Rule |
+   |---|---|
+   | **First Name**, **Last Name** | Optional |
+   | **Username** | Required. The user signs in with it. Use lower case with no spaces, so it is easy to type. |
+   | **Email** | Optional |
+   | **Password** | Required, at least 6 characters |
+   | **Role** | Data Annotator (default), Data Admin, ML Engineer or Super Admin |
+
+3. Click **Create User**.
+4. Give the user their username, their password and the server address. Point them to the [Downloads](/downloads) page for the apps.
+5. Ask them to change the password after the first sign-in. See [Sign in](/docs/sign-in#change-your-password).
+
+See [Roles](/docs/roles) for what each role can do. Any admin can create a user of any role.
+
+## What you cannot do on this page
+
+The web app has no screen for these:
+
+- Reset the password of another user.
+- Turn off or delete an account.
+- Change a role, a name or an email.
+
+The Android app can edit a user and turn an account off with the switch **Can sign in**. See [Android app: admin tools](/docs/android-admin#users). For a password reset, ask the person who runs the server.
+
+A username can be changed with the pencil icon in the table, on a wide screen. Only Data Admins and ML Engineers see the pencil.
+
+## The count cards
+
+**Super Admins**, **ML Engineers**, **Data Admins**, **Data Annotators**: the number of accounts with each role.
+
+## Annotator Progress & Performance
+
+One row for each annotator, over all batches.
+
+| Column | Meaning |
+|---|---|
+| **Batches** | Batches in which the person has images. |
+| **Annotated** | Their images with the status Annotated. |
+| **Verified** | Their images that an admin verified. |
+| **Pending** | Their images that are not done yet. |
+| **Progress** | Done as a percent of assigned. |
+
+Click **Show Speeds** for more columns:
+
+| Column | Meaning |
+|---|---|
+| **Per Frame** | Average time for one image. |
+| **Per Box** | Average time for one box. |
+| **Boxes/min** | Boxes per minute. |
+| **Total Boxes**, **Total Time** | Sums over all their work. |
+
+> **Note:** Breaks longer than 60 seconds are not counted as work time. In the web app, time is only recorded when the annotator saves by hand with Ctrl+S. The desktop and Android apps send the time with every save. So speed numbers of people who annotate in the browser can be too low or missing.
+
+## All Users
+
+The tabs **All**, **SUPER ADMIN**, **ML ENGINEER**, **DATA ADMIN** and **DATA ANNOTATOR** filter the table by role.
+
+| Column | Meaning |
+|---|---|
+| **User**, **Email**, **Role** | The account. |
+| **Annotations** | Boxes the user made. |
+| **QA Validated** | Boxes of the user that the quality check has looked at. |
+| **QA Issues** | Boxes that the quality check marked. |
+| **Error Rate** | QA issues as a percent of QA validated. |
+| **Status** | Active or Inactive. |

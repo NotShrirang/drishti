@@ -1,0 +1,101 @@
+# Batches: create and import
+
+The **Batches** page lists every batch you can see. Admins create new batches here.
+
+## The batch list
+
+Each card shows:
+
+- Up to 3 sample images, the batch name and "by" the creator.
+- The status badge. See [batch status](/docs/workflow#batch-status).
+- **Images**, **Done** (annotated + verified), **Pending**, and **QA Issues** if there are any.
+- **Annotation Progress** as a percent.
+
+Click a card to open the batch. See [Inside a batch](/docs/web-batch-detail).
+
+To rename a batch, hover over the card and click the pencil icon. Press Enter to save or Escape to cancel. Only Data Admins and ML Engineers see the pencil.
+
+While a batch is importing, the card shows the progress text. Hover and click **View** to open the progress window again. A failed batch shows its error text on the card.
+
+Annotators only see batches in which images are assigned to them.
+
+## Before you start
+
+1. **Images must come as a zip file or a Google Drive link.** You cannot upload loose image files or a folder from your PC.
+2. **Image types**: .jpg, .jpeg, .png, .bmp, .webp.
+3. **Upload size**: one upload can be up to 500 MB. Through a public internet address the limit can be lower, about 100 MB. The page does not check the size before it uploads. For bigger data, use a Google Drive link, or ask the person who runs the server to import the file on the server.
+4. **Google Drive items must be shared as "Anyone with the link".**
+5. **Video batches need a model.** Upload one on the **Models** page first. See [Models](/docs/web-models).
+
+## Create a batch
+
+Click **New Batch**. The window **Create New Batch** has three tabs.
+
+### Tab 1: Annotated Frames
+
+Use this for images. They may already have YOLO label files, or have no labels at all.
+
+1. Type the **Batch Name**.
+2. Choose the **Source Type**:
+   - **Google Drive Link**: a link to a folder or a zip file.
+   - **Direct Upload**: pick a `.zip` file from your PC.
+3. Optional: fill in **Class Labels**. There are three ways:
+   - **Manual**: type each name and pick a colour.
+   - **Upload**: pick a `classes.txt` file.
+   - **Paste**: paste the names into the text box.
+
+   Write one name per line. The first line is class 0, the second is class 1, and so on.
+4. Click **Download & Create**.
+
+**How label files are read**
+
+- A label file must be in the same folder as its image, with the same name and `.txt`. Example: `frame_001.jpg` and `frame_001.txt`.
+- A separate `labels/` folder is **not** read.
+- A class is only created when its number appears in at least one label file. Numbers with no name become "Class_0", "Class_1" and so on.
+- A zip with no label files gives a batch with **no classes**. Add them afterwards with **Labels** on the batch page. Annotators cannot draw boxes until the batch has classes.
+
+### Tab 2: Raw Videos
+
+Use this for videos. The server cuts them into frames, and a model draws the first boxes.
+
+1. Type the **Batch Name**.
+2. Choose the source:
+   - **Google Drive Link**: a folder, a zip file or one video.
+   - **Direct Upload**: a `.zip`, `.mp4`, `.avi`, `.mov`, `.mkv` or `.webm` file.
+3. Pick the **YOLO Model for Inference**. Only active models are listed. If the list is empty, click **Go to Models** and upload one.
+4. Set **Extract Every N Frames**. The default is 20. For a 30 fps video, 30 means one frame per second. A smaller number gives more frames.
+5. Click **Process Videos**.
+
+The classes of the batch come from the class names of the model.
+
+### Tab 3: Cloudflare R2
+
+Use this to import videos from a Cloudflare R2 bucket (cloud storage).
+
+1. Fill in **Endpoint**, **Access key ID**, **Secret access key** and **Bucket name**. The keys are used only for this import. They are not saved.
+2. Click **Connect and show folders**.
+3. Tick the folders you want. Click a folder name to open it. **Use this whole folder** takes the folder with all its sub-folders.
+4. Pick the model and set **Extract Every N Frames**, as in tab 2.
+5. Click **Import & Process**.
+
+All the folders you tick go into one batch. Only videos are imported: .mp4, .avi, .mov, .mkv, .flv, .wmv, .webm.
+
+## The progress window
+
+After you create a batch, a window shows the steps.
+
+| Batch type | Steps |
+|---|---|
+| Images | Upload or Download, Extract, Process, Ready |
+| Videos | Download or Upload, Split, Inference, Finalize, Done |
+| R2 | Download, Split, Model, Save |
+
+- You can close the window. The import keeps running on the server.
+- Video batches show **View partial results** as soon as some frames are ready.
+- When it ends, click **View Batch & Start Annotating**.
+- If it fails, the window shows the error text.
+
+## What to do next
+
+1. Open the batch and check the classes: [Classes and assigning work](/docs/web-assign).
+2. Assign the images to annotators. Until you do, annotators do not see the batch.

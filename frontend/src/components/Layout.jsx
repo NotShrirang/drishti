@@ -15,6 +15,8 @@ import {
   ChevronLeft,
   BarChart3,
   Trash2,
+  Download,
+  BookOpen,
 } from "lucide-react";
 
 export default function Layout() {
@@ -52,6 +54,10 @@ export default function Layout() {
   if (user?.role === "ml_engineer" || user?.role === "super_admin") {
     navItems.push({ to: "/analytics", icon: BarChart3, label: "Analytics" });
   }
+
+  // For everyone: the desktop and Android apps, and the help pages.
+  navItems.push({ to: "/downloads", icon: Download, label: "Downloads" });
+  navItems.push({ to: "/docs", icon: BookOpen, label: "Help" });
 
   return (
     <div className="flex h-[100dvh] bg-slate-100 overflow-hidden">
@@ -131,7 +137,7 @@ export default function Layout() {
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 p-3">
+        <nav className="flex-1 p-3 overflow-y-auto">
           <ul className="space-y-1">
             {navItems.map((item) => (
               <li key={item.to}>

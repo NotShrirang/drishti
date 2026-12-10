@@ -23,6 +23,7 @@ class JWTAuthenticationMiddleware:
     PUBLIC_PATHS = [
         '/api/auth/login/',
         '/api/desktop/',  # desktop app updates, checked by signature in the app
+        '/api/downloads/',  # installer list for the Downloads page, shown before login too
         '/admin/',
     ]
     

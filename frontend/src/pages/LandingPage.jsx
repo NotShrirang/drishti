@@ -463,6 +463,18 @@ export default function LandingPage() {
             >
               Shortcuts
             </a>
+            <Link
+              to="/downloads"
+              className="hover:text-slate-900 dark:hover:text-white transition"
+            >
+              Downloads
+            </Link>
+            <Link
+              to="/docs"
+              className="hover:text-slate-900 dark:hover:text-white transition"
+            >
+              Help
+            </Link>
           </nav>
           <div className="flex items-center gap-2">
             <ThemeToggle />

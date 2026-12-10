@@ -21,5 +21,7 @@ urlpatterns = [
     # Auto update for the desktop annotator app. Public, see desktop_views.py.
     path('desktop/latest/', desktop_views.desktop_latest, name='desktop-latest'),
     path('desktop/files/<str:name>', desktop_views.desktop_file, name='desktop-file'),
+    # Installer list for the web app's Downloads page. Public, so it works before login.
+    path('downloads/', desktop_views.downloads, name='downloads'),
 ]
 

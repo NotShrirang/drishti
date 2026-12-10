@@ -13,6 +13,12 @@ import Models from "./pages/Models";
 import Profile from "./pages/Profile";
 import Analytics from "./pages/Analytics";
 import Trash from "./pages/Trash";
+import Downloads from "./pages/Downloads";
+import PublicShell from "./components/PublicShell";
+import { lazy, Suspense } from "react";
+
+// The Help pages bring a markdown renderer and all the help text. Load them only when opened.
+const Docs = lazy(() => import("./pages/Docs"));
 
 function PrivateRoute({ children, allowedRoles = [] }) {
   const { isAuthenticated, user } = useAuthStore();
@@ -38,6 +44,27 @@ function PublicRoute({ children }) {
   return children;
 }
 
+// Pages that work with or without a login (Downloads and Help). A new user needs them
+// before the first sign-in. Logged-in users get the normal layout with the sidebar.
+function OpenRoute() {
+  const { isAuthenticated } = useAuthStore();
+  return isAuthenticated ? <Layout /> : <PublicShell />;
+}
+
+function DocsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center h-full min-h-[50vh]">
+          <div className="w-8 h-8 border-3 border-blue-600/30 border-t-blue-600 rounded-full animate-spin" />
+        </div>
+      }
+    >
+      <Docs />
+    </Suspense>
+  );
+}
+
 function App() {
   return (
     <BrowserRouter>
@@ -59,6 +86,13 @@ function App() {
             </PublicRoute>
           }
         />
+
+        {/* Open routes - with or without a login */}
+        <Route element={<OpenRoute />}>
+          <Route path="/downloads" element={<Downloads />} />
+          <Route path="/docs" element={<DocsPage />} />
+          <Route path="/docs/:slug" element={<DocsPage />} />
+        </Route>
 
         {/* Protected routes */}
         <Route

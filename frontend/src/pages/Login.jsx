@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
-import { Eye, EyeOff, LogIn } from "lucide-react";
+import { BookOpen, Download, Eye, EyeOff, LogIn } from "lucide-react";
 
 export default function Login() {
   const [username, setUsername] = useState("");
@@ -116,6 +116,23 @@ export default function Login() {
             )}
           </button>
         </form>
+
+        <div className="mt-6 flex items-center justify-center gap-6 text-sm text-slate-400">
+          <Link
+            to="/downloads"
+            className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            <span>Desktop and Android apps</span>
+          </Link>
+          <Link
+            to="/docs"
+            className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>Help</span>
+          </Link>
+        </div>
       </div>
     </div>
   );

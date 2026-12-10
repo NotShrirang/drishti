@@ -1,0 +1,84 @@
+# Inside a batch
+
+Click a batch on the **Batches** page to open it. This page is where an admin runs the batch.
+
+## Buttons at the top
+
+| Button | What it does | Who |
+|---|---|---|
+| **Back** | Returns to the batch list. | Everyone |
+| **Start Annotating** | Opens the annotate screen at the first image of the batch. | Everyone |
+| **Assign** | Gives images to annotators. See [Assigning work](/docs/web-assign). | Admins |
+| **Reassign** | Moves images from one annotator to others. | Admins |
+| **Labels** | Edits the classes of the batch. | Admins |
+| **Validate** | Runs the quality check. See [Review](/docs/web-review). | Admins |
+| **Download** | Exports the batch. See [Export](/docs/web-export). | Admins |
+| Green tick (**Mark Completed**) | Sets the batch status to Completed. | Admins |
+| Red bin (**Delete Batch**) | Moves the batch to Trash. | ML Engineers, Super Admins |
+
+> **Warning:** **Mark Completed** acts at once. It does not ask first, and there is no button to undo it.
+
+## Count cards
+
+**Total** (annotators see **Assigned**), **Inferred**, **In Progress**, **Annotated**, **Verified**. See [image status](/docs/workflow#image-status) for the meaning.
+
+Annotators see only their own images and their own counts.
+
+## The tabs
+
+There are up to four tabs: **Stats**, **Images**, **QA Issues** and **Issues**. The page opens on **Images**.
+
+### Images
+
+This tab shows the images as a grid. It loads 20 at a time. Scroll down to load more.
+
+Each tile shows the status, the annotator, the number of quality issues, the file name, the size, and the number of boxes (or "Empty").
+
+**Filters**
+
+| Filter | Choices |
+|---|---|
+| **Assignment** | All, Assigned, Unassigned |
+| **Annotator** | One annotator |
+| **Status** | All, Inferred, In Progress, Annotated, Verified |
+| **Boxes** | 0, 1-5, 6-10, 11-20, 21+ |
+| **Quality** | Has Issues, No Issues |
+| **Class Labels** | Tick classes. An image matches when it has **any** of the ticked classes. |
+
+**Clear** resets the filters. On a phone, the filters are under **Filters & Sort**.
+
+The filters are kept in the address of the page. So you can copy the link and send a filtered view to a colleague.
+
+**Open an image**
+
+Click a tile to open it in the annotate screen. The filters go with it. So **Next** and **Previous** stay inside the filtered set, and **Back** returns to the same filtered grid.
+
+**Select images**
+
+1. Tick the checkbox on tiles, or click **Select All**. Select All takes every image that matches the filters, also the ones that are not loaded yet.
+2. Then use one of these:
+   - **Assign Selected** (admins): pick an annotator. All selected images go to that person.
+   - **Delete**: moves the selected images to Trash, after a confirm.
+
+Changing a filter clears the selection.
+
+### Stats
+
+- **Instance Distribution Histogram**: a bar chart of boxes per class, with the total number of boxes and classes. The chart toolbar can save it as a PNG.
+- **Annotator Progress & Performance** (admins): assigned, annotated, verified and pending images per annotator, average time per frame, total boxes, and speed in boxes per second.
+- **Annotator QA Performance** (admins, only when quality issues exist): boxes that are okay, blurry, pixelated or small, and the error rate per annotator.
+
+### QA Issues
+
+This tab only appears after the quality check found problems. See [Review, flags and quality checks](/docs/web-review#the-qa-issues-tab).
+
+### Issues
+
+This tab is titled **Flagged Annotations**. It lists the images that an admin flagged as wrong, and the ones the annotator has fixed since. See [the flag and fix loop](/docs/web-review#the-flag-and-fix-loop).
+
+## Delete a batch
+
+1. Click the red bin icon. The window **Move Batch to Trash** opens.
+2. Click **Move to Trash**.
+
+All images of the batch go to Trash and the batch disappears from the list. To bring it back, restore any of its images from [Trash](/docs/web-trash).
