@@ -124,16 +124,35 @@ pub fn human_bytes(n: u64) -> String {
     }
 }
 
+/// "45 s", "4 min 20 s", "12 min", "2 h 5 min". For countdowns.
+pub fn fmt_wait(secs: f64) -> String {
+    let s = secs.max(0.0).ceil() as i64;
+    if s < 60 {
+        format!("{s} s")
+    } else if s < 600 {
+        format!("{} min {:02} s", s / 60, s % 60)
+    } else if s < 3600 {
+        format!("{} min", (s + 30) / 60)
+    } else {
+        format!("{} h {} min", s / 3600, (s % 3600) / 60)
+    }
+}
+
 impl App {
     /// "● Online" / "● Offline", plus how many changes wait to be sent.
     pub fn connection_badge(&self, ui: &mut egui::Ui) {
         let (pending, failed) = self.outbox_counts();
         let online = self.is_online();
         let (c, t) = if online { (EMERALD, "⏺ Online") } else { (RED, "⏺ Offline") };
+        let next = self.backend.as_ref().and_then(|b| b.next_check_in());
         ui.label(RichText::new(t).color(c).strong()).on_hover_text(if online {
-            "Connected to the server"
+            "Connected to the server".to_string()
         } else {
-            "Server not reachable. You can keep working. Changes are saved on this PC and sent later."
+            let when = match next {
+                Some(s) => format!("Next check for the server in {}.", fmt_wait(s as f64)),
+                None => "Checking for the server now.".to_string(),
+            };
+            format!("Server not reachable. You can keep working. Changes are saved on this PC and sent later.\n{when} Refresh on My Work checks right away.")
         });
         if pending > 0 {
             ui.label(RichText::new(format!("⟳ {pending} to sync")).color(AMBER))
@@ -339,6 +358,62 @@ impl App {
                 self.cfg.save();
             }
         }
+    }
+
+    /// A bar at the top of every screen while a server downtime is planned or running.
+    pub fn ui_downtime(&mut self, ctx: &egui::Context) {
+        let Some(info) = self.downtime.info.clone() else { return };
+        let (start, end) = (info.until_start(), info.until_end());
+        let online = self.is_online();
+        // The planned end has passed and the server answers: nothing to say. The next
+        // answer from the server removes the entry.
+        if end <= 0.0 && online {
+            return;
+        }
+        let about = format!("about {} min", info.expected_minutes.max(1));
+        let (headline, colour) = if start > 0.0 {
+            (format!("⚠ Server maintenance in {} ({about}).", fmt_wait(start)), AMBER)
+        } else if end > 0.0 {
+            (format!("⚠ Server maintenance is running. Back in about {}.", fmt_wait(end)), AMBER)
+        } else {
+            ("⚠ Server maintenance is taking longer than planned.".to_string(), RED)
+        };
+        let advice = if start > 0.0 {
+            "You can keep working. The app continues offline and sends your changes when the server is back."
+        } else {
+            "Keep working. Your changes are saved on this PC and sent when the server is back."
+        };
+        let saved = match self.downtime.prepare {
+            Some((_, 0, _)) => Some("Your next images are already saved on this PC.".to_string()),
+            Some((done, total, false)) => Some(format!("Saving your next images for offline work: {done} of {total}")),
+            Some((done, _, true)) => Some(format!("{done} of your next images are saved for offline work.")),
+            None if start > 0.0 => Some("Getting your next images ready for offline work...".to_string()),
+            None => None,
+        };
+        let has_notes = !info.notes.trim().is_empty();
+        egui::TopBottomPanel::top("downtime_bar")
+            .frame(egui::Frame::new().fill(Color32::from_rgb(0x3d, 0x2f, 0x0a)).inner_margin(egui::Margin::symmetric(10, 6)))
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(headline).color(colour).strong());
+                    ui.label(advice);
+                    if let Some(t) = saved {
+                        ui.label(RichText::new(t).color(MUTED));
+                    }
+                    if has_notes {
+                        let label = if self.downtime.show_notes { "Hide what's new" } else { "What's new" };
+                        if ui.small_button(label).clicked() {
+                            self.downtime.show_notes = !self.downtime.show_notes;
+                        }
+                    }
+                });
+                if has_notes && self.downtime.show_notes {
+                    ui.label(info.notes.trim());
+                }
+            });
+        // Keep the countdown moving: every second near the start, else every 10 seconds.
+        let step = if start > 0.0 && start < 600.0 { 1 } else { 10 };
+        ctx.request_repaint_after(std::time::Duration::from_secs(step));
     }
 
     pub fn ui_toast(&mut self, ctx: &egui::Context) {

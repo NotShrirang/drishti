@@ -12,7 +12,7 @@ use crate::store::*;
 use crate::ui::canvas::Canvas;
 use crate::ui::class_popup::ClassPopup;
 use crate::update::{self, Updater};
-use crate::worker::{self, Job, Msg, ReviewCall, ReviewData, Shared};
+use crate::worker::{self, DowntimeInfo, Job, Msg, ReviewCall, ReviewData, Shared};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
@@ -220,6 +220,17 @@ pub struct App {
     pub toast: Option<(String, f64, bool)>,
     pub updater: Updater,
     pub update_prompt: UpdatePrompt,
+    pub downtime: DowntimeState,
+}
+
+/// What we know about a planned stop of the server. Shown as a bar at the top of every screen.
+#[derive(Default)]
+pub struct DowntimeState {
+    pub info: Option<DowntimeInfo>,
+    /// Images saved for offline work before the stop: (done, total, finished).
+    pub prepare: Option<(usize, usize, bool)>,
+    /// The "What's new" text is open.
+    pub show_notes: bool,
 }
 
 /// State of the "Update available" popup.
@@ -285,6 +296,7 @@ impl App {
             toast: None,
             updater,
             update_prompt: UpdatePrompt::default(),
+            downtime: DowntimeState::default(),
         };
         app.logo = load_logo(&cc.egui_ctx);
         // Saved session: go straight in, like the webapp does with localStorage.
@@ -314,6 +326,7 @@ impl App {
         self.list = None;
         self.ann = AnnotateState::default();
         self.work = WorkState::default();
+        self.downtime = DowntimeState::default();
         self.login.password.clear();
         self.login.error = None;
         self.screen = Screen::Login;
@@ -358,6 +371,10 @@ impl App {
         let admin = self.is_admin();
         if let Some(b) = &self.backend {
             self.work.loading = true;
+            // Offline: "Refresh" also checks for the server now, without waiting for the next try.
+            if !b.is_online() {
+                b.retry_now();
+            }
             b.submit(if admin { Job::Batches } else { Job::MyWork }, true);
         }
     }
@@ -461,6 +478,8 @@ impl App {
             custom: None,
         });
         b.submit(Job::Batch { batch_id: mb.batch.id }, true);
+        // Before a planned downtime, the images of this batch are saved first.
+        b.focus_batch.store(mb.batch.id, std::sync::atomic::Ordering::Relaxed);
         self.request_page();
         // Annotators see "Needs fixing (n)" on the tab, so load it now.
         if self.is_online() {
@@ -596,7 +615,45 @@ impl App {
                         self.relogin = Some(LoginState { username: s.user.username.clone(), server: s.server.clone(), ..Default::default() });
                     }
                 }
+                Msg::Downtime(info) => self.on_downtime(ctx, info),
+                Msg::Prepare { done, total, finished } => {
+                    self.downtime.prepare = Some((done, total, finished));
+                    if finished {
+                        if let Some(b) = &self.backend {
+                            self.work.cache_size = b.store.cache_size();
+                        }
+                        // Shows the new numbers in the "Offline copy" column.
+                        self.refresh_work();
+                    }
+                }
             }
+        }
+    }
+
+    /// The server's newest answer about planned downtime.
+    fn on_downtime(&mut self, ctx: &egui::Context, info: Option<DowntimeInfo>) {
+        let old = self.downtime.info.take();
+        match (old, info) {
+            (Some(old), Some(new)) if old.id == new.id => self.downtime.info = Some(new),
+            (_, Some(new)) => {
+                // A new one: start clean.
+                self.downtime = DowntimeState { info: Some(new), ..Default::default() };
+            }
+            (Some(old), None) => {
+                // The server answered and has nothing planned any more.
+                if old.until_start() > 0.0 {
+                    self.toast(ctx, "The planned server maintenance was cancelled.", false);
+                } else if old.notes.trim().is_empty() {
+                    self.toast(ctx, "Server maintenance is finished. Your changes are syncing.", false);
+                } else {
+                    // Longer than a normal toast: there are a few lines to read. A click closes it.
+                    let text = format!("Server maintenance is finished. What's new:\n{}", old.notes.trim());
+                    self.toast = Some((text, Self::now(ctx) + 20.0, false));
+                }
+                self.downtime = DowntimeState::default();
+                self.refresh_work();
+            }
+            (None, None) => {}
         }
     }
 
@@ -1340,6 +1397,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
 
+        self.ui_downtime(ctx);
         match self.screen {
             Screen::Login => self.ui_login(ctx),
             Screen::Work => self.ui_work(ctx),

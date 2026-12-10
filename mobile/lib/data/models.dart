@@ -443,3 +443,42 @@ String statusText(String status) => switch (status) {
     };
 
 bool isDone(String status) => status == 'annotated' || status == 'verified';
+
+/// A planned stop of the server (GET /api/downtime/). The server sends the times as
+/// seconds from the moment it answered, so a wrong clock on the phone does not matter.
+class Downtime {
+  final int id;
+  final int expectedMinutes;
+
+  /// What is new after the stop. One point per line.
+  final String notes;
+  final double _startsIn, _endsIn;
+  final Stopwatch _since = Stopwatch()..start();
+
+  Downtime({required this.id, required double startsIn, required double endsIn, required this.expectedMinutes, required this.notes})
+      : _startsIn = startsIn,
+        _endsIn = endsIn;
+
+  factory Downtime.fromJson(Map<String, dynamic> j) => Downtime(
+        id: _i(j['id']),
+        startsIn: _d(j['starts_in']),
+        endsIn: _d(j['ends_in']),
+        expectedMinutes: _i(j['expected_minutes']),
+        notes: '${j['notes'] ?? ''}'.trim(),
+      );
+
+  /// Seconds until the stop starts, counted from now. Zero or less once it has started.
+  double get untilStart => _startsIn - _since.elapsedMilliseconds / 1000;
+
+  /// Seconds until the server should be back, counted from now.
+  double get untilEnd => _endsIn - _since.elapsedMilliseconds / 1000;
+}
+
+/// "45 s", "4 min 20 s", "12 min". For countdowns.
+String waitText(double secs) {
+  final s = secs <= 0 ? 0 : secs.ceil();
+  if (s < 60) return '$s s';
+  if (s < 600) return '${s ~/ 60} min ${(s % 60).toString().padLeft(2, '0')} s';
+  if (s < 3600) return '${(s + 30) ~/ 60} min';
+  return '${s ~/ 3600} h ${(s % 3600) ~/ 60} min';
+}

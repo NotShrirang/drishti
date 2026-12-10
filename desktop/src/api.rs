@@ -23,8 +23,15 @@ pub enum ApiError {
 }
 
 impl ApiError {
-    pub fn is_network(&self) -> bool {
-        matches!(self, ApiError::Network(_))
+    /// The server is not there right now: no connection, or a proxy in front of it (nginx,
+    /// Cloudflare) answered for it with a gateway error. That happens during a deploy.
+    /// We treat both as "offline" and use what is saved on this PC.
+    pub fn is_down(&self) -> bool {
+        match self {
+            ApiError::Network(_) => true,
+            ApiError::Http(code, _) => matches!(code, 502 | 503 | 504 | 520..=527),
+            _ => false,
+        }
     }
 }
 
@@ -74,7 +81,8 @@ impl Api {
             // Presigned R2 redirects must not carry our Bearer token. ureq strips auth headers
             // on redirect by default, which is what we want.
             .redirects(5)
-            .user_agent("drishti-desktop/0.1")
+            // The full version, so the server log shows which PCs still run an old build.
+            .user_agent(concat!("drishti-desktop/", env!("CARGO_PKG_VERSION")))
             .build();
         Self { agent, base: normalize_base_url(base), token }
     }
@@ -144,6 +152,11 @@ impl Api {
 
     pub fn me(&self) -> ApiResult<User> {
         self.get_json("/auth/me/", &[])
+    }
+
+    /// The planned server downtime that is coming up or running, if any.
+    pub fn downtime(&self) -> ApiResult<Option<Downtime>> {
+        self.get_json::<DowntimeResponse>("/downtime/", &[]).map(|r| r.downtime)
     }
 
     // ---------- work ----------
