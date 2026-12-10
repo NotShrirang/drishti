@@ -112,6 +112,7 @@ impl App {
             TableBuilder::new(ui)
                 .striped(true)
                 .resizable(true)
+                .sense(egui::Sense::click())
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                 .column(Column::remainder().at_least(220.0).clip(true))
                 .column(Column::exact(110.0))
@@ -134,7 +135,7 @@ impl App {
                         let b = &w.batches[row.index()];
                         let id = b.batch.id;
                         row.col(|ui| {
-                            ui.label(RichText::new(&b.batch.name).strong()).on_hover_text(format!("Batch #{id}"));
+                            ui.label(RichText::new(&b.batch.name).strong()).on_hover_text(format!("Batch #{id}. Double-click the row to open."));
                         });
                         row.col(|ui| {
                             ui.label(b.batch.batch_type.replace('_', " "));
@@ -187,6 +188,10 @@ impl App {
                                 action = Action::Download(id);
                             }
                         });
+                        // Double-click anywhere on the row (not on a button) opens the batch.
+                        if row.response().double_clicked() && matches!(action, Action::None) {
+                            action = Action::Open(b.clone());
+                        }
                     });
                 });
         });
@@ -269,6 +274,7 @@ impl App {
         TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
+            .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::remainder().at_least(220.0).clip(true))
             .column(Column::exact(100.0))
@@ -293,7 +299,7 @@ impl App {
                     let b = &list[row.index()];
                     let id = b.id;
                     row.col(|ui| {
-                        ui.label(RichText::new(&b.name).strong()).on_hover_text(format!("Batch #{id}"));
+                        ui.label(RichText::new(&b.name).strong()).on_hover_text(format!("Batch #{id}. Double-click the row to open."));
                     });
                     row.col(|ui| {
                         ui.label(b.batch_type.replace('_', " "));
@@ -356,6 +362,10 @@ impl App {
                             *action = Action::Download(id);
                         }
                     });
+                    // Double-click anywhere on the row (not on a button) opens the batch.
+                    if row.response().double_clicked() && matches!(action, Action::None) {
+                        *action = Action::OpenAdmin(b.clone());
+                    }
                 });
             });
     }

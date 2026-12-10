@@ -1,6 +1,6 @@
 [package]
 name = "drishti-desktop"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "Drishti annotator desktop client. Talks to the Drishti webapp backend."
 license = "MIT"
@@ -47,4 +47,4 @@ opt-level = 2
 
 [package.metadata.deb]
 # Used by build-deb.sh only as documentation. We build the .deb with dpkg-deb directly.
-maintainer = "Skylark Labs"
+maintainer = "Shrirang Mahajan"

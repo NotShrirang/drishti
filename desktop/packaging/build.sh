@@ -70,7 +70,7 @@ Version: ${VERSION}
 Section: graphics
 Priority: optional
 Architecture: amd64
-Maintainer: Skylark Labs
+Maintainer: Shrirang Mahajan
 Depends: libc6 (>= 2.17), libgl1 | libgl1-mesa-glx, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0
 Recommends: libegl1, libwayland-client0, libwayland-egl1 | libwayland-egl1-mesa, libxrandr2
 Description: Drishti annotator desktop app

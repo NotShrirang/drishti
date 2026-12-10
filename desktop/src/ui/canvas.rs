@@ -150,14 +150,34 @@ impl Canvas {
         self.offset = min - base.min;
     }
 
+    /// The part of `full` that shows the image, and which scrollbars it needs (horizontal,
+    /// vertical). A bar takes space from the other axis, so check twice.
+    fn view_rect(full: Rect, content: Vec2) -> (Rect, bool, bool) {
+        let mut h = content.x > full.width() + 0.5;
+        let mut v = content.y > full.height() + 0.5;
+        if h && !v {
+            v = content.y > full.height() - SCROLLBAR + 0.5;
+        }
+        if v && !h {
+            h = content.x > full.width() - SCROLLBAR + 0.5;
+        }
+        let mut r = full;
+        if h {
+            r.max.y -= SCROLLBAR;
+        }
+        if v {
+            r.max.x -= SCROLLBAR;
+        }
+        (r, h, v)
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, inp: CanvasInput) -> Vec<CanvasEvent> {
         let mut events = Vec::new();
-        let (vp, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        let painter = ui.painter_at(vp);
-        painter.rect_filled(vp, 0.0, CANVAS_BG);
+        let (full, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        ui.painter_at(full).rect_filled(full, 0.0, CANVAS_BG);
 
-        if self.last_viewport.map(|r| r.size() != vp.size()).unwrap_or(true) {
-            self.last_viewport = Some(vp);
+        if self.last_viewport.map(|r| r.size() != full.size()).unwrap_or(true) {
+            self.last_viewport = Some(full);
             self.zoom = 1.0;
             self.offset = Vec2::ZERO;
         }
@@ -166,9 +186,38 @@ impl Canvas {
             return events;
         };
 
-        let base = Self::base_rect(vp, inp.image_size, inp.keep_aspect);
+        // The fit size comes from the whole area, so boxes don't jump when the bars appear.
+        let base = Self::base_rect(full, inp.image_size, inp.keep_aspect);
+        let (vp, hbar, vbar) = Self::view_rect(full, base.size() * self.zoom);
+        let painter = ui.painter_at(vp);
         self.clamp_offset(vp, base);
         let mut img = self.image_rect(base);
+
+        // ---------- scrollbars (only when zoomed past the view) ----------
+        // Added after the canvas response, so they sit on top of it and get the clicks.
+        if inp.interactive && !matches!(self.mode, Mode::Drawing { .. } | Mode::Moving { .. } | Mode::Resizing { .. }) {
+            let mut moved = false;
+            if hbar {
+                let track = Rect::from_min_max(Pos2::new(vp.min.x, vp.max.y), Pos2::new(vp.max.x, full.max.y));
+                let d = scrollbar_input(ui, ui.id().with("hbar"), track, true, vp.width(), img.width(), vp.min.x - img.min.x);
+                if d != 0.0 {
+                    self.offset.x -= d;
+                    moved = true;
+                }
+            }
+            if vbar {
+                let track = Rect::from_min_max(Pos2::new(vp.max.x, vp.min.y), Pos2::new(full.max.x, vp.max.y));
+                let d = scrollbar_input(ui, ui.id().with("vbar"), track, false, vp.height(), img.height(), vp.min.y - img.min.y);
+                if d != 0.0 {
+                    self.offset.y -= d;
+                    moved = true;
+                }
+            }
+            if moved {
+                self.clamp_offset(vp, base);
+                img = self.image_rect(base);
+            }
+        }
 
         let to_norm = |p: Pos2, img: Rect| -> Pos2 {
             Pos2::new((p.x - img.min.x) / img.width(), (p.y - img.min.y) / img.height())
@@ -454,6 +503,90 @@ impl Canvas {
             }
         }
 
+        if hbar {
+            let track = Rect::from_min_max(Pos2::new(vp.min.x, vp.max.y), Pos2::new(vp.max.x, full.max.y));
+            paint_scrollbar(ui, ui.id().with("hbar"), track, true, vp.width(), img.width(), vp.min.x - img.min.x);
+        }
+        if vbar {
+            let track = Rect::from_min_max(Pos2::new(vp.max.x, vp.min.y), Pos2::new(full.max.x, vp.max.y));
+            paint_scrollbar(ui, ui.id().with("vbar"), track, false, vp.height(), img.height(), vp.min.y - img.min.y);
+        }
+
         events
     }
+}
+
+/// Thickness of the scrollbars. Same as the app's other scroll areas.
+const SCROLLBAR: f32 = 12.0;
+const MIN_THUMB: f32 = 24.0;
+
+/// Thumb rect inside `track`. `scrolled` is how far the view start is past the image start.
+fn thumb_rect(track: Rect, horiz: bool, view: f32, content: f32, scrolled: f32) -> Rect {
+    let len = if horiz { track.width() } else { track.height() };
+    let thumb = (len * view / content).clamp(MIN_THUMB.min(len), len);
+    let free = (len - thumb).max(0.0);
+    let max_scroll = (content - view).max(1.0);
+    let start = (scrolled / max_scroll).clamp(0.0, 1.0) * free;
+    if horiz {
+        Rect::from_min_size(Pos2::new(track.min.x + start, track.min.y), Vec2::new(thumb, track.height()))
+    } else {
+        Rect::from_min_size(Pos2::new(track.min.x, track.min.y + start), Vec2::new(track.width(), thumb))
+    }
+}
+
+/// Mouse input on one scrollbar. Returns how much to scroll, in screen points (positive =
+/// right or down). Drag the thumb, click the track to jump a page, or use the wheel on it.
+fn scrollbar_input(ui: &mut egui::Ui, id: egui::Id, track: Rect, horiz: bool, view: f32, content: f32, scrolled: f32) -> f32 {
+    let r = ui.interact(track, id, Sense::click_and_drag());
+    let thumb = thumb_rect(track, horiz, view, content, scrolled);
+    let axis = |v: Vec2| if horiz { v.x } else { v.y };
+    let along = |p: Pos2| if horiz { p.x } else { p.y };
+    let len = if horiz { track.width() } else { track.height() };
+    let thumb_len = if horiz { thumb.width() } else { thumb.height() };
+    // Screen points of image per point of thumb movement.
+    let ratio = (content - view).max(0.0) / (len - thumb_len).max(1.0);
+
+    let mut d = 0.0;
+    if r.drag_started() {
+        // Pressed on the track, not the thumb: jump so the thumb centre is under the pointer.
+        if let Some(p) = r.interact_pointer_pos().filter(|p| !thumb.contains(*p)) {
+            let centre = if horiz { thumb.center().x } else { thumb.center().y };
+            d += (along(p) - centre) * ratio;
+        }
+    }
+    if r.dragged() {
+        d += axis(r.drag_delta()) * ratio;
+    } else if r.clicked() {
+        if let Some(p) = r.interact_pointer_pos() {
+            let (a, b) = if horiz { (thumb.min.x, thumb.max.x) } else { (thumb.min.y, thumb.max.y) };
+            if along(p) < a {
+                d -= view * 0.9;
+            } else if along(p) > b {
+                d += view * 0.9;
+            }
+        }
+    }
+    if r.hovered() {
+        let w = ui.input(|i| i.raw_scroll_delta);
+        // Wheel down / right scrolls on. Either wheel axis works on either bar.
+        let s = if horiz { if w.x != 0.0 { -w.x } else { -w.y } } else { -w.y };
+        d += s;
+    }
+    d
+}
+
+fn paint_scrollbar(ui: &egui::Ui, id: egui::Id, track: Rect, horiz: bool, view: f32, content: f32, scrolled: f32) {
+    let p = ui.painter();
+    p.rect_filled(track, 0.0, Color32::from_rgb(0x26, 0x26, 0x26));
+    let thumb = thumb_rect(track, horiz, view, content, scrolled).shrink(2.0);
+    let active = ui.ctx().is_being_dragged(id);
+    let hot = ui.rect_contains_pointer(track);
+    let c = if active {
+        Color32::from_gray(0xc0)
+    } else if hot {
+        Color32::from_gray(0x90)
+    } else {
+        Color32::from_gray(0x6a)
+    };
+    p.rect_filled(thumb, 4.0, c);
 }
