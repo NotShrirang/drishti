@@ -1,6 +1,7 @@
 from django.db import models
 from django.contrib.auth.models import AbstractUser
 from django.utils import timezone
+import datetime
 import os
 
 
@@ -406,3 +407,44 @@ class YOLOModel(models.Model):
         if self.file_path and os.path.exists(self.file_path):
             os.remove(self.file_path)
         super().delete(*args, **kwargs)
+
+
+class ScheduledDowntime(models.Model):
+    """A planned stop of the server, for example for a deploy.
+
+    The desktop and mobile apps ask GET /api/downtime/ about once a minute. When a row is
+    coming up, they tell the user and save images for offline work before the server stops.
+
+    A row is "active" from the moment it is created until one of these happens:
+    it is cancelled, the server is marked as back (ended_at), or the planned end has passed.
+    """
+    starts_at = models.DateTimeField(db_index=True)
+    # How long the stop should take. The apps show it as "about N minutes".
+    expected_minutes = models.PositiveIntegerField(default=5)
+    # Shown to users. One point per line.
+    notes = models.TextField(blank=True, default='')
+    cancelled = models.BooleanField(default=False)
+    # Set when the server is back, so the apps stop showing the note before the planned end.
+    ended_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='scheduled_downtimes')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'scheduled_downtimes'
+        ordering = ['starts_at']
+
+    @property
+    def ends_at(self):
+        return self.starts_at + datetime.timedelta(minutes=self.expected_minutes)
+
+    @classmethod
+    def current(cls, now=None):
+        """The active downtime that starts first, or None."""
+        now = now or timezone.now()
+        for row in cls.objects.filter(cancelled=False, ended_at__isnull=True).order_by('starts_at'):
+            if row.ends_at > now:
+                return row
+        return None
+
+    def __str__(self):
+        return f"Downtime at {self.starts_at:%Y-%m-%d %H:%M} UTC, about {self.expected_minutes} min"

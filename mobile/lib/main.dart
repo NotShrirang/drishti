@@ -98,6 +98,7 @@ class _Overlays extends StatelessWidget {
       ),
       child: Stack(children: [
         child,
+        if (app.downtime != null) DowntimeNote(key: ValueKey(app.downtime!.id), downtime: app.downtime!),
         if (app.needRelogin) const ReloginLayer(),
       ]),
     );

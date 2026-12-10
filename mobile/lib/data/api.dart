@@ -87,7 +87,16 @@ class Api {
     }
   }
 
+  /// A proxy in front of the server (nginx, Cloudflare) answered for it with a gateway
+  /// error. That happens while the server restarts, so it counts as "offline".
+  static void _checkGateway(int code) {
+    if (code == 502 || code == 503 || code == 504 || (code >= 520 && code <= 527)) {
+      throw const NetworkError('the server is restarting');
+    }
+  }
+
   dynamic _decode(http.Response r) {
+    _checkGateway(r.statusCode);
     if (r.statusCode == 401) throw UnauthorizedError(_errorMessage(r.body));
     if (r.statusCode >= 400) throw HttpError(r.statusCode, _errorMessage(r.body));
     try {
@@ -130,6 +139,12 @@ class Api {
 
   Future<User> me() async => User.fromJson(await _get('/auth/me/'));
 
+  /// The planned server downtime that is coming up or running, or null.
+  Future<Downtime?> downtime() async {
+    final d = (await _get('/downtime/'))['downtime'];
+    return d is Map ? Downtime.fromJson(d.cast<String, dynamic>()) : null;
+  }
+
   // ---------- work ----------
 
   Future<MyWork> myWork() async => MyWork.fromJson(await _get('/images/my_work/'));
@@ -157,6 +172,7 @@ class Api {
           : _client.get(_uri('/images/$imageId/serve/'), headers: _headers),
       timeout: const Duration(seconds: 90),
     );
+    if (!useR2) _checkGateway(r.statusCode);
     if (r.statusCode == 401) throw UnauthorizedError(_errorMessage(r.body));
     if (r.statusCode >= 400) throw HttpError(r.statusCode, 'image file not available');
     return r.bodyBytes;

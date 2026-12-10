@@ -1,6 +1,12 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
-from .models import User, Batch, ClassLabel, Image, Annotation, Assignment, YOLOModel, AnnotatorStats
+from .models import User, Batch, ClassLabel, Image, Annotation, Assignment, YOLOModel, AnnotatorStats, ScheduledDowntime
+
+
+@admin.register(ScheduledDowntime)
+class ScheduledDowntimeAdmin(admin.ModelAdmin):
+    list_display = ['id', 'starts_at', 'expected_minutes', 'cancelled', 'ended_at', 'created_by', 'created_at']
+    list_filter = ['cancelled']
 
 
 @admin.register(User)

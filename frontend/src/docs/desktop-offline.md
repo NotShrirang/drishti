@@ -45,8 +45,23 @@ If you open an image that is not on the PC while offline, the app says "This ima
 
 1. You save. The change goes into a file on this PC.
 2. The app sends it to the server.
-3. If the server does not answer, the app tries again after 3 seconds, then waits longer each time, up to 30 seconds.
-4. While offline, the app checks for the server every 15 seconds.
+3. If the server does not answer, the app tries once more after 1 second.
+4. After two misses in a row, the app goes into offline mode. The badge shows **Offline**. Everything you save stays on this PC.
+5. While offline, the app checks for the server by itself. It waits 1 second, then 2, 4, 8 and so on, up to 512 seconds (about 8 and a half minutes) between checks.
+6. When the server answers, the app goes back online and sends what is waiting.
+
+Point at the **Offline** badge to see when the next check is. **Refresh** on My Work checks right away.
+
+## Planned server maintenance
+
+From version 0.1.5, the app asks the server once a minute if a maintenance stop is planned. When one is coming:
+
+1. A yellow bar at the top shows a countdown, for example "Server maintenance in 4 min 20 s". **What's new** in the bar shows what changes after the stop.
+2. The app saves your next images on this PC by itself, up to 400 images that are not done yet. The batch you opened last comes first. You do not need to press **Download for offline**.
+3. When the server stops, keep working. The app is in offline mode and your saves stay on this PC.
+4. When the server is back, the bar goes away, your saves are sent, and a message shows what is new.
+
+Admins get the images of the batch they have open. Annotators get the images of all their batches.
 
 Waiting changes survive closing the app, a crash, a restart of the PC and a log out. They are sent when the **same user** signs in again to the **same server** on **this PC**.
 

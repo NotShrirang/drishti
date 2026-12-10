@@ -8,7 +8,7 @@
 //! Results come back to the UI as `Msg` values over a channel.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread;
@@ -73,6 +73,35 @@ pub enum Msg {
     Synced { image_id: i64, detail: Option<ImageDetail> },
     SyncRejected { image_id: i64, error: String },
     Unauthorized,
+    /// The server's answer about planned downtime. None means nothing is planned (any more).
+    Downtime(Option<DowntimeInfo>),
+    /// Progress of saving images for offline work before a planned downtime.
+    Prepare { done: usize, total: usize, finished: bool },
+}
+
+/// A planned stop of the server, as the server described it at `seen`.
+#[derive(Clone, Debug)]
+pub struct DowntimeInfo {
+    pub id: i64,
+    pub seen: Instant,
+    /// Seconds from `seen` until the stop starts. Negative if it had already started.
+    pub starts_in: f64,
+    /// Seconds from `seen` until the server should be back.
+    pub ends_in: f64,
+    pub expected_minutes: i64,
+    pub notes: String,
+}
+
+impl DowntimeInfo {
+    /// Seconds until the stop starts, counted from now. Zero or less once it has started.
+    pub fn until_start(&self) -> f64 {
+        self.starts_in - self.seen.elapsed().as_secs_f64()
+    }
+
+    /// Seconds until the server should be back, counted from now.
+    pub fn until_end(&self) -> f64 {
+        self.ends_in - self.seen.elapsed().as_secs_f64()
+    }
 }
 
 struct Queues {
@@ -104,6 +133,15 @@ pub struct Shared {
     pub cancel_validate: AtomicBool,
     /// Unix time of the last successful contact with the server.
     pub last_contact: AtomicU64,
+    /// Requests in a row that did not reach the server.
+    fails: AtomicU32,
+    /// Unix time of the next check for the server while offline. 0 when none is planned.
+    next_probe: AtomicU64,
+    /// Set by retry_now(): check for the server right away.
+    probe_now: AtomicBool,
+    /// The batch the user opened last, 0 if none. Its images are saved first before a downtime.
+    pub focus_batch: AtomicI64,
+    is_admin: bool,
     tx: Sender<Msg>,
     ctx: egui::Context,
     queues: Mutex<Queues>,
@@ -123,23 +161,57 @@ impl Shared {
     }
 
     /// Update the online flag from the result of a request.
+    /// Every request reports its result here. This decides between online and offline mode.
     fn note<T>(&self, r: &Result<T, ApiError>) {
         match r {
-            Ok(_) => {
-                self.online.store(true, Ordering::Relaxed);
-                self.last_contact.store(now_secs(), Ordering::Relaxed);
-            }
-            Err(ApiError::Network(_)) => self.online.store(false, Ordering::Relaxed),
+            Ok(_) => self.mark_up(),
+            Err(e) if e.is_down() => self.mark_down(),
             Err(ApiError::Unauthorized(_)) => {
-                self.online.store(true, Ordering::Relaxed);
+                self.mark_up();
                 if !self.auth_failed.swap(true, Ordering::Relaxed) {
                     self.send(Msg::Unauthorized);
                 }
             }
-            Err(_) => {
-                self.online.store(true, Ordering::Relaxed);
-                self.last_contact.store(now_secs(), Ordering::Relaxed);
-            }
+            // Any other answer still means the server is there.
+            Err(_) => self.mark_up(),
+        }
+    }
+
+    /// The server answered.
+    fn mark_up(&self) {
+        self.fails.store(0, Ordering::Relaxed);
+        self.last_contact.store(now_secs(), Ordering::Relaxed);
+        if !self.online.swap(true, Ordering::Relaxed) {
+            self.next_probe.store(0, Ordering::Relaxed);
+            // Wake the sync thread: it sends what is waiting.
+            self.kick_sync();
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// A request did not reach the server. One miss can be a hiccup, so the app goes into
+    /// offline mode only after OFFLINE_AFTER misses in a row. From then on the sync thread
+    /// checks for the server with growing waits (see sync_loop).
+    fn mark_down(&self) {
+        let n = self.fails.fetch_add(1, Ordering::Relaxed) + 1;
+        if n >= OFFLINE_AFTER && self.online.swap(false, Ordering::Relaxed) {
+            self.kick_sync();
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// Check for the server now and do not wait for the next planned check. For "Refresh".
+    pub fn retry_now(&self) {
+        self.probe_now.store(true, Ordering::Relaxed);
+        self.kick_sync();
+    }
+
+    /// Seconds until the next check for the server while offline. None when online, or
+    /// while a check is running.
+    pub fn next_check_in(&self) -> Option<u64> {
+        match self.next_probe.load(Ordering::Relaxed) {
+            0 => None,
+            t => Some(t.saturating_sub(now_secs())),
         }
     }
 
@@ -247,6 +319,11 @@ pub fn start(session: &Session, tx: Sender<Msg>, ctx: egui::Context) -> Arc<Shar
         validating: AtomicBool::new(false),
         cancel_validate: AtomicBool::new(false),
         last_contact: AtomicU64::new(0),
+        fails: AtomicU32::new(0),
+        next_probe: AtomicU64::new(0),
+        probe_now: AtomicBool::new(false),
+        focus_batch: AtomicI64::new(0),
+        is_admin: session.user.is_admin(),
         tx,
         ctx,
         queues: Mutex::new(Queues { hi: VecDeque::new(), lo: VecDeque::new(), running: HashSet::new(), stop: false }),
@@ -265,7 +342,196 @@ pub fn start(session: &Session, tx: Sender<Msg>, ctx: egui::Context) -> Arc<Shar
     }
     let s = shared.clone();
     thread::Builder::new().name("drishti-sync".into()).spawn(move || sync_loop(s)).expect("spawn sync");
+    let s = shared.clone();
+    thread::Builder::new().name("drishti-downtime".into()).spawn(move || downtime_loop(s)).expect("spawn downtime");
     shared
+}
+
+// ---------------------------------------------------------------------------
+// Planned downtime: ask the server once a minute, and get ready to work offline
+// ---------------------------------------------------------------------------
+
+/// How often we ask the server about planned downtime. A stop is announced at least a few
+/// minutes ahead, so one minute leaves enough time to save images.
+const DOWNTIME_POLL: Duration = Duration::from_secs(60);
+/// The same, from the last minute before a stop until it is over.
+const DOWNTIME_POLL_RUNNING: Duration = Duration::from_secs(15);
+/// The most images we save ahead of one downtime. An annotator does not get through more
+/// than this while the server is away, and it keeps the load on the server small when every
+/// PC does this at the same moment.
+const PREPARE_LIMIT: usize = 400;
+
+impl Shared {
+    fn stopped(&self) -> bool {
+        self.queues.lock().unwrap().stop
+    }
+
+    /// Sleep, but wake up early when the app logs out or closes. Returns false in that case.
+    fn sleep_unless_stopped(&self, d: Duration) -> bool {
+        let end = Instant::now() + d;
+        while Instant::now() < end {
+            if self.stopped() {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        !self.stopped()
+    }
+}
+
+fn downtime_loop(s: Arc<Shared>) {
+    // The downtime we already saved images for. One round per downtime is enough.
+    let mut prepared: Option<i64> = None;
+    let mut started = false;
+    // Let the first screen load before the first question.
+    if !s.sleep_unless_stopped(Duration::from_secs(5)) {
+        return;
+    }
+    loop {
+        // In offline mode this thread asks nothing. The sync thread alone checks for the
+        // server, with its growing waits. We ask again as soon as the server is back.
+        while !s.is_online() {
+            if !s.sleep_unless_stopped(Duration::from_secs(1)) {
+                return;
+            }
+        }
+        if !s.auth_failed.load(Ordering::Relaxed) {
+            // No s.note() here: a background question must not open the "Session expired"
+            // box. On an error we keep the last answer, and the UI goes on counting down by
+            // itself. A miss is counted like any other, so the app also notices a dead
+            // server when the user is not doing anything.
+            let r = s.api().downtime();
+            match &r {
+                Ok(_) => s.mark_up(),
+                Err(e) if e.is_down() => s.mark_down(),
+                Err(_) => {}
+            }
+            if let Ok(d) = r {
+                let info = d.map(|d| DowntimeInfo {
+                    id: d.id,
+                    seen: Instant::now(),
+                    starts_in: d.starts_in,
+                    ends_in: d.ends_in,
+                    expected_minutes: d.expected_minutes,
+                    notes: d.notes,
+                });
+                if let Some(i) = &info {
+                    if i.starts_in > 0.0 && prepared != Some(i.id) {
+                        prepared = Some(i.id);
+                        let s2 = s.clone();
+                        let deadline = i.seen + Duration::from_secs_f64(i.starts_in);
+                        thread::Builder::new()
+                            .name("drishti-prepare".into())
+                            .spawn(move || prepare_for_downtime(&s2, deadline))
+                            .expect("spawn prepare");
+                    }
+                }
+                // Once the stop has begun, ask more often, so the note goes away soon after
+                // the server is back.
+                started = info.as_ref().map(|i| i.starts_in <= DOWNTIME_POLL.as_secs_f64()).unwrap_or(false);
+                s.send(Msg::Downtime(info));
+            }
+        }
+        // After a miss, ask once more soon: two misses in a row mean offline mode.
+        let wait = if s.fails.load(Ordering::Relaxed) > 0 {
+            Duration::from_secs(2)
+        } else if started {
+            DOWNTIME_POLL_RUNNING
+        } else {
+            DOWNTIME_POLL
+        };
+        if !s.sleep_unless_stopped(wait) {
+            return;
+        }
+    }
+}
+
+/// Save the images the user will most likely work on next, so they can go on while the
+/// server is away. That is: images that are not done yet, in list order, the batch the user
+/// has open first. Annotators get all their batches, admins only the open batch.
+/// Stops at `deadline` (the start of the downtime), on logout, or when the server is gone.
+fn prepare_for_downtime(s: &Shared, deadline: Instant) {
+    let api = s.api();
+    let over = || Instant::now() >= deadline || s.stopped();
+
+    let mut batches: Vec<i64> = Vec::new();
+    if !s.is_admin {
+        if let Ok(w) = api.my_work() {
+            s.store.save_my_work(&w);
+            batches.extend(w.batches.iter().filter(|b| b.pending > 0).map(|b| b.batch.id));
+        }
+    }
+    let focus = s.focus_batch.load(Ordering::Relaxed);
+    if focus != 0 {
+        batches.retain(|b| *b != focus);
+        batches.insert(0, focus);
+    }
+
+    // 1. The lists, so they open offline. Collect the images that are not done and not saved.
+    let mut todo: Vec<i64> = Vec::new();
+    'batches: for batch_id in batches {
+        if over() {
+            break;
+        }
+        match api.batch_detail(batch_id) {
+            Ok(b) => s.store.save_batch(&b),
+            Err(e) if e.is_down() => break,
+            Err(_) => continue,
+        }
+        let mut page = 1;
+        loop {
+            if over() {
+                break 'batches;
+            }
+            let p = match api.batch_images(batch_id, page, PAGE_SIZE, &ImageQuery::default()) {
+                Ok(p) => p,
+                Err(e) if e.is_down() => break 'batches,
+                Err(_) => break,
+            };
+            s.store.save_page(batch_id, "all", page, &p);
+            if todo.len() < PREPARE_LIMIT {
+                let room = PREPARE_LIMIT - todo.len();
+                todo.extend(p.results.iter().filter(|i| !is_done(&i.status) && !s.store.is_cached(i.id)).map(|i| i.id).take(room));
+            }
+            if !p.has_next {
+                break;
+            }
+            page += 1;
+        }
+    }
+
+    // 2. The images themselves.
+    let total = todo.len();
+    let mut done = 0;
+    let mut last_msg = Instant::now();
+    s.send(Msg::Prepare { done, total, finished: total == 0 });
+    for id in todo {
+        if over() {
+            break;
+        }
+        let r = (|| -> Result<(), ApiError> {
+            let d = api.image_detail(id)?;
+            s.store.save_image_detail(&d);
+            if !s.store.has_image_file(id) {
+                let bytes = api.image_bytes(id, d.image_url.as_deref())?;
+                s.store.save_image_bytes(id, &bytes);
+            }
+            Ok(())
+        })();
+        match r {
+            Ok(()) => done += 1,
+            Err(e) if e.is_down() => break,
+            // One image that fails (for example a missing file) only skips that image.
+            Err(_) => {}
+        }
+        if last_msg.elapsed() > Duration::from_millis(500) {
+            last_msg = Instant::now();
+            s.send(Msg::Prepare { done, total, finished: false });
+        }
+    }
+    if total > 0 {
+        s.send(Msg::Prepare { done, total, finished: true });
+    }
 }
 
 fn worker_loop(s: Arc<Shared>) {
@@ -444,7 +710,7 @@ fn load_image(s: &Shared, image_id: i64, batch_id: i64) -> (Option<ImageDetail>,
             }
             Some(Err(e)) => match s.store.load_image_detail(image_id) {
                 Some(d) => Some(d),
-                None if e.is_network() => {
+                None if e.is_down() => {
                     return (None, None, Some(format!("{OFFLINE_MISS}\n\n({e})")));
                 }
                 None => return (None, None, Some(e.to_string())),
@@ -470,7 +736,7 @@ fn load_image(s: &Shared, image_id: i64, batch_id: i64) -> (Option<ImageDetail>,
                     s.store.save_image_bytes(image_id, &b);
                     b
                 }
-                Err(e) if e.is_network() => return (detail, None, Some(format!("{OFFLINE_MISS}\n\n({e})"))),
+                Err(e) if e.is_down() => return (detail, None, Some(format!("{OFFLINE_MISS}\n\n({e})"))),
                 Err(e) => return (detail, None, Some(format!("Image file not available: {e}"))),
             }
         }
@@ -618,7 +884,7 @@ fn download_batch(s: &Shared, batch_id: i64) -> Result<(), String> {
             s.note(&ok);
             if let Err(e) = ok {
                 failed += 1;
-                if e.is_network() {
+                if e.is_down() {
                     s.send(Msg::Download { batch_id, done, total, failed, finished: true, error: Some(e.to_string()) });
                     return Ok(());
                 }
@@ -683,7 +949,7 @@ fn validate_batch(s: &Shared, batch_id: i64) {
                     }
                 }
             }
-            Err(e) if e.is_network() => {
+            Err(e) if e.is_down() => {
                 s.send(Msg::Validate { batch_id, done, total, issues, finished: true, error: Some(e.to_string()) });
                 return;
             }
@@ -704,13 +970,60 @@ fn validate_batch(s: &Shared, batch_id: i64) {
 // Sync thread
 // ---------------------------------------------------------------------------
 
-const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// Misses in a row before the app goes into offline mode.
+const OFFLINE_AFTER: u32 = 2;
+/// Waits between checks for the server: 1 s, 2 s, 4 s ... up to 512 s. Short at first, so a
+/// brief drop is over fast. Long later, so a server that is starting again is not hit by
+/// every PC at once.
+const FIRST_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_BACKOFF: Duration = Duration::from_secs(512);
+
+/// Offline mode: wait until the next check for the server is due. Local saves kick this
+/// thread, but they must not cause extra checks. Returns early when the app closes, when
+/// another request reached the server, or when the user asked to check now.
+/// Returns true when the wait was cut short, false when it ran its full time.
+fn wait_for_probe(s: &Shared, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    s.next_probe.store(now_secs() + wait.as_secs(), Ordering::Relaxed);
+    let cut_short = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break false;
+        }
+        if s.stopped() || s.is_online() || s.probe_now.swap(false, Ordering::Relaxed) {
+            break true;
+        }
+        let g = s.sync_lock.lock().unwrap();
+        let (mut g, _) = s.sync_cv.wait_timeout_while(g, left, |kicked| !*kicked).unwrap();
+        *g = false;
+    };
+    s.next_probe.store(0, Ordering::Relaxed);
+    cut_short
+}
 
 fn sync_loop(s: Arc<Shared>) {
-    let mut backoff = Duration::from_secs(3);
+    let mut backoff = FIRST_BACKOFF;
     loop {
         if s.queues.lock().unwrap().stop {
             return;
+        }
+
+        // Offline mode. Nothing is sent: work stays in the outbox on disk. Only a small
+        // request checks if the server is back, with a wait that doubles each time.
+        if !s.is_online() && !s.auth_failed.load(Ordering::Relaxed) {
+            let r = s.api().me();
+            s.note(&r);
+            if s.is_online() {
+                backoff = FIRST_BACKOFF;
+                continue;
+            }
+            let w = backoff;
+            backoff = (backoff * 2).min(MAX_BACKOFF);
+            if wait_for_probe(&s, w) {
+                // Another request reached the server, or the user asked: start again from 1 s.
+                backoff = FIRST_BACKOFF;
+            }
+            continue;
         }
 
         let item = if s.auth_failed.load(Ordering::Relaxed) { None } else { s.outbox.lock().unwrap().front() };
@@ -730,7 +1043,7 @@ fn sync_loop(s: Arc<Shared>) {
                 s.note(&r);
                 match r {
                     Ok(detail) => {
-                        backoff = Duration::from_secs(3);
+                        backoff = FIRST_BACKOFF;
                         s.outbox.lock().unwrap().complete(item.image_id, item.rev);
                         if let Some(d) = &detail {
                             // Keep the cache in step with the server, but only if no newer edit is waiting.
@@ -741,11 +1054,9 @@ fn sync_loop(s: Arc<Shared>) {
                         s.send(Msg::Synced { image_id: item.image_id, detail });
                         Duration::ZERO
                     }
-                    Err(ApiError::Network(_)) => {
-                        let w = backoff;
-                        backoff = (backoff * 2).min(MAX_BACKOFF);
-                        w
-                    }
+                    // First miss: try once more after a second. A second miss in a row puts
+                    // the app into offline mode (see the top of this loop).
+                    Err(e) if e.is_down() => FIRST_BACKOFF,
                     Err(ApiError::Unauthorized(_)) => Duration::from_secs(30),
                     Err(ApiError::Http(code, msg)) if (400..500).contains(&code) => {
                         // 400: invalid data, 403: image reassigned, 404: image deleted.
@@ -756,29 +1067,15 @@ fn sync_loop(s: Arc<Shared>) {
                         Duration::ZERO
                     }
                     Err(_) => {
-                        // 5xx or parse error: server side trouble, retry later.
+                        // 5xx or parse error: the server is there but has trouble. Retry later.
                         let w = backoff;
-                        backoff = (backoff * 2).min(MAX_BACKOFF);
+                        backoff = (backoff * 2).min(Duration::from_secs(32));
                         w
                     }
                 }
             }
-            None => {
-                // Nothing to send. If we think we are offline, check every 15 s so the
-                // status light and list refresh come back on their own.
-                if !s.is_online() && !s.auth_failed.load(Ordering::Relaxed) {
-                    let r = s.api().me();
-                    s.note(&r);
-                    if r.is_ok() {
-                        backoff = Duration::from_secs(3);
-                        s.ctx.request_repaint();
-                        continue;
-                    }
-                    Duration::from_secs(15)
-                } else {
-                    Duration::from_secs(60)
-                }
-            }
+            // Nothing to send. A local save or a change of mode wakes this thread.
+            None => Duration::from_secs(60),
         };
 
         if !wait.is_zero() {

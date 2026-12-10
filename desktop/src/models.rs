@@ -661,3 +661,27 @@ pub fn review_text(v: &str) -> &'static str {
 pub fn is_done(status: &str) -> bool {
     status == "annotated" || status == "verified"
 }
+
+/// A planned stop of the server (GET /api/downtime/). The times are seconds counted by the
+/// server at the moment it answered, so a wrong clock on this PC does not matter.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Downtime {
+    pub id: i64,
+    /// Seconds until the server stops. Negative once it has started.
+    #[serde(default)]
+    pub starts_in: f64,
+    /// Seconds until the server should be back.
+    #[serde(default)]
+    pub ends_in: f64,
+    #[serde(default)]
+    pub expected_minutes: i64,
+    /// What is new after the stop. One point per line.
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DowntimeResponse {
+    #[serde(default)]
+    pub downtime: Option<Downtime>,
+}

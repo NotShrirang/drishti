@@ -196,6 +196,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     work = null;
     workError = null;
     downloads.clear();
+    downtime = null;
+    _downtimeTimer?.cancel();
+    _downtimeTimer = Timer.periodic(const Duration(seconds: 60), (_) => _checkDowntime());
+    Timer(const Duration(seconds: 3), _checkDowntime);
     _set(); // the root swaps the login screen for home
     refreshWork();
     b.store.cacheSize().then((v) {
@@ -330,6 +334,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     saveCurrent(withTime: true);
     backend?.shutdown();
     backend = null;
+    _downtimeTimer?.cancel();
+    downtime = null;
     list = null;
     _resetAnnotate();
     work = null;
@@ -338,6 +344,42 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     loginError = null;
     annotating = false;
     navKey.currentState?.popUntil((r) => r.isFirst);
+  }
+
+  // -------------------------------------------------------------------------
+  // Planned server downtime: ask once a minute, show a note while one is coming or running.
+  // -------------------------------------------------------------------------
+
+  /// The planned stop of the server that is coming up or running, or null.
+  Downtime? downtime;
+  Timer? _downtimeTimer;
+
+  Future<void> _checkDowntime() async {
+    final b = backend;
+    if (b == null || needRelogin) return;
+    final Downtime? d;
+    try {
+      d = await b.api.downtime();
+    } catch (_) {
+      // Server away, or an older server without this endpoint. Keep the last answer:
+      // the note goes on counting down by itself.
+      return;
+    }
+    if (backend != b) return; // signed out or switched account while waiting
+    final old = downtime;
+    downtime = d;
+    if (old != null && d == null) {
+      // The server answered and has nothing planned any more.
+      if (old.untilStart > 0) {
+        showToast('The planned server maintenance was cancelled.');
+      } else {
+        showToast(old.notes.isEmpty
+            ? 'Server maintenance is finished. Your changes are syncing.'
+            : 'Server maintenance is finished. What is new:\n${old.notes}');
+        refreshWork();
+      }
+    }
+    if (old != null || d != null) _set();
   }
 
   /// Sign out of the current account only. If other accounts are signed in, the app

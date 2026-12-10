@@ -48,6 +48,14 @@ If you open an image that is not on the phone while offline, the app says so, an
 3. If the server does not answer, the app tries again after 3 seconds, then waits longer each time, up to 30 seconds.
 4. When the network returns, a message says "Back online. Syncing your work."
 
+## Planned server maintenance
+
+The app asks the server once a minute if a maintenance stop is planned. When one is coming, a note at the top shows a countdown, for example "Server maintenance in 4 min 20 s", and what is new after the stop. After a few seconds the note shrinks to a small chip. Tap the chip to read it again.
+
+You can keep working through the stop. Your saves stay on the phone and are sent when the server is back.
+
+> **Note:** The phone does not download images by itself before the stop. If you want to work through it, use **Download for offline** on your batch first.
+
 > **Warning:** The app only sends while it is open. It does not sync in the background. After working offline, open the app with network on and wait until the pill says **Synced**.
 
 Unsent work is never removed by the app. It stays on the phone through log out, and it is sent after the **same user** signs in again.

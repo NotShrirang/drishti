@@ -1,6 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from . import views, desktop_views, dashboard_views
+from . import views, desktop_views, dashboard_views, downtime_views
 
 router = DefaultRouter()
 router.register(r'users', views.UserViewSet)
@@ -23,5 +23,8 @@ urlpatterns = [
     path('desktop/files/<str:name>', desktop_views.desktop_file, name='desktop-file'),
     # Installer list for the web app's Downloads page. Public, so it works before login.
     path('downloads/', desktop_views.downloads, name='downloads'),
+    # Planned server downtime. The desktop and mobile apps poll this. See downtime_views.py.
+    path('downtime/', downtime_views.downtime, name='downtime'),
+    path('downtime/<int:pk>/', downtime_views.downtime_cancel, name='downtime-cancel'),
 ]
 
