@@ -236,3 +236,4 @@ backend/desktop_releases/
 staticfiles/
 frontend/dev-dist/
 *.bash_history
+.claude/

@@ -1,7 +1,7 @@
 name: drishti_mobile
 description: Drishti annotator app for Android. Talks to the Drishti webapp backend.
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.1.1+2
 
 environment:
   sdk: ^3.14.0

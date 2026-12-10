@@ -2302,16 +2302,14 @@ class BatchViewSet(viewsets.ModelViewSet):
                 pending=Count('id', filter=Q(status__in=['inferred', 'being_annotated']))
             )
             
-            # Get performance stats for each annotator in this batch
+            # All speed stats of this batch in one query, not one query per annotator.
+            perf_by_annotator = {
+                s.annotator_id: s for s in AnnotatorStats.objects.filter(batch=batch)
+            }
             for stat in raw_stats:
                 annotator_id = stat['assigned_to__id']
-                
-                # Get batch-specific speed stats
-                try:
-                    perf_stats = AnnotatorStats.objects.get(
-                        annotator_id=annotator_id,
-                        batch=batch
-                    )
+                perf_stats = perf_by_annotator.get(annotator_id)
+                if perf_stats is not None:
                     speed_info = {
                         'avg_seconds_per_frame': round(perf_stats.avg_seconds_per_frame, 1),
                         'avg_seconds_per_box': round(perf_stats.avg_seconds_per_box, 2),
@@ -2320,7 +2318,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                         'total_time_spent_seconds': round(perf_stats.total_time_spent_seconds, 0),
                         'last_annotation_at': perf_stats.last_annotation_at.isoformat() if perf_stats.last_annotation_at else None,
                     }
-                except AnnotatorStats.DoesNotExist:
+                else:
                     speed_info = {
                         'avg_seconds_per_frame': 0,
                         'avg_seconds_per_box': 0,
@@ -2344,33 +2342,40 @@ class BatchViewSet(viewsets.ModelViewSet):
                 key=lambda x: (x['completed'] / x['total'] if x['total'] > 0 else 0)
             )
         
-        # Calculate counts for the user
-        total_images = images.count()
-        annotated_images = images.filter(status__in=['annotated', 'verified']).count()
-        
-        # Calculate class distribution statistics
+        # Calculate counts for the user, from the status counts we already have.
+        status_dict = {item['status']: item['count'] for item in status_counts}
+        total_images = sum(status_dict.values())
+        annotated_images = status_dict.get('annotated', 0) + status_dict.get('verified', 0)
+
+        # All boxes of the batch, grouped by class and QA status, in one query. It gives both the
+        # box count per class and the QA numbers below. (This used to be 2 queries per class plus
+        # one more, and one of them counted a DISTINCT list of whole image rows: up to 12 s.)
+        batch_boxes = Annotation.objects.filter(image__batch=batch, image__is_active=True)
+        instances_by_class = {}
+        quality_dict = {}
+        for row in batch_boxes.values('class_label_id', 'quality_status').annotate(count=Count('id')).order_by():
+            instances_by_class[row['class_label_id']] = instances_by_class.get(row['class_label_id'], 0) + row['count']
+            quality_dict[row['quality_status']] = quality_dict.get(row['quality_status'], 0) + row['count']
+
+        # Images with at least one box of each class, counted on the image id only.
+        # For an annotator this covers only their own images, as before.
+        user_boxes = batch_boxes
+        if request.user.role == 'data_annotator':
+            user_boxes = user_boxes.filter(image__assigned_to=request.user)
+        images_by_class = {
+            row['class_label_id']: row['n']
+            for row in user_boxes.values('class_label_id').annotate(n=Count('image_id', distinct=True)).order_by()
+        }
+
         class_distribution = []
-        if batch.class_labels.exists():
-            for class_label in batch.class_labels.all():
-                # Count annotations for this class across all active images in the batch
-                annotation_count = Annotation.objects.filter(
-                    image__batch=batch,
-                    image__is_active=True,
-                    class_label=class_label
-                ).count()
-                
-                # Count images that have at least one annotation of this class
-                images_with_class = images.filter(
-                    annotations__class_label=class_label
-                ).distinct().count()
-                
-                class_distribution.append({
-                    'class_id': class_label.class_id,
-                    'class_name': class_label.name,
-                    'color': class_label.color,
-                    'instance_count': annotation_count,  # Total number of bounding boxes
-                    'image_count': images_with_class,    # Number of images containing this class
-                })
+        for class_label in batch.class_labels.all():
+            class_distribution.append({
+                'class_id': class_label.class_id,
+                'class_name': class_label.name,
+                'color': class_label.color,
+                'instance_count': instances_by_class.get(class_label.id, 0),  # Total number of bounding boxes
+                'image_count': images_by_class.get(class_label.id, 0),        # Number of images containing this class
+            })
         
         # Check if load balancing is recommended (one annotator way behind)
         load_balance_suggestions = []
@@ -2404,19 +2409,13 @@ class BatchViewSet(viewsets.ModelViewSet):
                             'reason': f"{fast['annotator_name']} is {int(fast['completion_rate']*100)}% done, {slow['annotator_name']} has {slow['pending']} pending"
                         })
         
-        # Get QA/quality statistics
-        quality_stats = Annotation.objects.filter(
-            image__batch=batch,
-            image__is_active=True
-        ).values('quality_status').annotate(count=Count('id'))
-        
-        quality_dict = {item['quality_status']: item['count'] for item in quality_stats}
+        # QA statistics (quality_dict was filled with the class counts above)
         total_annotations = sum(quality_dict.values())
         qa_issues = quality_dict.get('blurry', 0) + quality_dict.get('pixelated', 0) + quality_dict.get('small_object', 0)
         
         return Response({
             'batch': BatchDetailSerializer(batch).data,
-            'status_distribution': {item['status']: item['count'] for item in status_counts},
+            'status_distribution': status_dict,
             'class_distribution': class_distribution,
             'annotator_progress': annotator_stats,
             'load_balance_suggestions': load_balance_suggestions,
