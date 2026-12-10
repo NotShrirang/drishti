@@ -56,6 +56,7 @@ extension StatusColors on ColorScheme {
         'being_annotated' => inProgress,
         'annotated' => primary,
         'verified' => verified,
+        'skipped' => tertiary,
         _ => outline,
       };
 }

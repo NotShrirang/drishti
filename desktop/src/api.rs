@@ -178,6 +178,11 @@ impl Api {
         around: Option<i64>,
     ) -> ApiResult<ImagePage> {
         let mut q = vec![("page", page.to_string()), ("page_size", page_size.to_string())];
+        // Skipped images are not part of the work list. They show only when the user
+        // picks the "Skipped" status filter. (Annotators never get them from the server.)
+        if query.status.as_deref() != Some("skipped") {
+            q.push(("exclude_status", "skipped".to_string()));
+        }
         // "Give me the page that holds this image." The answer says which page it is.
         // An older server does not know this and answers with the page we asked for.
         if let Some(id) = around {
@@ -227,6 +232,15 @@ impl Api {
 
     pub fn update_status(&self, image_id: i64, status: &str) -> ApiResult<ImageDetail> {
         self.post_json(&format!("/images/{image_id}/update_status/"), json!({ "status": status }))
+    }
+
+    /// Admin: mark an image as having nothing to annotate.
+    pub fn skip(&self, image_id: i64) -> ApiResult<ImageDetail> {
+        self.post_json(&format!("/images/{image_id}/skip/"), json!({}))
+    }
+
+    pub fn unskip(&self, image_id: i64) -> ApiResult<ImageDetail> {
+        self.post_json(&format!("/images/{image_id}/unskip/"), json!({}))
     }
 
     pub fn rectify(&self, image_id: i64) -> ApiResult<ImageDetail> {

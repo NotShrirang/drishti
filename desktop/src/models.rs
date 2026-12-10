@@ -559,6 +559,10 @@ impl ImageQuery {
         if self.status.as_ref().is_some_and(|s| *s != it.status) {
             return false;
         }
+        // Skipped images show only with the "Skipped" status filter.
+        if it.status == "skipped" && self.status.as_deref() != Some("skipped") {
+            return false;
+        }
         if let Some(r) = &self.review {
             let v = if it.verification_status.is_empty() { "pending" } else { it.verification_status.as_str() };
             if r != v {
@@ -644,6 +648,7 @@ pub fn status_text(status: &str) -> &'static str {
         "being_annotated" => "In progress",
         "annotated" => "Annotated",
         "verified" => "Verified",
+        "skipped" => "Skipped",
         _ => "Unknown",
     }
 }
@@ -659,7 +664,7 @@ pub fn review_text(v: &str) -> &'static str {
 }
 
 pub fn is_done(status: &str) -> bool {
-    status == "annotated" || status == "verified"
+    status == "annotated" || status == "verified" || status == "skipped"
 }
 
 /// A planned stop of the server (GET /api/downtime/). The times are seconds counted by the

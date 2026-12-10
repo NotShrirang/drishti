@@ -233,7 +233,7 @@ class BatchListSerializer(serializers.ModelSerializer):
     
     def get_annotated_images(self, obj):
         return self._get_user_images(obj).filter(
-            status__in=['annotated', 'verified']
+            status__in=Image.DONE_STATUSES
         ).count()
     
     def get_verified_images(self, obj):

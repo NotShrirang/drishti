@@ -219,6 +219,9 @@ pub struct App {
     pub backend: Option<Arc<Shared>>,
     pub work: WorkState,
     pub list: Option<ListState>,
+    /// Filters and sort order the user set, per batch id. Kept while the app is open, so
+    /// they are not lost when the user leaves the image list and comes back.
+    pub queries: HashMap<i64, ImageQuery>,
     pub ann: AnnotateState,
     pub relogin: Option<LoginState>,
     pub confirm_logout: bool,
@@ -295,6 +298,7 @@ impl App {
             backend: None,
             work: WorkState::default(),
             list: None,
+            queries: HashMap::new(),
             ann,
             relogin: None,
             confirm_logout: false,
@@ -330,6 +334,7 @@ impl App {
         self.cfg.session = None;
         self.cfg.save();
         self.list = None;
+        self.queries.clear();
         self.ann = AnnotateState::default();
         self.work = WorkState::default();
         self.downtime = DowntimeState::default();
@@ -466,13 +471,18 @@ impl App {
         classes.sort_by_key(|c| c.class_id);
         // Open the list on the page where the user stopped last time.
         let last = b.store.last_image(mb.batch.id);
+        // The filters the user had on this batch before leaving the list.
+        let query = self.queries.get(&mb.batch.id).cloned().unwrap_or_default();
+        // The saved page number is for the list without filters. With filters the server
+        // finds the page (see `around`), and page 1 is the fallback.
+        let page = if query.is_default() { last.map(|(_, page)| page.max(1)).unwrap_or(1) } else { 1 };
         self.list = Some(ListState {
             batch: mb.batch.clone(),
             classes,
-            query: ImageQuery::default(),
-            search_text: String::new(),
+            search_text: query.filename.clone(),
+            query,
             search_edited_at: None,
-            page: last.map(|(_, page)| page.max(1)).unwrap_or(1),
+            page,
             data: None,
             cached: vec![],
             loading: false,
@@ -507,6 +517,9 @@ impl App {
         }
         l.loading = true;
         l.error = None;
+        // Remember the filters and the sort order of this batch. Going to My Work or to
+        // another batch and back opens the list the same way again.
+        self.queries.insert(l.batch.id, l.query.clone());
         // The server can only find the page of an image in the default order (by id).
         if l.query.sort != SortCol::Id || l.query.desc {
             l.around = None;
@@ -552,7 +565,7 @@ impl App {
     /// Open the first image on this page that still needs work.
     fn open_first_open(&mut self, ctx: &egui::Context) {
         let admin = self.is_admin();
-        let open = |i: &ImageListItem| if admin { i.status != "verified" } else { !is_done(&i.status) };
+        let open = |i: &ImageListItem| if admin { i.status != "verified" && i.status != "skipped" } else { !is_done(&i.status) };
         match self.page_items().iter().position(open) {
             Some(i) => self.enter_annotate(ctx, i),
             None => self.toast(ctx, "All images on this page are done. Go to the next page.", false),
@@ -815,32 +828,41 @@ impl App {
         }
         if let Some(d) = self.ann.detail.as_mut() {
             worker::apply_review(d, Some(&kind));
-            if matches!(kind, OutboxKind::Flag { .. }) {
-                d.flagged_by_name = self.session.as_ref().map(|s| s.user.username.clone());
-            } else {
-                d.verified_by_name = self.session.as_ref().map(|s| s.user.username.clone());
+            match kind {
+                OutboxKind::Flag { .. } => d.flagged_by_name = self.session.as_ref().map(|s| s.user.username.clone()),
+                OutboxKind::Verify => d.verified_by_name = self.session.as_ref().map(|s| s.user.username.clone()),
+                _ => {}
             }
         }
         let was_done = self.page_items().iter().find(|r| r.id == id).map(|r| is_done(&r.status)).unwrap_or(true);
-        let verify = matches!(kind, OutboxKind::Verify);
-        let reason = match &kind {
-            OutboxKind::Flag { reason } => Some(reason.clone()),
-            _ => None,
-        };
+        let now_done = matches!(kind, OutboxKind::Verify | OutboxKind::Skip);
         let me = self.session.as_ref().map(|s| s.user.username.clone());
-        self.update_row(id, |r| {
-            if verify {
+        self.update_row(id, |r| match kind {
+            OutboxKind::Verify => {
                 r.status = "verified".into();
                 r.verification_status = "verified".into();
                 r.flag_reason = None;
                 r.flagged_by_name = None;
-            } else {
+            }
+            OutboxKind::Flag { reason } => {
                 r.verification_status = "flagged".into();
-                r.flag_reason = reason;
+                r.flag_reason = Some(reason);
                 r.flagged_by_name = me;
             }
+            OutboxKind::Skip => {
+                r.status = "skipped".into();
+                r.verification_status = "pending".into();
+                r.flag_reason = None;
+                r.flagged_by_name = None;
+            }
+            OutboxKind::Unskip => {
+                if r.status == "skipped" {
+                    r.status = if r.annotation_count > 0 { "annotated" } else { "inferred" }.into();
+                }
+            }
+            _ => {}
         });
-        if verify && !was_done {
+        if now_done && !was_done {
             if let Some(l) = self.list.as_mut() {
                 l.completed = (l.completed + 1).min(l.total);
             }
@@ -865,6 +887,22 @@ impl App {
         match next {
             Some(n) => self.open_index(ctx, n),
             None => self.next_image(ctx),
+        }
+    }
+
+    /// Skip: there is nothing to annotate in this image. It leaves the work lists of the
+    /// annotators and the reviewers. Then open the next image.
+    pub fn skip_and_next(&mut self, ctx: &egui::Context) {
+        if self.push_review(OutboxKind::Skip).is_none() {
+            return;
+        }
+        self.status(ctx, "Skipped. Find it again with the Status filter \"Skipped\".");
+        self.next_image(ctx);
+    }
+
+    pub fn unskip(&mut self, ctx: &egui::Context) {
+        if self.push_review(OutboxKind::Unskip).is_some() {
+            self.status(ctx, "Back in the work lists");
         }
     }
 
@@ -1300,13 +1338,13 @@ impl App {
 
         let n =self.ann.boxes.len() as i64;
         if let Some(d) = self.ann.detail.as_mut() {
-            if d.status != "verified" {
+            if d.status != "verified" && d.status != "skipped" {
                 d.status = "annotated".into();
             }
             d.annotations = self.ann.boxes.clone();
         }
         self.update_row(id, |r| {
-            if r.status != "verified" {
+            if r.status != "verified" && r.status != "skipped" {
                 r.status = "annotated".into();
             }
             r.annotation_count = n;

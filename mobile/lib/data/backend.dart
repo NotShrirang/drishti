@@ -193,7 +193,7 @@ class Backend {
       for (final it in outbox.items.where((i) => i.imageId == r.id)) {
         switch (it.kind) {
           case OutboxKind.save:
-            if (r.status != 'verified') r.status = it.status;
+            if (r.status != 'verified' && r.status != 'skipped') r.status = it.status;
             r.annotationCount = it.boxes.length;
           case OutboxKind.setStatus:
             if (!isDone(r.status)) r.status = it.status;
@@ -271,7 +271,7 @@ class Backend {
           height: b.height,
         );
       }).toList();
-      if (d.status != 'verified') d.status = s.status;
+      if (d.status != 'verified' && d.status != 'skipped') d.status = s.status;
     }
     if (outbox.pendingRectify(d.id)) d.verificationStatus = 'rectified';
   }

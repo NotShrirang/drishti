@@ -19,6 +19,11 @@ impl App {
             self.verify_and_next(ctx);
             return;
         }
+        // Admins: Ctrl+K = Skip & Next.
+        if self.is_admin() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) && !self.ann.canvas.is_busy() {
+            self.skip_and_next(ctx);
+            return;
+        }
         // egui turns Ctrl+C / Ctrl+V into Copy / Paste events, not key presses.
         let (copy, paste) = ctx.input(|i| {
             let mut c = false;
@@ -408,6 +413,7 @@ impl App {
                 if self.is_admin() {
                     let ok = self.ann.detail.is_some() && !self.ann.loading;
                     let verified = self.ann.detail.as_ref().map(|d| d.verification_status == "verified").unwrap_or(false);
+                    let skipped = self.ann.detail.as_ref().map(|d| d.status == "skipped").unwrap_or(false);
                     ui.add_space(2.0);
                     egui::Frame::new().fill(BG_DARK).stroke(egui::Stroke::new(1.0, BORDER)).inner_margin(6.0).corner_radius(3.0).show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -424,6 +430,17 @@ impl App {
                         });
                         if full_button(ui, RichText::new("✔ Verify & Next (Ctrl+E)").color(EMERALD), ok).on_hover_text("Verify, then open the next annotated image that is not verified yet").clicked() {
                             self.verify_and_next(ctx);
+                        }
+                        if skipped {
+                            ui.label(RichText::new("This image is skipped").color(BLUE_INFO).small());
+                            if full_button(ui, RichText::new("↩ Unskip"), ok).on_hover_text("Put this image back into the work lists").clicked() {
+                                self.unskip(ctx);
+                            }
+                        } else if full_button(ui, RichText::new("⏭ Skip & Next (Ctrl+K)").color(BLUE_INFO), ok)
+                            .on_hover_text("Nothing to annotate in this image. It leaves the work lists of the annotators and the reviewers. You can still find it with the Status filter \"Skipped\".")
+                            .clicked()
+                        {
+                            self.skip_and_next(ctx);
                         }
                     });
                 }

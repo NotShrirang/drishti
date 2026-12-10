@@ -146,8 +146,14 @@ class Image(models.Model):
         ('being_annotated', 'Being Annotated'),
         ('annotated', 'Annotated'),
         ('verified', 'Verified'),
+        # A reviewer decided there is nothing to annotate in this image. It leaves the
+        # annotation and verification work lists, and counts as done in progress numbers.
+        ('skipped', 'Skipped'),
     ]
-    
+
+    # Statuses that count as "done" in progress numbers.
+    DONE_STATUSES = ['annotated', 'verified', 'skipped']
+
     VERIFICATION_STATUS_CHOICES = [
         ('pending', 'Pending'),
         ('verified', 'Verified'),

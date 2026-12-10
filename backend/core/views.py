@@ -2230,8 +2230,14 @@ class BatchViewSet(viewsets.ModelViewSet):
         # Data annotators can only see their assigned images. Images that a reviewer has
         # verified are finished, so they leave the annotator's list. A verified image that
         # is flagged later comes back, because its review result is then "flagged".
+        # Images a reviewer skipped (nothing to annotate) are hidden from annotators too.
         if request.user.role == 'data_annotator':
-            images = images.filter(assigned_to=request.user).exclude(verification_status='verified')
+            images = images.filter(assigned_to=request.user).exclude(
+                verification_status='verified').exclude(status='skipped')
+        elif request.query_params.get('exclude_status') == 'skipped':
+            # The verifier views ask for the list without skipped images. Every other
+            # view (batch detail, filters, exports) still gets them.
+            images = images.exclude(status='skipped')
 
         # Apply all filters
         images = self._apply_image_filters(images, request)
@@ -2296,7 +2302,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                 'assigned_to__id', 'assigned_to__username', 'assigned_to__first_name'
             ).annotate(
                 total=Count('id'),
-                completed=Count('id', filter=Q(status__in=['annotated', 'verified'])),
+                completed=Count('id', filter=Q(status__in=Image.DONE_STATUSES)),
                 annotated=Count('id', filter=Q(status='annotated')),
                 verified=Count('id', filter=Q(status='verified')),
                 pending=Count('id', filter=Q(status__in=['inferred', 'being_annotated']))
@@ -2345,7 +2351,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         # Calculate counts for the user, from the status counts we already have.
         status_dict = {item['status']: item['count'] for item in status_counts}
         total_images = sum(status_dict.values())
-        annotated_images = status_dict.get('annotated', 0) + status_dict.get('verified', 0)
+        annotated_images = sum(status_dict.get(s, 0) for s in Image.DONE_STATUSES)
 
         # All boxes of the batch, grouped by class and QA status, in one query. It gives both the
         # box count per class and the QA numbers below. (This used to be 2 queries per class plus
@@ -2999,6 +3005,10 @@ class ImageViewSet(viewsets.ModelViewSet):
             # Un-verification should only happen through explicit endpoints (flag, update_status).
             if old_status == 'verified' and new_status == 'annotated':
                 new_status = 'verified'
+            # A skipped image stays skipped. Only "Unskip" or "Verify" changes that, so an
+            # app that only opens or auto-saves the image does not bring it back.
+            if old_status == 'skipped':
+                new_status = 'skipped'
 
             image.status = new_status
             if new_status == 'annotated' and old_status != 'annotated':
@@ -3097,8 +3107,8 @@ class ImageViewSet(viewsets.ModelViewSet):
         # batch.annotated_images = stats['annotated']
         # batch.verified_images = stats['verified']
         # batch.save(update_fields=['annotated_images', 'verified_images'])
-        was = old_status in ['annotated', 'verified']
-        now = new_status in ['annotated', 'verified']
+        was = old_status in Image.DONE_STATUSES
+        now = new_status in Image.DONE_STATUSES
         delta_annotated = int(now) - int(was)
         delta_verified = int(new_status == 'verified') - int(old_status == 'verified')
         if delta_annotated or delta_verified:
@@ -3130,9 +3140,14 @@ class ImageViewSet(viewsets.ModelViewSet):
                 {'error': f'Invalid status. Must be one of: {valid_statuses}'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
+
+        # A skipped image stays skipped until a reviewer uses "Unskip" or "Verify".
+        # The apps send "being_annotated" when an image is only opened.
+        if image.status == 'skipped':
+            return Response(ImageDetailSerializer(image).data)
+
         image.status = new_status
-        
+
         if new_status == 'verified':
             image.verified_by = request.user
             image.verified_at = timezone.now()
@@ -3176,6 +3191,52 @@ class ImageViewSet(viewsets.ModelViewSet):
         
         return Response(ImageDetailSerializer(image).data)
     
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def skip(self, request, pk=None):
+        """Skip an image that has nothing to annotate (reviewers only).
+
+        The image gets the status "skipped". It leaves the annotation and verification
+        work lists and counts as done. Its boxes, if any, are kept.
+        """
+        image = self.get_object()
+        if getattr(request.user, 'role', None) not in ['data_admin', 'ml_engineer', 'super_admin']:
+            return Response(
+                {'error': 'Only data admins and ML engineers can skip images'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        image.status = 'skipped'
+        # Not verified, and no open flag: there is nothing left for the annotator to fix.
+        image.verification_status = 'pending'
+        image.verified_by = None
+        image.verified_at = None
+        image.flagged_by = None
+        image.flagged_at = None
+        image.flag_reason = ''
+        image.save()
+        self._update_batch_stats(image.batch)
+        return Response(ImageDetailSerializer(image).data)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def unskip(self, request, pk=None):
+        """Undo a skip (reviewers only). The image goes back into the work lists."""
+        image = self.get_object()
+        if getattr(request.user, 'role', None) not in ['data_admin', 'ml_engineer', 'super_admin']:
+            return Response(
+                {'error': 'Only data admins and ML engineers can unskip images'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        if image.status == 'skipped':
+            # Back to what it was before the skip: annotated if a person had saved it as
+            # annotated, else not started. (Boxes alone do not tell: a model can add them.)
+            image.status = 'annotated' if image.annotated_by_id else 'inferred'
+            image.save()
+            self._update_batch_stats(image.batch)
+        return Response(ImageDetailSerializer(image).data)
+
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def flag(self, request, pk=None):
@@ -3243,7 +3304,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         active_images = batch.images.filter(is_active=True)
         stats = active_images.aggregate(
             total=Count('id'),
-            annotated=Count('id', filter=Q(status__in=['annotated', 'verified'])),
+            annotated=Count('id', filter=Q(status__in=Image.DONE_STATUSES)),
             verified=Count('id', filter=Q(status='verified'))
         )
         batch.total_images = stats['total']
@@ -3259,7 +3320,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         # Only show active images
         assigned = Image.objects.filter(assigned_to=user, is_active=True)
         pending = assigned.filter(status__in=['inferred', 'being_annotated'])
-        completed = assigned.filter(status__in=['annotated', 'verified'])
+        completed = assigned.filter(status__in=Image.DONE_STATUSES)
         
         # Group by batch - only show batches with active assigned images
         batches = Batch.objects.filter(images__assigned_to=user, images__is_active=True).distinct()
@@ -3271,7 +3332,7 @@ class ImageViewSet(viewsets.ModelViewSet):
                 'batch': BatchListSerializer(batch).data,
                 'total': batch_images.count(),
                 'pending': batch_images.filter(status__in=['inferred', 'being_annotated']).count(),
-                'completed': batch_images.filter(status__in=['annotated', 'verified']).count()
+                'completed': batch_images.filter(status__in=Image.DONE_STATUSES).count()
             })
         
         return Response({
@@ -3973,7 +4034,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
         ).annotate(
             total_assigned=Count('id'),
             pending=Count('id', filter=Q(status__in=['inferred', 'being_annotated'])),
-            completed=Count('id', filter=Q(status__in=['annotated', 'verified']))
+            completed=Count('id', filter=Q(status__in=Image.DONE_STATUSES))
         ).order_by('-total_assigned')
         
         # Get unassigned count

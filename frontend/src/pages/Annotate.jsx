@@ -33,6 +33,8 @@ import {
   Undo,
   Redo,
   User,
+  SkipForward,
+  Undo2,
 } from "lucide-react";
 
 export default function Annotate() {
@@ -398,6 +400,50 @@ export default function Annotate() {
     } catch (error) {
       console.error("Failed to verify image:", error);
       alert("Failed to verify image annotations");
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  // Skip: nothing to annotate in this image. It leaves the work lists of the annotators
+  // and the reviewers, and the next image opens.
+  const handleSkip = async () => {
+    if (!currentImage) return;
+    setIsVerifying(true);
+    try {
+      const store = useAnnotationStore.getState();
+      store.cancelPendingSave();
+      await store.flushPendingSave();
+      const response = await imagesAPI.skip(currentImage.id);
+      useAnnotationStore.setState({ hasUnsavedChanges: false, imageModified: false });
+      if (searchParams.get("status") === "skipped") {
+        // The list of skipped images: it stays in this list.
+        store.updateImageInListDirect(response.data);
+        return;
+      }
+      const nextId = store.removeImageFromList(currentImage.id);
+      if (nextId) {
+        await loadImage(nextId);
+      } else {
+        navigate(backToUrl);
+      }
+    } catch (error) {
+      console.error("Failed to skip image:", error);
+      alert("Failed to skip this image");
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleUnskip = async () => {
+    if (!currentImage) return;
+    setIsVerifying(true);
+    try {
+      const response = await imagesAPI.unskip(currentImage.id);
+      useAnnotationStore.getState().updateImageInListDirect(response.data);
+    } catch (error) {
+      console.error("Failed to unskip image:", error);
+      alert("Failed to unskip this image");
     } finally {
       setIsVerifying(false);
     }
@@ -806,6 +852,27 @@ export default function Annotate() {
                 >
                   <Flag className="w-4 h-4" />
                 </button>
+                {currentImage?.status === "skipped" ? (
+                  <button
+                    onClick={handleUnskip}
+                    disabled={isVerifying}
+                    className="flex items-center gap-1.5 px-2 py-1.5 rounded bg-sky-600 text-white hover:bg-sky-500 transition-colors text-xs"
+                    title="This image is skipped. Click to put it back into the work lists."
+                  >
+                    <Undo2 className="w-4 h-4" />
+                    Unskip
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleSkip}
+                    disabled={isVerifying}
+                    className="flex items-center gap-1.5 px-2 py-1.5 rounded bg-sky-600/10 text-sky-400 hover:bg-sky-600/20 transition-colors text-xs"
+                    title="Skip: nothing to annotate in this image. It leaves the work lists of the annotators and the reviewers."
+                  >
+                    <SkipForward className="w-4 h-4" />
+                    Skip
+                  </button>
+                )}
               </>
             )}
 
@@ -1044,6 +1111,11 @@ export default function Annotate() {
                       <AlertTriangle className="w-3.5 h-3.5 text-orange-400 flex-shrink-0" />
                     );
                     statusColor = "text-orange-400";
+                  } else if (img.status === "skipped") {
+                    statusIcon = (
+                      <SkipForward className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+                    );
+                    statusColor = "text-sky-400";
                   } else if (img.status === "verified") {
                     // Purple/violet for verified
                     statusIcon = (

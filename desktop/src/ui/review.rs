@@ -214,6 +214,8 @@ impl App {
                 ui.colored_label(EMERALD, format!("Annotated {}", g("annotated")));
                 ui.separator();
                 ui.colored_label(VIOLET, format!("Verified {}", g("verified")));
+                ui.separator();
+                ui.colored_label(BLUE_INFO, format!("Skipped {}", g("skipped")));
             });
             let q = &stats.quality_stats;
             ui.horizontal_wrapped(|ui| {

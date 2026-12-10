@@ -24,6 +24,14 @@ Tips:
 - You can fix a box yourself before you verify.
 - Verifying clears an old flag on the image.
 
+## Skip an image
+
+Use **Skip** on the annotate screen when there is nothing to annotate in an image, so it does not come up again.
+
+- The image gets the status **Skipped** and the next image opens.
+- It leaves the image list of the annotate screen, for annotators and for reviewers. It counts as done.
+- Batch Detail still shows it. Set the status filter to **Skipped** to see only these images. Open one and click **Unskip** to put it back.
+
 ## Flag an image
 
 1. Click the flag icon (**Flag as Wrong**).

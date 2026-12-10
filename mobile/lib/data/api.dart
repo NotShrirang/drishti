@@ -161,6 +161,9 @@ class Api {
         'page': '$page',
         'page_size': '$pageSize',
         'status': ?status,
+        // Skipped images are not part of the work list. They show only with the
+        // "Skipped" filter. (Annotators never get them from the server.)
+        if (status != 'skipped' && extra?['status'] != 'skipped') 'exclude_status': 'skipped',
         if (around != null) 'around': '$around',
         ...?extra,
       }));

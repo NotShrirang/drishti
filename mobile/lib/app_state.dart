@@ -59,6 +59,13 @@ class OpenAt extends AfterPage {
   const OpenAt(this.index);
 }
 
+/// Open this image once the page arrives. If it is not on the page, the next image after
+/// it. If the list is in another order, the image at [fallback].
+class OpenId extends AfterPage {
+  final int id, fallback;
+  const OpenId(this.id, this.fallback);
+}
+
 /// The same page was reloaded under a status filter. Open the first image not seen before.
 class OpenFirstNew extends AfterPage {
   final Set<int> seen;
@@ -641,19 +648,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     required String? status,
     required Map<String, String> extra,
     required int position,
+    int? imageId,
   }) {
     final mb = MyWorkBatch(batch: batch, total: batch.totalImages, completed: batch.annotatedImages + batch.verifiedImages);
     final l = ListState(mb, [...classes]..sort((a, c) => a.classId.compareTo(c.classId)))
       ..filter = status
       ..extra = extra
       ..fromDetail = true
+      // With the image id, the server finds the page. The position is the fallback.
+      ..around = imageId
       ..page = position ~/ pageSize + 1;
     list = l;
     _resetAnnotate(keepClipboard: true);
     annotating = true;
     imageLoading = true;
     index = position % pageSize;
-    _afterPage = OpenAt(position % pageSize);
+    _afterPage = imageId == null ? OpenAt(position % pageSize) : OpenId(imageId, position % pageSize);
     _set();
     requestPage();
   }
@@ -756,6 +766,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           openIndex(n - 1);
         case OpenAt(:final index):
           openIndex(index.clamp(0, n - 1));
+        case OpenId(:final id, :final fallback):
+          var i = pageItems.indexWhere((it) => it.id == id);
+          if (i < 0 && pageItems.first.id < id && id < pageItems.last.id) {
+            i = pageItems.indexWhere((it) => it.id > id);
+          }
+          openIndex(i < 0 ? fallback.clamp(0, n - 1) : i);
         case OpenFirstNew(:final seen):
           final i = pageItems.indexWhere((it) => !seen.contains(it.id));
           openIndex(i < 0 ? 0 : i);
@@ -1166,11 +1182,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _autosave?.cancel();
     savedAt = DateTime.now();
 
-    if (d.status != 'verified') d.status = 'annotated';
+    if (d.status != 'verified' && d.status != 'skipped') d.status = 'annotated';
     d.annotations = boxes.map((a) => a.copy()).toList();
     final n = boxes.length;
     _updateRow(id, (r) {
-      if (r.status != 'verified') r.status = 'annotated';
+      if (r.status != 'verified' && r.status != 'skipped') r.status = 'annotated';
       r.annotationCount = n;
     });
     final l = list;
@@ -1265,6 +1281,36 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     showHint('Every annotated image on this page is verified');
   }
 
+  /// Skip the open image: there is nothing to annotate in it. It leaves the work lists of
+  /// the annotators and the reviewers. Then go to the next image.
+  Future<void> skipAndNext() async {
+    final id = imageId;
+    if (id == null) return;
+    try {
+      await _flushCurrent();
+      final d = await req((a) => a.post('/images/$id/skip/'));
+      _applyReview(ImageDetail.fromJson((d as Map).cast<String, dynamic>()));
+      HapticFeedback.mediumImpact();
+      showHint('Skipped');
+      nextImage();
+    } catch (e) {
+      showToast(errText(e), error: true);
+    }
+  }
+
+  /// Undo a skip. The image goes back into the work lists.
+  Future<void> unskip() async {
+    final id = imageId;
+    if (id == null) return;
+    try {
+      final d = await req((a) => a.post('/images/$id/unskip/'));
+      _applyReview(ImageDetail.fromJson((d as Map).cast<String, dynamic>()));
+      showHint('Back in the work lists');
+    } catch (e) {
+      showToast(errText(e), error: true);
+    }
+  }
+
   /// Flag the open image with a reason the annotator will see.
   Future<void> flag(String reason) async {
     final id = imageId;
@@ -1315,8 +1361,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       imageDirection = 1;
       // With a status filter, finished images drop out of the server's list, so the next
       // images are now on this same page number. Reload it instead of skipping ahead.
+      // The same happens without a filter when an image was skipped.
       final f = list!.filter;
-      final shifted = f != null && pageItems.any((i) => i.status != f);
+      final shifted = pageItems.any((i) => f != null ? i.status != f : i.status == 'skipped');
       if (shifted) {
         _afterPage = OpenFirstNew({for (final i in pageItems) i.id});
       } else {

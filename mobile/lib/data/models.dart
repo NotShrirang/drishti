@@ -439,10 +439,12 @@ String statusText(String status) => switch (status) {
       'being_annotated' => 'In progress',
       'annotated' => 'Annotated',
       'verified' => 'Verified',
+      'skipped' => 'Skipped',
       _ => 'Unknown',
     };
 
-bool isDone(String status) => status == 'annotated' || status == 'verified';
+/// "skipped": a reviewer decided there is nothing to annotate in the image.
+bool isDone(String status) => status == 'annotated' || status == 'verified' || status == 'skipped';
 
 /// A planned stop of the server (GET /api/downtime/). The server sends the times as
 /// seconds from the moment it answered, so a wrong clock on the phone does not matter.

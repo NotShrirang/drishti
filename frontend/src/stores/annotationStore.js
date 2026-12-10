@@ -66,6 +66,14 @@ const createDebouncedSave = () => {
 
 const debouncedSaveManager = createDebouncedSave();
 
+// The annotate screen is a work list. Skipped images (a reviewer decided there is nothing
+// to annotate) are not part of it. They show only with the status filter "skipped".
+// Other pages, like Batch Detail, do not send this and still get them.
+const workListParams = (filterParams) => ({
+  ...(filterParams || {}),
+  ...(filterParams?.status === 'skipped' ? {} : { exclude_status: 'skipped' }),
+});
+
 export const useAnnotationStore = create((set, get) => ({
   // Current batch and images
   currentBatch: null,
@@ -145,7 +153,7 @@ export const useAnnotationStore = create((set, get) => ({
       const firstPageRes = await batchesAPI.getImages(batchId, {
         page: 1,
         page_size: 100,
-        ...(filterParams || {}),
+        ...workListParams(filterParams),
       });
 
       const firstPageImages = firstPageRes.data.results;
@@ -179,7 +187,7 @@ export const useAnnotationStore = create((set, get) => ({
                 page: 1,
                 page_size: 100,
                 around: resumeImageId,
-                ...(filterParams || {}),
+                ...workListParams(filterParams),
               });
               found = pick(res.data.results);
             } catch (error) {
@@ -213,7 +221,7 @@ export const useAnnotationStore = create((set, get) => ({
         const imagesRes = await batchesAPI.getImages(batchId, {
           page,
           page_size: 100,
-          ...(filterParams || {}),
+          ...workListParams(filterParams),
         });
         allRemainingImages = [...allRemainingImages, ...imagesRes.data.results];
 
@@ -234,6 +242,19 @@ export const useAnnotationStore = create((set, get) => ({
   },
 
   // Update a specific image in the images array using provided data directly (no API call)
+  // Take an image out of the list (for example after "Skip"). Returns the id of the image
+  // that is now at its place, or of the last image, or null when the list is empty.
+  removeImageFromList: (imageId) => {
+    const images = get().images.filter((img) => img.id !== imageId);
+    const at = get().images.findIndex((img) => img.id === imageId);
+    set((state) => ({
+      images,
+      totalImagesCount: at >= 0 && state.totalImagesCount ? state.totalImagesCount - 1 : state.totalImagesCount,
+    }));
+    if (images.length === 0) return null;
+    return images[Math.min(Math.max(at, 0), images.length - 1)].id;
+  },
+
   updateImageInListDirect: (updatedImage) => {
     set((state) => {
       const images = [...state.images];
@@ -758,7 +779,7 @@ export const useAnnotationStore = create((set, get) => ({
       // Only set status to 'annotated' if not already verified
       // Verified images should stay verified unless explicitly changed
       const currentStatus = currentImage.status;
-      const preserveStatus = currentStatus === 'verified';
+      const preserveStatus = currentStatus === 'verified' || currentStatus === 'skipped';
 
       const requestData = {
         image_id: currentImage.id,

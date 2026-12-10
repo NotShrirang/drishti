@@ -316,9 +316,18 @@ pub enum OutboxKind {
     /// Admin review. Saved like the rest, so review also works offline.
     Verify,
     Flag { reason: String },
+    /// Admin: there is nothing to annotate in this image. It leaves the work lists.
+    Skip,
+    /// Admin: undo a skip.
+    Unskip,
 }
 
 impl OutboxKind {
+    /// A reviewer's decision about an image. Only the latest unsent one per image is kept.
+    pub fn is_review(&self) -> bool {
+        matches!(self, OutboxKind::Verify | OutboxKind::Flag { .. } | OutboxKind::Skip | OutboxKind::Unskip)
+    }
+
     pub fn describe(&self) -> String {
         match self {
             OutboxKind::Save { boxes, .. } => format!("Save {} boxes", boxes.len()),
@@ -326,6 +335,8 @@ impl OutboxKind {
             OutboxKind::Rectify => "Rectify".into(),
             OutboxKind::Verify => "Verify".into(),
             OutboxKind::Flag { reason } => format!("Flag: {reason}"),
+            OutboxKind::Skip => "Skip".into(),
+            OutboxKind::Unskip => "Unskip".into(),
         }
     }
 }
@@ -437,22 +448,23 @@ impl Outbox {
         self.persist();
     }
 
-    /// Verify or flag. The latest review decision replaces an unsent one for the same image.
-    /// Saves stay in front of it, so the server gets the fixed boxes before the verdict.
+    /// Verify, flag, skip or unskip. The latest review decision replaces an unsent one for
+    /// the same image. Saves stay in front of it, so the server gets the fixed boxes before
+    /// the verdict.
     pub fn push_review(&mut self, image_id: i64, batch_id: i64, kind: OutboxKind) {
-        debug_assert!(matches!(kind, OutboxKind::Verify | OutboxKind::Flag { .. }));
-        self.items.retain(|i| !(i.image_id == image_id && matches!(i.kind, OutboxKind::Verify | OutboxKind::Flag { .. })));
+        debug_assert!(kind.is_review());
+        self.items.retain(|i| !(i.image_id == image_id && i.kind.is_review()));
         let rev = self.bump();
         self.items.push(OutboxItem { image_id, batch_id, kind, created_at: now_secs(), rev });
         self.persist();
     }
 
-    /// Unsent verify or flag for an image.
+    /// Unsent review decision for an image.
     pub fn pending_review(&self, image_id: i64) -> Option<OutboxKind> {
         self.items
             .iter()
             .rev()
-            .find(|i| i.image_id == image_id && matches!(i.kind, OutboxKind::Verify | OutboxKind::Flag { .. }))
+            .find(|i| i.image_id == image_id && i.kind.is_review())
             .map(|i| i.kind.clone())
     }
 

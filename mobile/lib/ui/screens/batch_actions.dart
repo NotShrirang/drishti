@@ -133,7 +133,7 @@ class _FilterSheetState extends State<_FilterSheet> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _group<String>('Status', const [(null, 'Any'), ('inferred', 'Not started'), ('being_annotated', 'In progress'), ('annotated', 'Annotated'), ('verified', 'Verified')], status, (v) => status = v),
+              _group<String>('Status', const [(null, 'Any'), ('inferred', 'Not started'), ('being_annotated', 'In progress'), ('annotated', 'Annotated'), ('verified', 'Verified'), ('skipped', 'Skipped')], status, (v) => status = v),
               if (widget.admin)
                 _group<String>('Assignment', const [(null, 'Any'), ('assigned', 'Assigned'), ('unassigned', 'Not assigned')], assignment, (v) => assignment = v),
               if (widget.admin && widget.annotators.isNotEmpty)

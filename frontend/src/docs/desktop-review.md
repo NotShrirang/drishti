@@ -38,6 +38,15 @@ The annotator sees your text on the image, so say exactly what to fix.
 
 **Verify & Next** only looks at the current page of 100 images. At the end of a page, go back to the list and open the next page.
 
+### Skip an image
+
+Use **Skip & Next** (Ctrl+K) when there is nothing to annotate in an image, so it does not come up again.
+
+- The image gets the status **Skipped** and the next image opens.
+- It leaves the annotators' lists and your own review list. It counts as done.
+- To see skipped images, set the **Status** filter to **Skipped**. Open one and click **Unskip** to put it back.
+- The Stats tab still counts them, as "Skipped".
+
 ## The Flagged tab
 
 It lists flagged and rectified images of all annotators.

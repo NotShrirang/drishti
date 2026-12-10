@@ -89,6 +89,8 @@ The admin tabs are explained in [Review for admins](/docs/desktop-review). **Nee
 
 **Clear filters** resets them. Filters also work offline when the batch was downloaded.
 
+The app remembers the filters and the sort order of each batch while it is open. Going to My Work or to another batch and back shows the list the same way. They reset when you close the app or log out.
+
 ### The table
 
 Columns: **#**, **Filename**, **Status**, **Review**, **Boxes**, **Classes**, **Size**, **Annotated by**, **QA**, **Flag reason**, **On this PC**.

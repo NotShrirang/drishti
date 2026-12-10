@@ -133,6 +133,9 @@ export const imagesAPI = {
   updateStatus: (id, status) =>
     api.post(`/images/${id}/update_status/`, { status }),
   verify: (id) => api.post(`/images/${id}/verify/`),
+  // Reviewers: nothing to annotate in this image. It leaves the work lists.
+  skip: (id) => api.post(`/images/${id}/skip/`),
+  unskip: (id) => api.post(`/images/${id}/unskip/`),
   flag: (id, reason) => api.post(`/images/${id}/flag/`, { reason }),
   rectify: (id) => api.post(`/images/${id}/rectify/`),
   delete: (id) => api.delete(`/images/${id}/`),

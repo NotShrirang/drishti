@@ -105,6 +105,7 @@ pub fn status_color(status: &str, review: &str) -> Color32 {
         (_, "flagged") => RED,
         (_, "rectified") => ORANGE,
         ("verified", _) => VIOLET,
+        ("skipped", _) => BLUE_INFO,
         ("annotated", _) => EMERALD,
         ("being_annotated", _) => AMBER,
         _ => MUTED,

@@ -210,17 +210,21 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
   List<ClassLabel> get _classes =>
       _batch?.l('class_labels').map((c) => ClassLabel.fromJson(c.m)).toList() ?? const [];
 
-  /// Open annotate at grid position [pos] with the grid's filters.
-  Future<void> _openAt(int pos, {String? status, Map<String, String>? extra}) async {
+  /// Open annotate at grid position [pos] with the grid's filters. [imageId] is the image
+  /// at that position. The annotate list has no skipped images, so its positions can
+  /// differ from the grid, and the id is what finds the image.
+  Future<void> _openAt(int pos, {String? status, Map<String, String>? extra, int? imageId, bool skipped = false}) async {
     final b = _batch;
     if (b == null) return;
     final app = AppScope.read(context);
     app.openFromDetail(
       batch: BatchSummary.fromJson(b.m),
       classes: _classes,
-      status: status ?? _f.status,
-      extra: extra ?? _f.extra,
+      // A skipped image opens in the list of skipped images. It is in no other list.
+      status: skipped ? 'skipped' : status ?? _f.status,
+      extra: skipped ? const {} : extra ?? _f.extra,
       position: pos,
+      imageId: imageId,
     );
     // root: annotate covers the bottom bar.
     await push(const AnnotateScreen(), theme: Themes.of(context).dark, root: true);
@@ -234,15 +238,16 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
       final ids = d['image_ids'] is List ? (d['image_ids'] as List).map((e) => (e as num).toInt()).toList() : <int>[];
       final pos = ids.indexOf(imageId);
       if (pos < 0) throw const HttpError(404, 'This image is no longer in the batch.');
-      await _openAt(pos, status: null, extra: const {});
+      await _openAt(pos, status: null, extra: const {}, imageId: imageId);
     } catch (e) {
       if (mounted) AppScope.read(context).showToast(errText(e), error: true);
     }
   }
 
   void _startAnnotating() {
-    final i = _images.indexWhere((im) => !isDone(im.s('status')));
-    _openAt(i < 0 ? 0 : i);
+    var i = _images.indexWhere((im) => !isDone(im.s('status')));
+    if (i < 0) i = 0;
+    _openAt(i, imageId: i < _images.length ? _images[i].i('id') : null);
   }
 
   Future<void> _selectAll() async {
@@ -457,6 +462,8 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
               StatTile(label: 'In progress', value: dist.i('being_annotated'), icon: Icons.edit_rounded, tone: cs.inProgress),
               StatTile(label: 'Annotated', value: dist.i('annotated'), icon: Icons.check_circle_rounded, tone: cs.primary),
               StatTile(label: 'Verified', value: dist.i('verified'), icon: Icons.verified_rounded, tone: cs.verified),
+              if (dist.i('skipped') > 0)
+                StatTile(label: 'Skipped', value: dist.i('skipped'), icon: Icons.skip_next_rounded, tone: cs.tertiary),
             ]),
           ),
           // ----- tabs -----
@@ -554,7 +561,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
                   if (_selecting) {
                     setState(() => _selected.contains(im.i('id')) ? _selected.remove(im.i('id')) : _selected.add(im.i('id')));
                   } else {
-                    _openAt(i);
+                    _openAt(i, imageId: im.i('id'), skipped: im.s('status') == 'skipped');
                   }
                 },
                 onLongPress: () => setState(() => _selected.add(im.i('id'))),

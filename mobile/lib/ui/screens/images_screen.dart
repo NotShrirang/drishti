@@ -26,6 +26,8 @@ const _filters = <(String?, String)>[
   ('being_annotated', 'In progress'),
   ('annotated', 'Annotated'),
   ('verified', 'Verified'),
+  // Skipped images are hidden under "All". This chip is the way to see them.
+  ('skipped', 'Skipped'),
 ];
 
 class ImagesScreen extends StatefulWidget {
@@ -55,8 +57,9 @@ class _ImagesScreenState extends State<ImagesScreen> {
     final total = l.data?.totalCount ?? 0;
     final pages = math.max(1, (total + pageSize - 1) ~/ pageSize);
     final firstOpen = items.indexWhere((i) => !isDone(i.status));
-    // Annotators do not get verified images in their list, so there is no chip for them.
-    final filters = app.isAdmin ? _filters : _filters.where((f) => f.$1 != 'verified').toList();
+    // Annotators do not get verified or skipped images in their list, so there are no
+    // chips for them.
+    final filters = app.isAdmin ? _filters : _filters.where((f) => f.$1 != 'verified' && f.$1 != 'skipped').toList();
     final flaggedOnly = l.extra['review'] == 'flagged';
     // On Android 17 the list runs under the frosted navigation bar: leave room for it.
     // Inside the shell: this includes the bottom bar when pages run under it (Android 17).

@@ -391,6 +391,10 @@ class _MoreMenu extends StatelessWidget {
         if (app.isAdmin && app.detail != null) ...[
           item(Icons.fast_forward_rounded, 'Verify and go to next', app.verifyAndNext),
           item(Icons.flag_rounded, 'Flag for the annotator', () => _flag(context)),
+          if (app.detail!.status == 'skipped')
+            item(Icons.undo_rounded, 'Unskip this image', app.unskip)
+          else
+            item(Icons.skip_next_rounded, 'Skip: nothing to annotate', app.skipAndNext),
           item(Icons.delete_rounded, 'Delete this image', () => _delete(context)),
           const PopupMenuDivider(),
         ],

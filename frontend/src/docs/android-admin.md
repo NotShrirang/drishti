@@ -15,6 +15,10 @@ Admins see who the image is assigned to, and get these actions:
 
 The app sends your box edits first, then the review action. If the edits cannot be sent, the action fails. Try again when the network is back.
 
+### Skip an image
+
+In the **More** menu of the annotate screen, tap **Skip: nothing to annotate**. The image gets the status **Skipped**, leaves the work lists of annotators and reviewers, and the next image opens. The batch page still shows it. Open a skipped image there and tap **Unskip this image** in the same menu to put it back.
+
 ## Batch actions
 
 Open a batch. Quick buttons sit under the tiles: **Assign**, **Reassign**, **Classes**, **Check quality**, **Export**. The menu **Batch actions** has the same, plus **Mark completed** and **Delete batch**.

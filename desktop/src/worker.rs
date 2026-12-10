@@ -782,7 +782,7 @@ fn apply_local_edits(s: &Shared, d: &mut ImageDetail) {
                 }
             })
             .collect();
-        if d.status != "verified" {
+        if d.status != "verified" && d.status != "skipped" {
             d.status = status;
         }
     }
@@ -804,6 +804,17 @@ pub fn apply_review(d: &mut ImageDetail, kind: Option<&OutboxKind>) {
         Some(OutboxKind::Flag { reason }) => {
             d.verification_status = "flagged".into();
             d.flag_reason = Some(reason.clone());
+        }
+        Some(OutboxKind::Skip) => {
+            d.status = "skipped".into();
+            d.verification_status = "pending".into();
+            d.flag_reason = None;
+            d.flagged_by_name = None;
+        }
+        Some(OutboxKind::Unskip) => {
+            if d.status == "skipped" {
+                d.status = if d.annotations.is_empty() { "inferred" } else { "annotated" }.into();
+            }
         }
         _ => {}
     }
@@ -1045,6 +1056,8 @@ fn sync_loop(s: Arc<Shared>) {
                     OutboxKind::Rectify => api.rectify(item.image_id).map(Some),
                     OutboxKind::Verify => api.verify(item.image_id).map(Some),
                     OutboxKind::Flag { reason } => api.flag(item.image_id, reason).map(Some),
+                    OutboxKind::Skip => api.skip(item.image_id).map(Some),
+                    OutboxKind::Unskip => api.unskip(item.image_id).map(Some),
                 };
                 s.note(&r);
                 match r {

@@ -18,6 +18,8 @@ const STATUS: &Choices = &[
     (Some("being_annotated"), "In progress"),
     (Some("annotated"), "Annotated"),
     (Some("verified"), "Verified"),
+    // Skipped images are hidden with "Any". This choice is the way to see them.
+    (Some("skipped"), "Skipped"),
 ];
 /// Annotators do not get verified images in their list, so the filters do not offer them.
 const STATUS_ANNOTATOR: &Choices = &[

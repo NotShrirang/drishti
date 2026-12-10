@@ -50,6 +50,7 @@ import {
   ArrowLeftRight,
   Download,
   FolderDown,
+  SkipForward,
 } from "lucide-react";
 
 export default function BatchDetail() {
@@ -387,6 +388,7 @@ export default function BatchDetail() {
       being_annotated: "bg-amber-50 text-amber-700 border-amber-200",
       annotated: "bg-emerald-50 text-emerald-700 border-emerald-200",
       verified: "bg-violet-50 text-violet-700 border-violet-200",
+      skipped: "bg-sky-50 text-sky-700 border-sky-200",
       completed: "bg-sky-50 text-sky-700 border-sky-200",
     };
     return colors[status] || "bg-slate-100 text-slate-600 border-slate-200";
@@ -1177,7 +1179,19 @@ export default function BatchDetail() {
                 bgColor: "bg-violet-50",
                 icon: CheckCircle,
               },
-            ].map(
+              {
+                // Images a reviewer skipped: nothing to annotate in them.
+                key: "skipped",
+                label: "Skipped",
+                iconBg: "bg-sky-500",
+                borderColor: "border-sky-400",
+                bgColor: "bg-sky-50",
+                icon: SkipForward,
+              },
+            ]
+              // The Skipped card shows only when there are skipped images.
+              .filter(({ key }) => key !== "skipped" || stats.status_distribution?.skipped > 0)
+              .map(
               ({ key, label, iconBg, borderColor, bgColor, icon: Icon }) => (
                 <div
                   key={key}
@@ -1757,6 +1771,7 @@ export default function BatchDetail() {
                         <option value="being_annotated">In Progress</option>
                         <option value="annotated">Annotated</option>
                         <option value="verified">Verified</option>
+                        <option value="skipped">Skipped</option>
                       </select>
                     </div>
                     <div>
@@ -1895,6 +1910,7 @@ export default function BatchDetail() {
                           <option value="being_annotated">In Progress</option>
                           <option value="annotated">Annotated</option>
                           <option value="verified">Verified</option>
+                          <option value="skipped">Skipped</option>
                         </select>
                       </div>
                       <div>
@@ -2285,7 +2301,8 @@ export default function BatchDetail() {
                     </div>
 
                     <Link
-                      to={`/annotate/${batch.id}/${image.id}${filterQueryString}`}
+                      // A skipped image is in no work list. It opens in the list of skipped images.
+                      to={`/annotate/${batch.id}/${image.id}${image.status === "skipped" ? "?status=skipped" : filterQueryString}`}
                       className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-transparent hover:border-blue-400 transition-all shadow-sm hover:shadow-lg block"
                     >
                       <AuthImage
