@@ -60,7 +60,9 @@ If the list says "No assignments yet", no images are assigned to you. Ask your a
 
 **Top bar**: **My Work** (or **Batches**) goes back. Then the batch name, "done/total done", **Refresh**, and **Continue**.
 
-**Continue** opens the first image on this page that is not done. If all are done, it says "All images on this page are done. Go to the next page."
+**Continue** opens the image you had open last in this batch, also when it is on another page. The app remembers it when you go back to the list or to My Work, and after a restart. If that image has left your list, the next one after it opens. If you have not opened an image yet, the first image on this page that still needs work opens. This is the same for reviewers.
+
+Annotators do not see **verified** images in this list. A verified image comes back only when a reviewer flags it. Flagged images are in the **Needs fixing** tab.
 
 ### Tabs
 

@@ -107,7 +107,8 @@ export const useAnnotationStore = create((set, get) => ({
   HISTORY_TIMEOUT: 5 * 60 * 1000, // 5 minutes in milliseconds
 
   // Load batch with images
-  loadBatch: async (batchId, startImageId = null, filterParams = null) => {
+  // resumeImageId: the image the user had open last. Used only when startImageId is not given.
+  loadBatch: async (batchId, startImageId = null, filterParams = null, resumeImageId = null) => {
     // Prevent concurrent batch loads
     const { isLoading, currentBatch, filterParams: currentFilterParams } = get();
 
@@ -164,8 +165,30 @@ export const useAnnotationStore = create((set, get) => ({
 
       // Load the first image immediately so user sees something right away
       if (firstPageImages.length > 0) {
-        const imageIdToLoad = startImageId || firstPageImages[0].id;
-        await get().loadImage(imageIdToLoad);
+        let imageIdToLoad = startImageId;
+        if (!imageIdToLoad && resumeImageId) {
+          // Start where the user stopped last time. If that image has left the list
+          // (for example it got verified), start at the next one after it.
+          const pick = (list) =>
+            list.find((img) => img.id === resumeImageId) || list.find((img) => img.id > resumeImageId);
+          let found = pick(firstPageImages);
+          if (!found && totalPages > 1) {
+            try {
+              // The server gives the page that holds this image.
+              const res = await batchesAPI.getImages(batchId, {
+                page: 1,
+                page_size: 100,
+                around: resumeImageId,
+                ...(filterParams || {}),
+              });
+              found = pick(res.data.results);
+            } catch (error) {
+              console.error('Could not find the last opened image:', error);
+            }
+          }
+          imageIdToLoad = found?.id;
+        }
+        await get().loadImage(imageIdToLoad || firstPageImages[0].id);
       }
 
       // Load remaining pages in the background (non-blocking)
@@ -194,10 +217,14 @@ export const useAnnotationStore = create((set, get) => ({
         });
         allRemainingImages = [...allRemainingImages, ...imagesRes.data.results];
 
-        // Update images array incrementally as we load each page
-        set((state) => ({
-          images: [...state.images, ...imagesRes.data.results]
-        }));
+        // Update images array incrementally as we load each page.
+        // The open image may be on a page that was not loaded yet. Its index is then
+        // wrong until now, and Next / Previous would jump to the start of the list.
+        set((state) => {
+          const images = [...state.images, ...imagesRes.data.results];
+          const at = state.currentImage ? images.findIndex((img) => img.id === state.currentImage.id) : -1;
+          return at >= 0 && at !== state.currentImageIndex ? { images, currentImageIndex: at } : { images };
+        });
       }
 
       console.log(`Background loading complete: ${allRemainingImages.length} additional images loaded`);

@@ -32,7 +32,8 @@ pub enum Job {
     /// All batches, for admins.
     Batches,
     Batch { batch_id: i64 },
-    Page { batch_id: i64, query: ImageQuery, page: i64 },
+    /// `around`: ask for the page that holds this image. `page` is then only the fallback.
+    Page { batch_id: i64, query: ImageQuery, page: i64, around: Option<i64> },
     Image { image_id: i64, batch_id: i64, prefetch: bool },
     Review { batch_id: i64, call: ReviewCall },
 }
@@ -65,7 +66,7 @@ pub enum Msg {
     Review { batch_id: i64, call: ReviewCall, result: Result<ReviewData, String> },
     /// Progress of "Check quality" on a batch.
     Validate { batch_id: i64, done: usize, total: usize, issues: usize, finished: bool, error: Option<String> },
-    Page { batch_id: i64, query: ImageQuery, page: i64, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool> },
+    Page { batch_id: i64, query: ImageQuery, page: i64, around: Option<i64>, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool> },
     Image { image_id: i64, detail: Option<ImageDetail>, pixels: Option<Arc<egui::ColorImage>>, error: Option<String>, prefetch: bool },
     Download { batch_id: i64, done: usize, total: usize, failed: usize, finished: bool, error: Option<String> },
     /// A queued prefetch was thrown away to keep the queue short.
@@ -483,7 +484,7 @@ fn prepare_for_downtime(s: &Shared, deadline: Instant) {
             if over() {
                 break 'batches;
             }
-            let p = match api.batch_images(batch_id, page, PAGE_SIZE, &ImageQuery::default()) {
+            let p = match api.batch_images(batch_id, page, PAGE_SIZE, &ImageQuery::default(), None) {
                 Ok(p) => p,
                 Err(e) if e.is_down() => break 'batches,
                 Err(_) => break,
@@ -647,12 +648,17 @@ fn run_job(s: &Shared, job: Job) {
                 }
             }
         }
-        Job::Page { batch_id, query, page } => {
-            let r = s.api().batch_images(batch_id, page, PAGE_SIZE, &query);
+        Job::Page { batch_id, query, page, around } => {
+            let r = s.api().batch_images(batch_id, page, PAGE_SIZE, &query, around);
             s.note(&r);
             let key = query.cache_key();
+            let mut page = page;
             let (result, from_cache) = match r {
                 Ok(p) => {
+                    // With `around`, the server picked the page.
+                    if around.is_some() && p.page > 0 {
+                        page = p.page;
+                    }
                     s.store.save_page(batch_id, &key, page, &p);
                     (Ok(p), false)
                 }
@@ -671,7 +677,7 @@ fn run_job(s: &Shared, job: Job) {
                 Ok(p) => p.results.iter().map(|i| s.store.is_cached(i.id)).collect(),
                 Err(_) => vec![],
             };
-            s.send(Msg::Page { batch_id, query, page, result, from_cache, cached });
+            s.send(Msg::Page { batch_id, query, page, around, result, from_cache, cached });
         }
         Job::Image { image_id, batch_id, prefetch } => {
             let (detail, pixels, error) = load_image(s, image_id, batch_id);
@@ -850,7 +856,7 @@ fn download_batch(s: &Shared, batch_id: i64) -> Result<(), String> {
         if s.cancel_download.load(Ordering::Relaxed) {
             return Err("Download cancelled".into());
         }
-        let r = api.batch_images(batch_id, page, PAGE_SIZE, &ImageQuery::default());
+        let r = api.batch_images(batch_id, page, PAGE_SIZE, &ImageQuery::default(), None);
         s.note(&r);
         let p = r.map_err(|e| e.to_string())?;
         s.store.save_page(batch_id, "all", page, &p);

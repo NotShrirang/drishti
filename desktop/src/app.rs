@@ -65,6 +65,12 @@ pub struct ListState {
     pub from_cache: bool,
     pub error: Option<String>,
     pub selected_row: Option<usize>,
+    /// The image the user had open last in this batch. "Continue" opens it again.
+    pub last_image: Option<i64>,
+    /// Set for one page request: ask the server for the page that holds this image.
+    pub around: Option<i64>,
+    /// Open the image as soon as that page arrives ("Continue" from another page).
+    pub open_after_page: bool,
     /// Batch level counts for the progress bar (from my_work).
     pub total: i64,
     pub completed: i64,
@@ -458,19 +464,24 @@ impl App {
         let cached_classes = b.store.load_batch(mb.batch.id).map(|d| d.class_labels).unwrap_or_default();
         let mut classes = cached_classes;
         classes.sort_by_key(|c| c.class_id);
+        // Open the list on the page where the user stopped last time.
+        let last = b.store.last_image(mb.batch.id);
         self.list = Some(ListState {
             batch: mb.batch.clone(),
             classes,
             query: ImageQuery::default(),
             search_text: String::new(),
             search_edited_at: None,
-            page: 1,
+            page: last.map(|(_, page)| page.max(1)).unwrap_or(1),
             data: None,
             cached: vec![],
             loading: false,
             from_cache: false,
             error: None,
             selected_row: None,
+            last_image: last.map(|(id, _)| id),
+            around: last.map(|(id, _)| id),
+            open_after_page: false,
             total: mb.total,
             completed: mb.completed,
             tab: BatchTab::Images,
@@ -496,7 +507,56 @@ impl App {
         }
         l.loading = true;
         l.error = None;
-        b.submit(Job::Page { batch_id: l.batch.id, query: l.query.clone(), page: l.page }, true);
+        // The server can only find the page of an image in the default order (by id).
+        if l.query.sort != SortCol::Id || l.query.desc {
+            l.around = None;
+        }
+        b.submit(Job::Page { batch_id: l.batch.id, query: l.query.clone(), page: l.page, around: l.around }, true);
+    }
+
+    /// The row "Continue" should open on the page in memory: the image the user had open
+    /// last. If it has left the list (for example it got verified), the next one after it.
+    fn continue_row(&self) -> Option<usize> {
+        let l = self.list.as_ref()?;
+        let last = l.last_image?;
+        let items = self.page_items();
+        items.iter().position(|i| i.id == last).or_else(|| {
+            let by_id = l.query.sort == SortCol::Id && !l.query.desc;
+            let first = items.first()?.id;
+            let end = items.last()?.id;
+            // Only when this page is the one around that image.
+            if by_id && first < last && last < end { items.iter().position(|i| i.id > last) } else { None }
+        })
+    }
+
+    /// "Continue": open the image the user had open last. With no such image, the first
+    /// one on this page that is not done (for admins: not verified).
+    pub fn continue_work(&mut self, ctx: &egui::Context) {
+        if let Some(i) = self.continue_row() {
+            self.enter_annotate(ctx, i);
+            return;
+        }
+        let Some(l) = self.list.as_mut() else { return };
+        // The image is on another page: go there, then open it (see on_page).
+        if let (Some(last), true) = (l.last_image, l.query.sort == SortCol::Id && !l.query.desc) {
+            if !l.loading {
+                l.around = Some(last);
+                l.open_after_page = true;
+                self.request_page();
+            }
+            return;
+        }
+        self.open_first_open(ctx);
+    }
+
+    /// Open the first image on this page that still needs work.
+    fn open_first_open(&mut self, ctx: &egui::Context) {
+        let admin = self.is_admin();
+        let open = |i: &ImageListItem| if admin { i.status != "verified" } else { !is_done(&i.status) };
+        match self.page_items().iter().position(open) {
+            Some(i) => self.enter_annotate(ctx, i),
+            None => self.toast(ctx, "All images on this page are done. Go to the next page.", false),
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -563,7 +623,7 @@ impl App {
                         }
                     }
                 }
-                Msg::Page { batch_id, query, page, result, from_cache, cached } => self.on_page(ctx, batch_id, query, page, result, from_cache, cached),
+                Msg::Page { batch_id, query, page, around, result, from_cache, cached } => self.on_page(ctx, batch_id, query, page, around, result, from_cache, cached),
                 Msg::Image { image_id, detail, pixels, error, prefetch } => self.on_image(ctx, image_id, detail, pixels, error, prefetch),
                 Msg::Download { batch_id, done, total, failed, finished, error } => {
                     if let Some(e) = &error {
@@ -825,9 +885,17 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn on_page(&mut self, ctx: &egui::Context, batch_id: i64, query: ImageQuery, page: i64, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool>) {
+    #[allow(clippy::too_many_arguments)]
+    fn on_page(&mut self, ctx: &egui::Context, batch_id: i64, query: ImageQuery, page: i64, around: Option<i64>, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool>) {
         let Some(l) = self.list.as_mut() else { return };
-        if l.batch.id != batch_id || l.query != query || l.page != page || l.custom.is_some() {
+        if l.batch.id != batch_id || l.query != query || l.custom.is_some() || l.around != around {
+            return; // stale
+        }
+        if around.is_some() {
+            // The server picked the page that holds the image.
+            l.page = page;
+            l.around = None;
+        } else if l.page != page {
             return; // stale
         }
         l.loading = false;
@@ -842,6 +910,24 @@ impl App {
                 l.error = Some(e);
                 l.data = None;
             }
+        }
+        if around.is_some() && self.screen == Screen::Images {
+            // Show where the user stopped: select that row. "Continue" from another page
+            // also opens it.
+            let row = self.continue_row();
+            let open = self.list.as_mut().map(|l| {
+                if row.is_some() {
+                    l.selected_row = row;
+                }
+                std::mem::take(&mut l.open_after_page)
+            });
+            if open == Some(true) {
+                match row {
+                    Some(i) => self.enter_annotate(ctx, i),
+                    None => self.open_first_open(ctx),
+                }
+            }
+            return;
         }
         let after = std::mem::replace(&mut self.ann.after_page, AfterPage::Nothing);
         if self.screen == Screen::Annotate {
@@ -901,6 +987,14 @@ impl App {
         self.ann.autosave_at = None;
         if let Some(l) = self.list.as_mut() {
             l.selected_row = Some(index);
+            // Remember where the user is, for "Continue". Not for the short lists that
+            // come from the Flagged or QA Issues tab.
+            if l.custom.is_none() {
+                l.last_image = Some(id);
+                if let Some(b) = &self.backend {
+                    b.store.save_last_image(l.batch.id, id, l.page);
+                }
+            }
         }
 
         if let Some(p) = self.ann.mem.remove(&id) {

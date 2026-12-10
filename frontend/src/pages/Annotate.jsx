@@ -3,7 +3,8 @@ import { useParams, useNavigate, useSearchParams, Link } from "react-router-dom"
 import { useAnnotationStore } from "../stores/annotationStore";
 import { useAuthImage } from "../hooks/useAuthImage";
 import { useAuthStore } from "../stores/authStore";
-import { imagesAPI } from "../services/api";
+import { imagesAPI, batchesAPI } from "../services/api";
+import { getLastImage, setLastImage } from "../utils/lastImage";
 import { imagePrefetchCache } from "../services/imagePrefetchCache";
 import {
   ArrowLeft,
@@ -158,6 +159,10 @@ export default function Annotate() {
     return currentImageIndex;
   };
 
+  // "?review=flagged": the image list shows only the images a reviewer sent back.
+  const reviewParam = searchParams.get("review");
+  const flaggedOnly = reviewParam === "flagged";
+
   // Build filter query string for back navigation links
   const filterQueryString = searchParams.toString();
   const backToUrl = `/batches/${batchId}${filterQueryString ? `?${filterQueryString}` : ""}`;
@@ -166,16 +171,43 @@ export default function Annotate() {
   useEffect(() => {
     const startImageId = imageId ? parseInt(imageId) : null;
     // Read filter params from URL search params
-    const filterKeys = ["status", "assignment", "assigned_to", "annotation_count", "class_ids", "quality"];
+    const filterKeys = ["status", "assignment", "assigned_to", "annotation_count", "class_ids", "quality", "review"];
     const filterParams = {};
     filterKeys.forEach((key) => {
       const value = searchParams.get(key);
       if (value) filterParams[key] = value;
     });
     const hasFilters = Object.keys(filterParams).length > 0;
-    loadBatch(batchId, startImageId, hasFilters ? filterParams : null);
+    // No image in the link ("Continue" on My Work): start where this user stopped last time.
+    const resumeImageId = !startImageId && !hasFilters ? getLastImage(batchId) : null;
+    loadBatch(batchId, startImageId, hasFilters ? filterParams : null, resumeImageId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [batchId, imageId]);
+  }, [batchId, imageId, reviewParam]);
+
+  // Remember the open image, for the next "Continue".
+  useEffect(() => {
+    if (currentImage?.id && String(currentImage.batch) === String(batchId)) {
+      setLastImage(batchId, currentImage.id);
+    }
+  }, [batchId, currentImage?.id, currentImage?.batch]);
+
+  // How many images a reviewer sent back. Shown on the "Flagged" button of the image list.
+  const [flaggedCount, setFlaggedCount] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    batchesAPI
+      .getImages(batchId, { page: 1, page_size: 1, review: "flagged" })
+      .then((res) => alive && setFlaggedCount(res.data.total_count))
+      .catch(() => alive && setFlaggedCount(null));
+    return () => {
+      alive = false;
+    };
+  }, [batchId, reviewParam, currentImage?.verification_status]);
+
+  // Switch the image list between all images and the flagged ones.
+  const toggleFlaggedOnly = () => {
+    navigate(flaggedOnly ? `/annotate/${batchId}` : `/annotate/${batchId}?review=flagged`);
+  };
 
   // Handler for verify and next (defined before useEffect that uses it)
   const handleVerifyAndNext = useCallback(async () => {
@@ -962,6 +994,25 @@ export default function Annotate() {
                 }
                 /{totalImagesCount || images.length})
               </h3>
+              <button
+                onClick={toggleFlaggedOnly}
+                disabled={!flaggedOnly && flaggedCount === 0}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-xs transition-colors ml-auto mr-2 disabled:opacity-40 disabled:cursor-not-allowed ${
+                  flaggedOnly
+                    ? "bg-red-600 text-white hover:bg-red-500"
+                    : "bg-red-600/20 hover:bg-red-600/30 text-red-400"
+                }`}
+                title={
+                  flaggedOnly
+                    ? "Showing only flagged images. Click to show all images."
+                    : flaggedCount === 0
+                      ? "No flagged images in this batch"
+                      : "Show only the images a reviewer flagged"
+                }
+              >
+                <Flag className="w-3.5 h-3.5" />
+                {flaggedOnly ? "All images" : `Flagged${flaggedCount ? ` (${flaggedCount})` : ""}`}
+              </button>
               <button
                 onClick={handleContinueAnnotations}
                 className="flex items-center gap-1 px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 rounded text-xs transition-colors"

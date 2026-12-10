@@ -55,7 +55,7 @@ My Work lists the images that are assigned to you.
 
 ### Continue
 
-1. Click **Continue** on a batch. The annotate screen opens at the **first image** of the batch.
+1. Click **Continue** on a batch. The annotate screen opens at the image you had open last in this batch, in this browser. The first time, it opens at the first image.
 2. In the right panel of the annotate screen, click **Continue** again. This jumps to your first image that is not done.
 
 If the page says "No assignments yet", no images are assigned to you. Ask your admin.

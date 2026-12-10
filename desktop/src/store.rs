@@ -204,6 +204,21 @@ impl Store {
         read_json(&self.root.join("batches").join(format!("{id}.json")))
     }
 
+    // ----- where the user stopped -----
+    /// The image the user had open last in a batch, and the list page it was on.
+    /// The page is only a fallback for offline use. Online, the server finds the page.
+    pub fn last_image(&self, batch: i64) -> Option<(i64, i64)> {
+        let all: std::collections::HashMap<String, (i64, i64)> = read_json(&self.root.join("last_images.json"))?;
+        all.get(&batch.to_string()).copied()
+    }
+    pub fn save_last_image(&self, batch: i64, image: i64, page: i64) {
+        let path = self.root.join("last_images.json");
+        let mut all: std::collections::HashMap<String, (i64, i64)> = read_json(&path).unwrap_or_default();
+        if all.insert(batch.to_string(), (image, page)) != Some((image, page)) {
+            write_json(&path, &all);
+        }
+    }
+
     // ----- image list pages -----
     /// `key` is `ImageQuery::cache_key()`. "all" is the plain list with no filter or sort.
     fn page_path(&self, batch: i64, key: &str, page: i64) -> PathBuf {

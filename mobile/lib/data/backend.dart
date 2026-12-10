@@ -147,13 +147,16 @@ class Backend {
     }
   }
 
+  /// [around]: ask the server for the page that holds this image. [page] is then only the
+  /// fallback for offline use. The page that came back is in the result's `page`.
   Future<(ImagePage?, bool fromCache, String? error)> page(int batchId, String? filter, int page,
-      [Map<String, String> extra = const {}]) async {
+      [Map<String, String> extra = const {}, int? around]) async {
     if (extra.isNotEmpty) {
       // Filtered views from Batch Detail: cache under their own key, never mixed with "all".
       final key = [filter ?? 'all', for (final e in extra.entries) '${e.key}-${e.value}'].join('_');
       try {
-        final p = await _call((a) => a.batchImages(batchId, page, pageSize, filter, extra));
+        final p = await _call((a) => a.batchImages(batchId, page, pageSize, filter, extra, around));
+        if (around != null && p.page > 0) page = p.page;
         unawaited(store.savePage(batchId, key, page, p));
         await _freshenRows(p.results, useDetails: false);
         return (p, false, null);
@@ -164,7 +167,8 @@ class Backend {
       }
     }
     try {
-      final p = await _call((a) => a.batchImages(batchId, page, pageSize, filter));
+      final p = await _call((a) => a.batchImages(batchId, page, pageSize, filter, null, around));
+      if (around != null && p.page > 0) page = p.page;
       unawaited(store.savePage(batchId, filter, page, p));
       // The server list is current, except for changes this phone has not sent yet.
       await _freshenRows(p.results, useDetails: false);

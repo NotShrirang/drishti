@@ -95,6 +95,8 @@ The badge **Verified**, **Flagged** or **Rectified** shows the review state. Adm
   | Orange | Rectified |
 
 - **Continue**: jumps to the first image that is not annotated yet.
+- **Flagged**: shows only the images a reviewer flagged. Click **All images** to go back.
+- Annotators do not see verified images in this list. A verified image comes back only when a reviewer flags it.
 - **Bounding Boxes**: every box on the image. Click a row to select the box. A warning icon marks a box with a quality issue.
 - **Filter**: show only the boxes of one class on the image.
 - **Shortcuts & Controls**: the key list.

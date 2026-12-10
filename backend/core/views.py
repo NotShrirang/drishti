@@ -2227,19 +2227,36 @@ class BatchViewSet(viewsets.ModelViewSet):
             'annotations', 'annotations__class_label',
         ).order_by('id')
         
-        # Data annotators can only see their assigned images
+        # Data annotators can only see their assigned images. Images that a reviewer has
+        # verified are finished, so they leave the annotator's list. A verified image that
+        # is flagged later comes back, because its review result is then "flagged".
         if request.user.role == 'data_annotator':
-            images = images.filter(assigned_to=request.user)
-        
+            images = images.filter(assigned_to=request.user).exclude(verification_status='verified')
+
         # Apply all filters
         images = self._apply_image_filters(images, request)
-        if request.query_params.get('ordering'):
-            images = self._apply_image_ordering(images, request.query_params.get('ordering'))
+        ordering = request.query_params.get('ordering')
+        if ordering:
+            images = self._apply_image_ordering(images, ordering)
 
         # Pagination parameters
         page = int(request.query_params.get('page', 1))
         page_size = int(request.query_params.get('page_size', 20))
-        
+
+        # around=<image id>: give the page that holds this image, so an app can reopen the
+        # list where the user stopped. Only for the default order (by id). If the image has
+        # left the list (verified, or it no longer matches the filter), this is the page
+        # with the next image after it, or the last page.
+        around = request.query_params.get('around')
+        if around and not ordering and page_size > 0:
+            try:
+                around_id = int(around)
+            except ValueError:
+                around_id = None
+            if around_id is not None:
+                last_page = max(1, -(-images.count() // page_size))
+                page = min(images.filter(id__lt=around_id).count() // page_size + 1, last_page)
+
         # Calculate pagination
         total_count = images.count()
         start_idx = (page - 1) * page_size

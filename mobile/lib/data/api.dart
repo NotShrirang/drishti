@@ -153,11 +153,15 @@ class Api {
 
   /// [extra] carries the Batch Detail filters: assignment, assigned_to, annotation_count,
   /// class_ids, quality.
-  Future<ImagePage> batchImages(int batchId, int page, int pageSize, String? status, [Map<String, String>? extra]) async =>
+  /// [around]: ask for the page that holds this image. The answer says which page it is.
+  /// An older server does not know this and answers with the page asked for.
+  Future<ImagePage> batchImages(int batchId, int page, int pageSize, String? status,
+          [Map<String, String>? extra, int? around]) async =>
       ImagePage.fromJson(await _get('/batches/$batchId/images/', {
         'page': '$page',
         'page_size': '$pageSize',
         'status': ?status,
+        if (around != null) 'around': '$around',
         ...?extra,
       }));
 

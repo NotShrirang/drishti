@@ -23,6 +23,12 @@ class ListState {
   /// The list was opened by tapping an image in Batch Detail, not from the list screen.
   /// Leaving annotate then also closes the list.
   bool fromDetail = false;
+
+  /// The image the user had open last in this batch. "Continue" opens it again.
+  int? lastImage;
+
+  /// Set for one page request: ask the server for the page that holds this image.
+  int? around;
   int page = 1;
   ImagePage? data;
   Set<int> cached = {};
@@ -606,7 +612,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> openBatch(MyWorkBatch mb) async {
     final b = backend;
     if (b == null) return;
-    list = ListState(mb, const []);
+    // Open the list on the page where the user stopped last time.
+    final last = b.store.lastImage(mb.batch.id);
+    list = ListState(mb, const [])
+      ..lastImage = last?.$1
+      ..around = last?.$1
+      ..page = last == null || last.$2 < 1 ? 1 : last.$2;
     _resetAnnotate(keepClipboard: true);
     _set();
     final cachedClasses = (await b.store.loadBatch(mb.batch.id))?.classLabels.toList() ?? [];
@@ -654,11 +665,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     refreshWork();
   }
 
-  void setFilter(String? f) {
+  /// The status chips on the list screen. [flagged] is the "Flagged" chip: images a
+  /// reviewer sent back. It replaces the status filter.
+  void setFilter(String? f, {bool flagged = false}) {
     final l = list;
-    if (l == null || l.filter == f) return;
+    if (l == null) return;
+    final extra = flagged ? const {'review': 'flagged'} : const <String, String>{};
+    if (l.filter == f && l.extra.length == extra.length && l.extra['review'] == extra['review']) return;
     l.filter = f;
+    l.extra = extra;
     l.page = 1;
+    l.around = null;
     requestPage();
   }
 
@@ -666,7 +683,39 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final l = list;
     if (l == null) return;
     l.page = page;
+    l.around = null;
     requestPage();
+  }
+
+  /// Where "Continue" should start on the page in memory: the image the user had open
+  /// last. If it has left the list (for example it got verified), the next one after it.
+  /// -1 when that image is not on this page.
+  int get continueIndex {
+    final l = list;
+    final last = l?.lastImage;
+    final items = pageItems;
+    if (last == null || items.isEmpty) return -1;
+    final i = items.indexWhere((it) => it.id == last);
+    if (i >= 0) return i;
+    // Only when this page is the one around that image.
+    return items.first.id < last && last < items.last.id ? items.indexWhere((it) => it.id > last) : -1;
+  }
+
+  /// "Continue": the index to open on the current page. Loads the page that holds the
+  /// last image first, when that is another page.
+  Future<int> continueTarget() async {
+    final l = list;
+    if (l == null) return 0;
+    var i = continueIndex;
+    if (i < 0 && l.lastImage != null) {
+      l.around = l.lastImage;
+      await requestPage();
+      if (list != l) return 0;
+      i = continueIndex;
+    }
+    if (i >= 0) return i;
+    final open = pageItems.indexWhere((it) => !isDone(it.status));
+    return open < 0 ? 0 : open;
   }
 
   Future<void> requestPage() async {
@@ -675,10 +724,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     l.loading = true;
     l.error = null;
     _set();
-    final (filter, page) = (l.filter, l.page);
-    final (p, fromCache, err) = await b.page(l.batch.id, filter, page, l.extra);
+    final (filter, page, extra, around) = (l.filter, l.page, l.extra, l.around);
+    final (p, fromCache, err) = await b.page(l.batch.id, filter, page, extra, around);
     // Stale answer for a page we already left.
-    if (list != l || l.filter != filter || l.page != page) return;
+    if (list != l || l.filter != filter || l.page != page || l.extra != extra || l.around != around) return;
+    if (around != null) {
+      // The server picked the page that holds the image.
+      l.around = null;
+      if (p != null && !fromCache && p.page > 0) l.page = p.page;
+    }
     l.loading = false;
     l.fromCache = fromCache;
     l.data = p;
@@ -768,6 +822,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     imageDirection = i >= index ? 1 : -1;
     index = i;
     imageId = id;
+    // Remember where the user is, for "Continue".
+    final l = list;
+    if (l != null) {
+      l.lastImage = id;
+      backend?.store.saveLastImage(l.batch.id, id, l.page);
+    }
     imageError = null;
     imageErrorOffline = false;
     selected = null;

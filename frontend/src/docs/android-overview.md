@@ -74,11 +74,12 @@ My Work lists the batches with images assigned to you.
 
 ### The image list
 
-- The chips **All**, **Not started**, **In progress**, **Annotated** and **Verified** filter the list.
+- The chips **All**, **Not started**, **In progress** and **Annotated** filter the list. **Flagged** shows the images a reviewer sent back.
+- Annotators do not see verified images here. Admins also get a **Verified** chip.
 - Each row shows the number, the file name, the status, the box count and the size. A red line shows the flag reason. An icon shows that the image is on this phone.
 - Tap a row to annotate that image.
 - The list has 100 images per page. The pager is at the bottom.
-- **Continue annotating** opens the first image that is not done.
+- **Continue annotating** opens the image you had open last in this batch. If you have not opened one yet, it opens the first image that is not done. This is the same for reviewers.
 
 ## Search
 

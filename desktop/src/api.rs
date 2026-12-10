@@ -175,8 +175,14 @@ impl Api {
         page: i64,
         page_size: i64,
         query: &ImageQuery,
+        around: Option<i64>,
     ) -> ApiResult<ImagePage> {
         let mut q = vec![("page", page.to_string()), ("page_size", page_size.to_string())];
+        // "Give me the page that holds this image." The answer says which page it is.
+        // An older server does not know this and answers with the page we asked for.
+        if let Some(id) = around {
+            q.push(("around", id.to_string()));
+        }
         q.extend(query.params());
         self.get_json(&format!("/batches/{batch_id}/images/"), &q)
     }

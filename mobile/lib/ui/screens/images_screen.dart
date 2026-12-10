@@ -55,6 +55,9 @@ class _ImagesScreenState extends State<ImagesScreen> {
     final total = l.data?.totalCount ?? 0;
     final pages = math.max(1, (total + pageSize - 1) ~/ pageSize);
     final firstOpen = items.indexWhere((i) => !isDone(i.status));
+    // Annotators do not get verified images in their list, so there is no chip for them.
+    final filters = app.isAdmin ? _filters : _filters.where((f) => f.$1 != 'verified').toList();
+    final flaggedOnly = l.extra['review'] == 'flagged';
     // On Android 17 the list runs under the frosted navigation bar: leave room for it.
     // Inside the shell: this includes the bottom bar when pages run under it (Android 17).
     final bottom = MediaQuery.paddingOf(context).bottom;
@@ -126,13 +129,22 @@ class _ImagesScreenState extends State<ImagesScreen> {
                     child: ListView.separated(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                       scrollDirection: Axis.horizontal,
-                      itemCount: _filters.length,
+                      // One more chip at the end: "Flagged".
+                      itemCount: filters.length + 1,
                       separatorBuilder: (_, _) => const SizedBox(width: 8),
                       itemBuilder: (_, i) {
-                        final (key, label) = _filters[i];
+                        if (i == filters.length) {
+                          return FilterChip(
+                            label: const Text('Flagged'),
+                            selected: flaggedOnly,
+                            avatar: _Dot(color: cs.error),
+                            onSelected: (_) => app.setFilter(null, flagged: !flaggedOnly),
+                          );
+                        }
+                        final (key, label) = filters[i];
                         return FilterChip(
                           label: Text(label),
-                          selected: l.filter == key,
+                          selected: !flaggedOnly && l.filter == key,
                           avatar: key == null ? null : _Dot(color: cs.status(key)),
                           onSelected: (_) => app.setFilter(key),
                         );
@@ -149,7 +161,7 @@ class _ImagesScreenState extends State<ImagesScreen> {
                       : _ListError(onRetry: app.requestPage),
                 )
               else if (items.isEmpty)
-                SliverFillRemaining(hasScrollBody: false, child: _NoImages(filtered: l.filter != null))
+                SliverFillRemaining(hasScrollBody: false, child: _NoImages(filtered: l.filter != null || flaggedOnly))
               else
                 readingColumn(context, [
                   SliverPadding(
@@ -179,8 +191,12 @@ class _ImagesScreenState extends State<ImagesScreen> {
           if (items.isNotEmpty)
             LiftedFab(
               child: _ContinueFab(
-                label: firstOpen >= 0 ? 'Continue annotating' : 'Review from the start',
-                onTap: () => openAnnotate(context, firstOpen >= 0 ? firstOpen : 0),
+                label: firstOpen >= 0 || l.lastImage != null ? 'Continue annotating' : 'Review from the start',
+                // Opens the image you had open last, or the first one that is not done.
+                onTap: () async {
+                  final i = await app.continueTarget();
+                  if (context.mounted && app.pageItems.isNotEmpty) openAnnotate(context, i);
+                },
               ),
             ),
         ]),

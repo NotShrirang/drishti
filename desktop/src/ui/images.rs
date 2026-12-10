@@ -19,6 +19,19 @@ const STATUS: &Choices = &[
     (Some("annotated"), "Annotated"),
     (Some("verified"), "Verified"),
 ];
+/// Annotators do not get verified images in their list, so the filters do not offer them.
+const STATUS_ANNOTATOR: &Choices = &[
+    (None, "Any"),
+    (Some("inferred"), "Not started"),
+    (Some("being_annotated"), "In progress"),
+    (Some("annotated"), "Annotated"),
+];
+const REVIEW_ANNOTATOR: &Choices = &[
+    (None, "Any"),
+    (Some("pending"), "Not reviewed"),
+    (Some("flagged"), "Flagged"),
+    (Some("rectified"), "Rectified"),
+];
 const REVIEW: &Choices = &[
     (None, "Any"),
     (Some("pending"), "Not reviewed"),
@@ -112,7 +125,7 @@ impl App {
                 if ui.add_enabled(!busy, egui::Button::new("⟳ Refresh")).clicked() {
                     refresh = true;
                 }
-                if l.tab == BatchTab::Images && ui.button("▶ Continue").on_hover_text("Open the first image on this page that is not done yet").clicked() {
+                if l.tab == BatchTab::Images && ui.button("▶ Continue").on_hover_text("Open the image you had open last. If there is none, the first image on this page that still needs work.").clicked() {
                     continue_clicked = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -187,11 +200,11 @@ impl App {
                     f(&mut n);
                     new_query = Some(n);
                 };
-                if let Some(v) = choice(ui, "f_status", "Status", &q.status, STATUS) {
+                if let Some(v) = choice(ui, "f_status", "Status", &q.status, if admin { STATUS } else { STATUS_ANNOTATOR }) {
                     set(&|n| n.status = v.clone());
                 }
                 ui.add_space(6.0);
-                if let Some(v) = choice(ui, "f_review", "Review", &q.review, REVIEW) {
+                if let Some(v) = choice(ui, "f_review", "Review", &q.review, if admin { REVIEW } else { REVIEW_ANNOTATOR }) {
                     set(&|n| n.review = v.clone());
                 }
                 ui.add_space(6.0);
@@ -558,6 +571,7 @@ impl App {
                 if let Some(l) = self.list.as_mut() {
                     l.query = q;
                     l.page = 1;
+                    l.around = None;
                     l.selected_row = None;
                 }
                 self.request_page();
@@ -566,6 +580,7 @@ impl App {
         if let Some(p) = new_page {
             if let Some(l) = self.list.as_mut() {
                 l.page = p;
+                l.around = None;
                 l.selected_row = None;
             }
             self.request_page();
@@ -574,10 +589,7 @@ impl App {
             self.request_page();
         }
         if continue_clicked {
-            match self.page_items().iter().position(|i| !is_done(&i.status)) {
-                Some(i) => open = Some(i),
-                None => self.toast(ctx, "All images on this page are done. Go to the next page.", false),
-            }
+            self.continue_work(ctx);
         }
         if let Some(i) = open {
             self.enter_annotate(ctx, i);

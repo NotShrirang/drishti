@@ -158,6 +158,23 @@ class Store {
   File _f(String rel) => File('${root.path}/$rel');
 
   // ----- my work -----
+  // ----- where the user stopped -----
+
+  /// The image the user had open last in a batch, and the list page it was on, or null.
+  /// The page is only a fallback for offline use. Online, the server finds the page.
+  (int image, int page)? lastImage(int batch) {
+    final v = _asMap(_readJsonSync(_f('last_images.json')))?['$batch'];
+    return v is List && v.length == 2 && v[0] is int && v[1] is int ? (v[0] as int, v[1] as int) : null;
+  }
+
+  void saveLastImage(int batch, int image, int page) {
+    final all = _asMap(_readJsonSync(_f('last_images.json'))) ?? <String, dynamic>{};
+    final old = all['$batch'];
+    if (old is List && old.length == 2 && old[0] == image && old[1] == page) return;
+    all['$batch'] = [image, page];
+    _writeAtomicSync(_f('last_images.json'), utf8.encode(jsonEncode(all)));
+  }
+
   Future<void> saveMyWork(MyWork w) => _writeAtomic(_f('my_work.json'), utf8.encode(jsonEncode(w.toJson())));
   Future<MyWork?> loadMyWork() async {
     final j = _asMap(await _readJson(_f('my_work.json')));
