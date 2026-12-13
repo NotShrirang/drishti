@@ -1,6 +1,6 @@
 # Inside a batch
 
-Click a batch on the **Batches** page to open it. This page is where an admin runs the batch.
+Open a project on the **Projects** page, then click a batch to open it. The link at the top left shows the project name and goes back to its batch list. This page is where an admin runs the batch.
 
 ## Buttons at the top
 

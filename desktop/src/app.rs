@@ -39,6 +39,8 @@ pub struct WorkState {
     pub data: Option<MyWork>,
     /// Admins: every batch, instead of My Work.
     pub batches: Option<Vec<BatchSummary>>,
+    /// The project whose batches are shown. None shows the project list.
+    pub project: Option<i64>,
     pub validate: HashMap<i64, ValidateProgress>,
     pub from_cache: bool,
     pub loading: bool,

@@ -1,4 +1,5 @@
-// Batches: every batch with a preview, status and progress. Port of the webapp Batches page.
+// Batches: the batches of one project, with a preview, status and progress. Opened from a
+// project card (projects_screen.dart). Port of the webapp Batches page.
 // Also holds the live processing view (download, frame split, model run) for a new batch.
 
 import 'dart:async';
@@ -15,9 +16,13 @@ import '../widgets/page.dart';
 import '../widgets/stream_progress.dart';
 import 'batch_detail_screen.dart';
 import 'create_batch_screen.dart';
+import 'projects_screen.dart';
 
 class BatchesScreen extends StatefulWidget {
-  const BatchesScreen({super.key});
+  /// The project to show. Null shows every batch (a server from before projects).
+  final int? projectId;
+  final String projectName;
+  const BatchesScreen({super.key, this.projectId, this.projectName = 'Batches'});
 
   @override
   State<BatchesScreen> createState() => _BatchesScreenState();
@@ -50,18 +55,20 @@ class _BatchesScreenState extends State<BatchesScreen> with Loads {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final batches = listOf(data);
+    // One saved list serves every project, so this also works offline. Batches from a
+    // server before projects carry no project and are all shown.
+    final pid = widget.projectId;
+    final batches = listOf(data).where((b) => pid == null || !b.has('project') || b.i('project') == pid).toList();
     return DrishtiPage(
-      title: 'Batches',
+      title: widget.projectName,
       section: Section.batches,
       subtitle: data == null ? null : '${batches.length} ${batches.length == 1 ? 'batch' : 'batches'}',
       onRefresh: load,
       maxWidth: 900,
-      tabRoot: true,
       fab: app.isAdmin
           ? FloatingActionButton.extended(
               onPressed: () async {
-                await push(const CreateBatchScreen());
+                await push(CreateBatchScreen(projectId: pid));
                 load();
               },
               icon: const Icon(Icons.add_rounded),
@@ -77,8 +84,10 @@ class _BatchesScreenState extends State<BatchesScreen> with Loads {
         else if (batches.isEmpty)
           messageSliver(Message(
             icon: Icons.folder_off_rounded,
-            title: 'No batches yet',
-            body: app.isAdmin ? 'Create one with the New batch button.' : 'Batches show up here once images are assigned to you.',
+            title: 'No batches in this project',
+            body: app.isAdmin
+                ? 'Create one with the New batch button, or move a batch here from another project.'
+                : 'Batches show up here once images are assigned to you.',
           ))
         else
           SliverPadding(
@@ -143,9 +152,15 @@ class BatchCard extends StatelessWidget {
                 PopupMenuButton<String>(
                   tooltip: 'More',
                   icon: const Icon(Icons.more_vert_rounded),
-                  onSelected: (v) => v == 'rename' ? _rename(context) : _delete(context),
+                  onSelected: (v) => switch (v) {
+                    'rename' => _rename(context),
+                    'move' => _move(context),
+                    _ => _delete(context),
+                  },
                   itemBuilder: (_) => [
                     if (canRename) const PopupMenuItem(value: 'rename', child: ListTile(leading: Icon(Icons.edit_rounded), title: Text('Rename'))),
+                    if (canRename && b.has('project'))
+                      const PopupMenuItem(value: 'move', child: ListTile(leading: Icon(Icons.drive_file_move_rounded), title: Text('Move to project'))),
                     if (canDelete)
                       PopupMenuItem(
                         value: 'delete',
@@ -188,6 +203,10 @@ class BatchCard extends StatelessWidget {
     if (name == null || name == b.s('name')) return;
     if (!context.mounted) return;
     if (await act(context, () => app.req((a) => a.patch('/batches/${b.i('id')}/', {'name': name})), done: 'Batch renamed')) onChanged();
+  }
+
+  Future<void> _move(BuildContext context) async {
+    if (await moveBatchToProject(context, batchId: b.i('id'), batchName: b.s('name'), current: b.ni('project'))) onChanged();
   }
 
   Future<void> _delete(BuildContext context) async {

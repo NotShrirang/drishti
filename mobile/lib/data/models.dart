@@ -78,6 +78,11 @@ class BatchSummary {
   final String name, status, batchType;
   final int totalImages, annotatedImages, verifiedImages;
 
+  /// The project this batch belongs to. Null on a server from before projects, and in
+  /// data saved on the phone by an older app version.
+  final int? project;
+  final String? projectName;
+
   const BatchSummary({
     required this.id,
     this.name = '',
@@ -86,6 +91,8 @@ class BatchSummary {
     this.totalImages = 0,
     this.annotatedImages = 0,
     this.verifiedImages = 0,
+    this.project,
+    this.projectName,
   });
 
   factory BatchSummary.fromJson(Map<String, dynamic> j) => BatchSummary(
@@ -96,10 +103,14 @@ class BatchSummary {
         totalImages: _i(j['total_images']),
         annotatedImages: _i(j['annotated_images']),
         verifiedImages: _i(j['verified_images']),
+        project: j['project'] == null ? null : _i(j['project']),
+        projectName: _ns(j['project_name']),
       );
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
+        if (project != null) 'project': project,
+        if (projectName != null) 'project_name': projectName,
         'status': status,
         'batch_type': batchType,
         'total_images': totalImages,

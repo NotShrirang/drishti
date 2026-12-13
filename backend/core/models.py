@@ -40,6 +40,35 @@ class User(AbstractUser):
         return round((self.qa_issues_found / self.qa_annotations_validated) * 100, 2)
 
 
+class Project(models.Model):
+    """A group of batches. Every batch belongs to one project."""
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default='')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='projects')
+    # The project that gets every batch created without a project (old apps, scripts).
+    # It can be renamed but not deleted.
+    is_default = models.BooleanField(default=False)
+    is_deleted = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    DEFAULT_NAME = 'General'
+
+    class Meta:
+        db_table = 'projects'
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def get_default(cls):
+        project = cls.objects.filter(is_default=True, is_deleted=False).order_by('id').first()
+        if project is None:
+            project = cls.objects.create(name=cls.DEFAULT_NAME, is_default=True)
+        return project
+
+
 class Batch(models.Model):
     """Batch of images downloaded from GDrive"""
     STATUS_CHOICES = [
@@ -61,6 +90,8 @@ class Batch(models.Model):
     ]
     
     name = models.CharField(max_length=255)
+    # Empty only for a moment: save() puts a batch without a project into the default one.
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, null=True, blank=True, related_name='batches')
     gdrive_link = models.URLField(max_length=500)
     gdrive_id = models.CharField(max_length=100)
     local_path = models.CharField(max_length=500)
@@ -120,6 +151,14 @@ class Batch(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.total_images} images)"
+
+    def save(self, *args, **kwargs):
+        if self.project_id is None:
+            self.project = Project.get_default()
+            fields = kwargs.get('update_fields')
+            if fields is not None:
+                kwargs['update_fields'] = list(fields) + ['project']
+        super().save(*args, **kwargs)
 
 
 class ClassLabel(models.Model):

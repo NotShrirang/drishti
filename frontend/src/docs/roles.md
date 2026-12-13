@@ -15,7 +15,7 @@ In these pages, "admin" means Data Admin, ML Engineer and Super Admin together.
 
 - Only batches in which images are assigned to them.
 - Inside a batch, only their own images. The counts are also only their images.
-- Pages: Dashboard, Batches, My Work, Profile, Downloads, Help.
+- Pages: Dashboard, Projects, My Work, Profile, Downloads, Help.
 
 Only Data Annotators can get images assigned. Admins cannot be picked in the assign window.
 

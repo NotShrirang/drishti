@@ -16,11 +16,24 @@ To install it, see [Windows](/docs/install-windows) or [Linux](/docs/install-lin
 
 For everything in the right column, use the web app.
 
-The app has four screens: sign-in, the work list, the image list of a batch, and the annotate screen. Only one copy of the app runs at a time. Starting it again brings the open window to the front.
+The app has five screens: sign-in, the project list, the work list of a project, the image list of a batch, and the annotate screen. Only one copy of the app runs at a time. Starting it again brings the open window to the front.
+
+## The project list
+
+This is the first screen after sign-in. A project is a group of batches. Every batch belongs to one project.
+
+- Annotators see the projects where they have assigned images. Admins see the projects that have batches.
+- Each row shows the project name, the number of batches, the images (**Assigned** for annotators), **Done**, **Pending** (annotators) or **Verified** (admins), and a progress bar.
+- **Open**, or a double-click on the row, shows the batches of that project.
+- The summary line and the top bar are the same as on the work list below.
+
+On an older server that has no projects, all batches are under one project named **General**.
 
 ## The work list
 
-This is the first screen after sign-in. Annotators see **My Work**. Admins see **Batches**.
+This screen shows the batches of the project you opened. Annotators see **My Work**. Admins see **Batches**. The numbers in the summary line are for this project only.
+
+**Projects** in the top bar goes back to the project list. The app stays in this project while it is open, also when you go into a batch and come back.
 
 **Top bar, right side**
 
@@ -58,7 +71,7 @@ If the list says "No assignments yet", no images are assigned to you. Ask your a
 
 ## The image list of a batch
 
-**Top bar**: **My Work** (or **Batches**) goes back. Then the batch name, "done/total done", **Refresh**, and **Continue**.
+**Top bar**: **My Work** (or **Batches**) goes back to the batches of the project. Then the batch name, "done/total done", **Refresh**, and **Continue**.
 
 **Continue** opens the image you had open last in this batch, also when it is on another page. The app remembers it when you go back to the list or to My Work, and after a restart. If that image has left your list, the next one after it opens. If you have not opened an image yet, the first image on this page that still needs work opens. This is the same for reviewers.
 

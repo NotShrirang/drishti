@@ -43,7 +43,10 @@ class LabelDraft {
 class CreateBatchScreen extends StatefulWidget {
   /// Which source to start on: 'annotated', 'videos' or 'r2'.
   final String kind;
-  const CreateBatchScreen({super.key, this.kind = 'annotated'});
+
+  /// The project the new batch goes into. Null lets the server use the default project.
+  final int? projectId;
+  const CreateBatchScreen({super.key, this.kind = 'annotated', this.projectId});
 
   @override
   State<CreateBatchScreen> createState() => _CreateBatchScreenState();
@@ -205,12 +208,14 @@ class _CreateBatchScreenState extends State<CreateBatchScreen> {
               'name': _name.text.trim(),
               'yolo_model_id': _modelId,
               'extract_every_n_frames': _every.round(),
+              if (widget.projectId != null) 'project': widget.projectId,
             }));
       } else if (_source == 'gdrive') {
         r = await app.req((a) => a.post(_kind == 'videos' ? '/batches/create_from_videos/' : '/batches/', {
               'name': _name.text.trim(),
               'gdrive_link': _link.text.trim(),
               'class_labels': labels,
+              if (widget.projectId != null) 'project': widget.projectId,
               if (_kind == 'videos') 'yolo_model_id': _modelId,
               if (_kind == 'videos') 'extract_every_n_frames': _every.round(),
             }));
@@ -220,6 +225,7 @@ class _CreateBatchScreenState extends State<CreateBatchScreen> {
               fields: {
                 'name': _name.text.trim(),
                 'class_labels': jsonEncode(labels),
+                if (widget.projectId != null) 'project': '${widget.projectId}',
                 if (_kind == 'videos') 'yolo_model_id': '$_modelId',
                 if (_kind == 'videos') 'extract_every_n_frames': '${_every.round()}',
               },

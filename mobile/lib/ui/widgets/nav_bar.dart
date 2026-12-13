@@ -1,4 +1,4 @@
-// Bottom navigation bar of the signed-in shell: Home, Batches, My Work, and Users for
+// Bottom navigation bar of the signed-in shell: Home, Projects, My Work, and Users for
 // admins. Annotators get the first three. The rest of the app is in the drawer, and the
 // profile is the avatar in the top right corner.
 
@@ -35,7 +35,7 @@ class AppNavBar extends StatelessWidget {
       animationDuration: motion(context, Motion.spatialMs),
       destinations: [
         const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Home'),
-        const NavigationDestination(icon: Icon(Icons.folder_copy_outlined), selectedIcon: Icon(Icons.folder_copy_rounded), label: 'Batches'),
+        const NavigationDestination(icon: Icon(Icons.folder_copy_outlined), selectedIcon: Icon(Icons.folder_copy_rounded), label: 'Projects'),
         const NavigationDestination(icon: Icon(Icons.assignment_outlined), selectedIcon: Icon(Icons.assignment_rounded), label: 'My Work'),
         if (admin) const NavigationDestination(icon: Icon(Icons.group_outlined), selectedIcon: Icon(Icons.group_rounded), label: 'Users'),
       ],

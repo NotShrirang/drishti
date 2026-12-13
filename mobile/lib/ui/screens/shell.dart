@@ -18,8 +18,8 @@ import '../widgets/app_drawer.dart';
 import '../widgets/brand.dart';
 import '../widgets/nav_bar.dart';
 import '../widgets/page.dart';
-import 'batches_screen.dart';
 import 'home_screen.dart';
+import 'projects_screen.dart';
 import 'profile_screen.dart';
 import 'search_screen.dart';
 import 'users_screen.dart';
@@ -85,7 +85,7 @@ class Shell extends StatefulWidget {
 }
 
 class ShellState extends State<Shell> with SingleTickerProviderStateMixin {
-  static const _roots = <Widget>[HomeScreen(), BatchesScreen(), WorkScreen(), UsersScreen()];
+  static const _roots = <Widget>[HomeScreen(), ProjectsScreen(), WorkScreen(), UsersScreen()];
 
   // Per tab: its navigator, how many screens it shows, and whether its content is under
   // the top bar. All made again when the account changes, so every tab starts fresh.

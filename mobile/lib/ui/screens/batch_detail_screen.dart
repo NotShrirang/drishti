@@ -18,6 +18,7 @@ import '../widgets/nav_bar.dart';
 import '../widgets/page.dart';
 import 'annotate_screen.dart';
 import 'batch_actions.dart';
+import 'projects_screen.dart';
 
 class BatchDetailScreen extends StatefulWidget {
   final int batchId;
@@ -309,6 +310,10 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
             _loadAll();
           }
         }
+      case 'move':
+        if (await moveBatchToProject(context, batchId: widget.batchId, batchName: b.s('name'), current: b.ni('project')) && mounted) {
+          _loadAll();
+        }
       case 'delete':
         if (await confirm(context, 'Delete this batch?', 'All its images move to Trash. An admin can restore them from there.', 'Delete',
                 danger: true) &&
@@ -364,6 +369,8 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
               const PopupMenuItem(value: 'labels', child: ListTile(leading: Icon(Icons.label_rounded), title: Text('Edit classes'))),
               const PopupMenuItem(value: 'validate', child: ListTile(leading: Icon(Icons.fact_check_rounded), title: Text('Check quality'))),
               const PopupMenuItem(value: 'export', child: ListTile(leading: Icon(Icons.archive_rounded), title: Text('Export'))),
+              if (b.has('project'))
+                const PopupMenuItem(value: 'move', child: ListTile(leading: Icon(Icons.drive_file_move_rounded), title: Text('Move to project'))),
               if (b.s('status') != 'completed')
                 const PopupMenuItem(value: 'complete', child: ListTile(leading: Icon(Icons.task_alt_rounded), title: Text('Mark completed'))),
               if (canDelete)

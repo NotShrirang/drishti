@@ -4,6 +4,7 @@ import Layout from "./components/Layout";
 import LandingPage from "./pages/LandingPage";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
+import Projects from "./pages/Projects";
 import Batches from "./pages/Batches";
 import BatchDetail from "./pages/BatchDetail";
 import Annotate from "./pages/Annotate";
@@ -103,7 +104,10 @@ function App() {
           }
         >
           <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/batches" element={<Batches />} />
+          <Route path="/projects" element={<Projects />} />
+          <Route path="/projects/:projectId" element={<Batches />} />
+          {/* The old batch list page. Batches are now listed inside their project. */}
+          <Route path="/batches" element={<Navigate to="/projects" replace />} />
           <Route path="/batches/:id" element={<BatchDetail />} />
           <Route path="/annotate/:batchId" element={<Annotate />} />
           <Route path="/annotate/:batchId/:imageId" element={<Annotate />} />

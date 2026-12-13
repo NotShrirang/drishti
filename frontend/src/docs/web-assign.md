@@ -78,6 +78,6 @@ Click **Reassign** on the batch page. The window **Reassign Images** shows the c
 
 ## What annotators notice
 
-- A new batch appears on their Batches page and in My Work.
+- A new batch appears inside its project on their Projects page, and in My Work.
 - In the desktop and Android apps, it appears after a refresh.
 - If you take an image away while someone has unsent changes for it, the server refuses those changes. The apps show them as rejected. See [Desktop: offline and sync](/docs/desktop-offline#rejected-changes).

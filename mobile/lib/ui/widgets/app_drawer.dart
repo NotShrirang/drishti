@@ -37,7 +37,7 @@ class AppDrawer extends StatelessWidget {
 
     final tabs = <_Item>[
       _Item('Home', Icons.home_outlined, Icons.home_rounded, () => onTab(Section.home)),
-      _Item('Batches', Icons.folder_copy_outlined, Icons.folder_copy_rounded, () => onTab(Section.batches)),
+      _Item('Projects', Icons.folder_copy_outlined, Icons.folder_copy_rounded, () => onTab(Section.batches)),
       _Item('My Work', Icons.assignment_outlined, Icons.assignment_rounded, () => onTab(Section.work)),
       if (app.isAdmin) _Item('Users', Icons.group_outlined, Icons.group_rounded, () => onTab(Section.users)),
     ];

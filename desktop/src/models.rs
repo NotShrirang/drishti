@@ -62,6 +62,53 @@ pub struct BatchSummary {
     /// Boxes with open quality issues. Only in the admin batch list.
     #[serde(default)]
     pub qa_issues: i64,
+    /// The project this batch belongs to. Missing on an old server and in old saved copies.
+    #[serde(default)]
+    pub project: Option<i64>,
+    #[serde(default)]
+    pub project_name: Option<String>,
+}
+
+impl BatchSummary {
+    /// Batches without a project are shown under one "General" project with key 0.
+    pub fn project_key(&self) -> i64 {
+        self.project.unwrap_or(0)
+    }
+}
+
+/// One row of the project list. The app builds it by grouping the loaded batches,
+/// so it also works offline from the saved copy.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProjectRow {
+    pub key: i64,
+    pub name: String,
+    pub batches: usize,
+    pub total: i64,
+    pub done: i64,
+    pub verified: i64,
+}
+
+/// Group batches into projects, sorted by name. Each item is (batch, total, done).
+pub fn project_rows<'a>(items: impl Iterator<Item = (&'a BatchSummary, i64, i64)>) -> Vec<ProjectRow> {
+    let mut rows: Vec<ProjectRow> = Vec::new();
+    for (b, total, done) in items {
+        let key = b.project_key();
+        let i = match rows.iter().position(|r| r.key == key) {
+            Some(i) => i,
+            None => {
+                let name = b.project_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "General".into());
+                rows.push(ProjectRow { key, name, ..Default::default() });
+                rows.len() - 1
+            }
+        };
+        let r = &mut rows[i];
+        r.batches += 1;
+        r.total += total;
+        r.done += done;
+        r.verified += b.verified_images;
+    }
+    rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    rows
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -689,4 +736,30 @@ pub struct Downtime {
 pub struct DowntimeResponse {
     #[serde(default)]
     pub downtime: Option<Downtime>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batches_group_into_projects() {
+        // The second batch is from an old server or an old saved copy: no project fields.
+        let list: Vec<BatchSummary> = serde_json::from_str(
+            r#"[
+                {"id": 1, "name": "A", "project": 7, "project_name": "Roads", "total_images": 10, "annotated_images": 4, "verified_images": 1},
+                {"id": 2, "name": "B", "total_images": 5, "annotated_images": 5},
+                {"id": 3, "name": "C", "project": 7, "project_name": "Roads", "total_images": 20, "annotated_images": 6, "verified_images": 2}
+            ]"#,
+        )
+        .unwrap();
+        let rows = project_rows(list.iter().map(|b| (b, b.total_images, b.annotated_images)));
+        assert_eq!(
+            rows,
+            vec![
+                ProjectRow { key: 0, name: "General".into(), batches: 1, total: 5, done: 5, verified: 0 },
+                ProjectRow { key: 7, name: "Roads".into(), batches: 2, total: 30, done: 10, verified: 3 },
+            ]
+        );
+    }
 }

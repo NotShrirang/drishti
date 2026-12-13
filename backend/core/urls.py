@@ -1,9 +1,10 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from . import views, desktop_views, dashboard_views, downtime_views
+from . import views, desktop_views, dashboard_views, downtime_views, project_views
 
 router = DefaultRouter()
 router.register(r'users', views.UserViewSet)
+router.register(r'projects', project_views.ProjectViewSet)
 router.register(r'batches', views.BatchViewSet)
 router.register(r'images', views.ImageViewSet)
 router.register(r'assignments', views.AssignmentViewSet)

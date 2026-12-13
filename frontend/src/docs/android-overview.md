@@ -6,7 +6,7 @@ To install it, see [Install on Android](/docs/install-android). To sign in, see 
 
 ## Moving around
 
-**Bottom bar**: **Home**, **Batches**, **My Work**. Admins also get **Users**.
+**Bottom bar**: **Home**, **Projects**, **My Work**. Admins also get **Users**.
 
 **Top bar**: the menu button, the **Search** field, the sync pill and your avatar.
 
@@ -37,9 +37,17 @@ The heading says "Hi" with your name. Your role is below it.
 - **Team today** and **Recent batches**.
 - The button **New batch**.
 
+## Projects
+
+A project is a group of batches. Every batch belongs to one project.
+
+The **Projects** page shows one card per project. The card has the name and the counts **batches**, **images**, **done** and **pending**. Tap a card to open the batches of that project. **Back** returns to the project list.
+
+Annotators only see projects in which images are assigned to them. The counts are then their own images.
+
 ## Batches
 
-Each card shows three preview images, the name, the status, and the counts **images**, **done**, **pending** and **QA issues**. Tap a card to open the batch.
+The batch list opens when you tap a project. Each card shows three preview images, the name, the status, and the counts **images**, **done**, **pending** and **QA issues**. Tap a card to open the batch.
 
 Annotators only see batches in which images are assigned to them.
 
@@ -66,9 +74,10 @@ Long press a thumbnail to start selecting. Then tap more, or tap **All N**. The 
 
 ## My Work
 
-My Work lists the batches with images assigned to you.
+My Work lists the projects with images assigned to you. Tap a project to see your batches in it.
 
 - The card **Left to annotate** shows "N of M done, in K batches".
+- Each project card shows the number of batches and "N of M done".
 - Each batch card has a download button for offline work. See [Offline and sync](/docs/android-offline).
 - Tap a card to open the image list.
 
