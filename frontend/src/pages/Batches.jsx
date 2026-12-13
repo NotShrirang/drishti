@@ -235,7 +235,8 @@ export default function Batches() {
               {batch.total_images > 0 &&
                 (batch.status === "ready" ||
                   batch.status === "inferencing" ||
-                  batch.status === "in_progress") && (
+                  batch.status === "in_progress" ||
+                  batch.status === "completed") && (
                   <BatchImageCollage batchId={batch.id} />
                 )}
 
