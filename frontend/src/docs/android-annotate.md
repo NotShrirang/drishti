@@ -106,6 +106,23 @@ When a reviewer flags one of your images, Home shows it under **Needs attention*
 
 The banner then says "Marked as fixed. Waiting for review." This also works offline.
 
+## Classification batches
+
+A classification project has no boxes. Each image gets one class.
+
+1. Open an image. The class chips are at the bottom (on the right when the phone is turned sideways).
+2. Tap the class of the image. The app saves it and opens the next image.
+3. The filled chip with a check mark is the class of the image. The bar between **Previous image** and **Next image** shows its name, or "No class yet".
+
+- To change the class, go back to the image and tap another class.
+- To remove the class, open **More** and tap **Clear the class**.
+- One finger moves the image, and two fingers zoom. There are no drawing tools and no Save button.
+- This works offline. The class is saved on the phone and sent when the server is back.
+
+Reviewers use the same screen. **Verify**, **Flag** and **Skip** work as in a detection batch.
+
+> **Note:** Classification needs this app version or newer. Older versions do not show classification projects.
+
 ## Big images
 
 Images larger than 3072 pixels on the long side are shown smaller on the phone. Your boxes are still saved exactly, because a box is stored as a fraction of the image.

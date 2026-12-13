@@ -73,6 +73,12 @@ pub fn apply_style(ctx: &egui::Context) {
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
 }
 
+/// Small tag next to the name of a classification project or batch.
+pub fn classification_tag(ui: &mut egui::Ui) {
+    ui.label(RichText::new("Classification").color(VIOLET).small())
+        .on_hover_text("Each image gets one class. There are no boxes to draw.");
+}
+
 pub fn full_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, enabled: bool) -> egui::Response {
     ui.add_enabled(enabled, egui::Button::new(text).min_size(egui::vec2(ui.available_width(), 28.0)))
 }

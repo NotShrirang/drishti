@@ -24,6 +24,35 @@ impl App {
             self.skip_and_next(ctx);
             return;
         }
+        // Classification: a number key picks the class and opens the next image. There are
+        // no boxes, so the box keys (copy, paste, undo, delete box, save) do nothing here.
+        if self.is_classification() {
+            let mut digit = None;
+            let (next, prev, clear) = ctx.input_mut(|i| {
+                for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9].into_iter().enumerate() {
+                    if i.consume_key(Modifiers::NONE, k) {
+                        digit = Some(n);
+                    }
+                }
+                if i.consume_key(Modifiers::COMMAND, Key::Num0) {
+                    self.ann.canvas.reset_zoom();
+                }
+                let next = i.consume_key(Modifiers::NONE, Key::D) || i.consume_key(Modifiers::NONE, Key::ArrowRight);
+                let prev = i.consume_key(Modifiers::NONE, Key::A) || i.consume_key(Modifiers::NONE, Key::ArrowLeft);
+                let clear = i.consume_key(Modifiers::NONE, Key::Num0) || i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace);
+                (next, prev, clear)
+            });
+            if let Some(d) = digit {
+                self.classify(ctx, Some(d));
+            } else if clear {
+                self.classify(ctx, None);
+            } else if next {
+                self.next_image(ctx);
+            } else if prev {
+                self.prev_image(ctx);
+            }
+            return;
+        }
         // egui turns Ctrl+C / Ctrl+V into Copy / Paste events, not key presses.
         let (copy, paste) = ctx.input(|i| {
             let mut c = false;
@@ -141,7 +170,8 @@ impl App {
                 });
                 return;
             }
-            let interactive = self.ann.popup.is_none() && !self.ann.confirm_clear && self.ann.flag_dialog.is_none() && self.relogin.is_none();
+            // No box drawing on a classification image.
+            let interactive = self.ann.popup.is_none() && !self.ann.confirm_clear && self.ann.flag_dialog.is_none() && self.relogin.is_none() && !self.is_classification();
             let color_of = |a: &Annotation| parse_color(&a.class_color, a.class_id);
             let ann = &mut self.ann;
             events = ann.canvas.show(
@@ -355,19 +385,23 @@ impl App {
                     self.leave_annotate();
                     return;
                 }
-                if full_button(ui, "Save (Ctrl+S)", self.ann.detail.is_some()).clicked() {
-                    self.manual_save(ctx);
-                }
-                let mut auto = self.cfg.auto_save;
-                if ui.checkbox(&mut auto, RichText::new("Auto Save").color(GREEN).strong()).changed() {
-                    self.cfg.auto_save = auto;
-                    self.cfg.save();
-                    self.status(ctx, if auto { "✅ Auto Save: ON" } else { "❌ Auto Save: OFF" });
-                }
-                let mut hide = !self.ann.labels_visible;
-                if ui.checkbox(&mut hide, RichText::new("Hide Labels").color(ORANGE).strong()).changed() {
-                    self.ann.labels_visible = !hide;
-                    self.status(ctx, if hide { "Labels: Hidden" } else { "Labels: Visible" });
+                // Classification has no boxes: picking a class saves it, so there is no Save button.
+                let classification = self.is_classification();
+                if !classification {
+                    if full_button(ui, "Save (Ctrl+S)", self.ann.detail.is_some()).clicked() {
+                        self.manual_save(ctx);
+                    }
+                    let mut auto = self.cfg.auto_save;
+                    if ui.checkbox(&mut auto, RichText::new("Auto Save").color(GREEN).strong()).changed() {
+                        self.cfg.auto_save = auto;
+                        self.cfg.save();
+                        self.status(ctx, if auto { "✅ Auto Save: ON" } else { "❌ Auto Save: OFF" });
+                    }
+                    let mut hide = !self.ann.labels_visible;
+                    if ui.checkbox(&mut hide, RichText::new("Hide Labels").color(ORANGE).strong()).changed() {
+                        self.ann.labels_visible = !hide;
+                        self.status(ctx, if hide { "Labels: Hidden" } else { "Labels: Visible" });
+                    }
                 }
                 let mut keep = self.cfg.keep_aspect;
                 if ui.checkbox(&mut keep, "Keep aspect ratio").on_hover_text("Off = stretch the image to fill the canvas, like the old Drishti tool").changed() {
@@ -464,6 +498,9 @@ impl App {
 
                 ui.add_space(6.0);
 
+                if classification {
+                    self.ui_class_buttons(ctx, ui, classes);
+                } else {
                 // ---------- bounding boxes ----------
                 ui.label(RichText::new("Bounding Boxes:").strong());
                 ui.horizontal(|ui| {
@@ -524,6 +561,7 @@ impl App {
                 if full_button(ui, "Clear All", !self.ann.boxes.is_empty()).clicked() {
                     self.ann.confirm_clear = true;
                 }
+                }
 
                 ui.add_space(6.0);
 
@@ -566,11 +604,57 @@ impl App {
             });
     }
 
+    /// Classification: one button per class. A click (or its number key) sets the class of
+    /// the image and opens the next image.
+    fn ui_class_buttons(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, classes: &[ClassLabel]) {
+        let current = self.ann.detail.as_ref().and_then(|d| d.class_id);
+        let ok = self.ann.detail.is_some() && !self.ann.loading;
+        ui.label(RichText::new("Class of this image:").strong());
+        match current.and_then(|id| classes.iter().find(|c| c.class_id == id)) {
+            Some(c) => ui.label(RichText::new(format!("■ {}", c.name)).color(parse_color(&c.color, c.class_id)).strong().size(18.0)),
+            None => ui.label(RichText::new("No class yet").color(MUTED).size(16.0)),
+        };
+        if classes.is_empty() {
+            ui.label(RichText::new("This batch has no classes yet. Ask your data admin to add them.").color(AMBER));
+        }
+        ui.label(RichText::new("Click a class or press its number. The next image opens.").small().color(MUTED));
+        let mut pick: Option<usize> = None;
+        let h = ((ui.available_height() - 190.0) / 2.0).max(120.0);
+        egui::ScrollArea::vertical().id_salt("class_buttons").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+            for (i, c) in classes.iter().enumerate() {
+                let color = parse_color(&c.color, c.class_id);
+                let key = if i < 9 { format!("{}  ", i + 1) } else { "    ".into() };
+                let selected = current == Some(c.class_id);
+                let text = RichText::new(format!("{key}■ {}{}", c.name, if selected { "   ✔" } else { "" })).color(color).strong();
+                let mut btn = egui::Button::new(text).min_size(egui::vec2(ui.available_width(), 30.0));
+                if selected {
+                    btn = btn.fill(SELECTION).stroke(egui::Stroke::new(1.5, color));
+                }
+                if ui.add_enabled(ok, btn).clicked() {
+                    pick = Some(i);
+                }
+            }
+        });
+        if full_button(ui, "Clear class (0)", ok && current.is_some()).clicked() {
+            self.classify(ctx, None);
+        }
+        if let Some(i) = pick {
+            self.classify(ctx, Some(i));
+        }
+    }
+
     fn ui_status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("status_bar").frame(egui::Frame::new().fill(BG_DARK).inner_margin(egui::Margin::symmetric(8, 4))).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let msg = match &self.ann.status_msg {
                     Some((m, _)) => m.clone(),
+                    None if self.is_classification() => {
+                        let id = self.ann.detail.as_ref().and_then(|d| d.class_id);
+                        match id.and_then(|id| self.classes().iter().find(|c| c.class_id == id)) {
+                            Some(c) => format!("Ready | Class: {}", c.name),
+                            None => "Ready | No class yet".into(),
+                        }
+                    }
                     None => {
                         let n = self.ann.boxes.len();
                         let shown = (0..n).filter(|&i| self.ann.filter_class.map(|c| c == self.ann.boxes[i].class_label).unwrap_or(true)).count();
@@ -593,7 +677,10 @@ impl App {
                 }
                 let wide = ui.available_width() > 1150.0;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if wide {
+                    if wide && self.is_classification() {
+                        ui.label(RichText::new("1-9: Set class and go to next | 0: Clear class | A / D: Previous / Next").color(DARK_GREEN).strong().small());
+                        ui.separator();
+                    } else if wide {
                         ui.label(RichText::new("DRAG: Draw | DOUBLE-CLICK: Move | CORNER: Resize | RIGHT-CLICK: Edit | Ctrl+Z: Undo | Ctrl+C/V: Copy/Paste").color(DARK_GREEN).strong().small());
                         ui.separator();
                     }

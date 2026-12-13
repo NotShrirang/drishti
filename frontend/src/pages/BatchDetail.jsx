@@ -843,7 +843,7 @@ export default function BatchDetail() {
                 </>
               )}
 
-              {hasAdminAccess() && (
+              {hasAdminAccess() && batch?.task_type !== "classification" && (
                 <button
                   onClick={() => setShowValidationModal(true)}
                   className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg font-medium transition-colors"
@@ -922,7 +922,7 @@ export default function BatchDetail() {
                 </>
               )}
 
-              {hasAdminAccess() && (
+              {hasAdminAccess() && batch?.task_type !== "classification" && (
                 <button
                   onClick={() => setShowValidationModal(true)}
                   className="flex flex-col items-center justify-center gap-1 bg-indigo-50 text-indigo-700 px-2 py-3 rounded-xl text-xs font-medium border border-indigo-100"
@@ -2384,7 +2384,21 @@ export default function BatchDetail() {
                           ? `${image.width}×${image.height}`
                           : "---"}
                       </span>
-                      {image.annotation_count > 0 ? (
+                      {batch?.task_type === "classification" ? (
+                        // Classification: the tile shows the class of the image, not a box count.
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold truncate max-w-[70%] ${
+                            image.class_id !== null && image.class_id !== undefined
+                              ? "bg-indigo-100 text-indigo-700"
+                              : "text-slate-300 italic font-normal"
+                          }`}
+                        >
+                          {image.class_id !== null && image.class_id !== undefined
+                            ? batch.class_labels?.find((l) => l.class_id === image.class_id)?.name ??
+                              `Class ${image.class_id}`
+                            : "No class"}
+                        </span>
+                      ) : image.annotation_count > 0 ? (
                         <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[10px] font-bold">
                           <Box className="w-2.5 h-2.5" />
                           {image.annotation_count}

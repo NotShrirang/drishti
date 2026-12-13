@@ -7,7 +7,7 @@ import Dashboard from "./pages/Dashboard";
 import Projects from "./pages/Projects";
 import Batches from "./pages/Batches";
 import BatchDetail from "./pages/BatchDetail";
-import Annotate from "./pages/Annotate";
+import AnnotateRoute from "./pages/AnnotateRoute";
 import Users from "./pages/Users";
 import MyWork from "./pages/MyWork";
 import Models from "./pages/Models";
@@ -109,8 +109,8 @@ function App() {
           {/* The old batch list page. Batches are now listed inside their project. */}
           <Route path="/batches" element={<Navigate to="/projects" replace />} />
           <Route path="/batches/:id" element={<BatchDetail />} />
-          <Route path="/annotate/:batchId" element={<Annotate />} />
-          <Route path="/annotate/:batchId/:imageId" element={<Annotate />} />
+          <Route path="/annotate/:batchId" element={<AnnotateRoute />} />
+          <Route path="/annotate/:batchId/:imageId" element={<AnnotateRoute />} />
           <Route path="/my-work" element={<MyWork />} />
           <Route path="/profile" element={<Profile />} />
           <Route

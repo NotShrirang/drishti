@@ -153,3 +153,35 @@ Moving, resizing or relabelling a box removes its tag.
 - At the end of a page, the app opens the first image of the next page.
 - With a filter such as "Not started", finished images leave the list. The app then opens the next image it has not shown you yet.
 - At the ends it says "This is the last image" or "This is the first image".
+
+## Classification batches
+
+Some projects are **classification** projects. They have a **Classification** tag in the project list and the batch list. In these batches each image gets one class. There are no boxes to draw.
+
+The annotate screen is simpler:
+
+- **Left**: the image. You can still zoom and pan.
+- **Right**: one button per class, with its number and colour. The class of the open image is shown above the buttons and has a check mark.
+
+To set the class:
+
+1. Press the number key of the class (**1** to **9**), or click its button.
+2. The class is saved and the next image opens.
+
+Other keys:
+
+| Key | Action |
+| --- | --- |
+| 1 to 9 | Set the class and open the next image |
+| 0, Delete or Backspace | Clear the class of the open image |
+| A / Left, D / Right | Previous image, next image |
+| Ctrl+0 | Reset the zoom |
+
+Good to know:
+
+- There is no Save button. Picking a class saves it, and the image counts as done.
+- Clearing the class of an annotated image makes it "Not started" again.
+- It works offline. The choice is kept on this PC and sent when the server is back.
+- In the image list, the **Class** column shows the class of each image. The **Classes** filter finds the images of a class.
+- Reviewers use the same Verify, Flag and Skip buttons as for boxes. A reviewer can also change the class with the same keys.
+- An older app version does not list classification batches. Update the app if you do not see them.

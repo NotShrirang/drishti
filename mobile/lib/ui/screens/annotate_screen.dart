@@ -103,7 +103,8 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
         selected: app.selected,
         boxesVisible: app.boxesVisible,
         labelsVisible: app.labelsVisible,
-        panMode: _panMode,
+        // A classification image has no boxes to draw, so one finger always moves it.
+        panMode: _panMode || app.isClassification,
         drawColor: drawColor,
         pending: _pending,
         colorOf: _colorOf,
@@ -179,8 +180,11 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
                   height: _fab,
                   child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                     Flexible(child: _FloatingToolbar(app: app, axis: Axis.horizontal, onBoxes: () => showBoxesSheet(context, app))),
-                    const SizedBox(width: _gap),
-                    _SaveFab(app: app),
+                    // Classification saves on the tap on a class, so it needs no Save button.
+                    if (!app.isClassification) ...[
+                      const SizedBox(width: _gap),
+                      _SaveFab(app: app),
+                    ],
                   ]),
                 ),
               ]),
@@ -202,8 +206,10 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
               width: _sideW,
               child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                 Expanded(child: _ClassStrip(app: app, axis: Axis.vertical)),
-                const SizedBox(height: _gap),
-                _SaveFab(app: app),
+                if (!app.isClassification) ...[
+                  const SizedBox(height: _gap),
+                  _SaveFab(app: app),
+                ],
               ]),
             ),
           ],
@@ -311,6 +317,7 @@ class _TopBar extends StatelessWidget {
                         onPressed: app.verify,
                       ),
               ),
+            if (!app.isClassification)
             IconButton(
               tooltip: panMode ? 'Pan mode on. One finger moves the image.' : 'Pan mode off. One finger draws.',
               isSelected: panMode,
@@ -399,6 +406,10 @@ class _MoreMenu extends StatelessWidget {
           const PopupMenuDivider(),
         ],
         item(Icons.fit_screen_rounded, 'Fit image to screen', onFit),
+        // Classification: one class per image and no boxes, so the box actions are left out.
+        if (app.isClassification)
+          item(Icons.label_off_rounded, 'Clear the class', () => app.classify(null), enabled: app.detail?.classId != null)
+        else ...[
         item(app.boxesVisible ? Icons.visibility_off_rounded : Icons.visibility_rounded,
             app.boxesVisible ? 'Hide boxes' : 'Show boxes', app.toggleBoxes),
         item(Icons.label_rounded, app.labelsVisible ? 'Hide labels' : 'Show labels', app.toggleLabels),
@@ -407,6 +418,7 @@ class _MoreMenu extends StatelessWidget {
             enabled: app.boxes.isNotEmpty),
         item(Icons.content_paste_rounded, 'Paste boxes (replaces these)', app.pasteBoxes, enabled: app.clipboard.isNotEmpty),
         item(Icons.layers_clear_rounded, 'Remove all boxes', app.clearAll, enabled: app.boxes.isNotEmpty),
+        ],
       ],
     );
   }
@@ -572,9 +584,14 @@ class _ClassStrip extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     final classes = app.classes;
     final sel = app.selected;
-    final active = sel != null && sel < app.boxes.length
-        ? classes.indexWhere((c) => c.id == app.boxes[sel].classLabel)
-        : (app.currentClass ?? -1);
+    // Classification: the filled chip is the class of the image. A tap sets the class
+    // and opens the next image.
+    final cls = app.isClassification;
+    final active = cls
+        ? classes.indexWhere((c) => c.classId == app.detail?.classId)
+        : sel != null && sel < app.boxes.length
+            ? classes.indexWhere((c) => c.id == app.boxes[sel].classLabel)
+            : (app.currentClass ?? -1);
     return Glass(
       color: cs.surfaceContainer,
       tint: 0.7,
@@ -617,7 +634,7 @@ class _ClassStrip extends StatelessWidget {
                       type: MaterialType.transparency,
                       child: InkWell(
                         borderRadius: BorderRadius.circular(on ? 20 : Corners.m),
-                        onTap: () => app.pickClass(i),
+                        onTap: () => cls ? app.classifyAndNext(i) : app.pickClass(i),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -671,6 +688,19 @@ class _FloatingToolbar extends StatelessWidget {
         scrollDirection: axis,
         child: Flex(direction: axis, mainAxisSize: MainAxisSize.min, children: [
           IconButton(tooltip: 'Previous image', onPressed: app.hasPrev ? app.prevImage : null, icon: const Icon(Icons.chevron_left_rounded)),
+          // Classification has no boxes: only Previous, the current class, and Next.
+          if (app.isClassification)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Text(
+                app.detail?.classLabel?.name ?? 'No class yet',
+                style: Theme.of(context).textTheme.labelLarge!.copyWith(
+                    color: app.detail?.classLabel != null ? cs.onSurface : cs.onSurfaceVariant),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            )
+          else ...[
           IconButton(tooltip: 'Undo', onPressed: app.canUndo ? app.undo : null, icon: const Icon(Icons.undo_rounded)),
           IconButton(tooltip: 'Redo', onPressed: app.canRedo ? app.redo : null, icon: const Icon(Icons.redo_rounded)),
           IconButton(
@@ -689,6 +719,7 @@ class _FloatingToolbar extends StatelessWidget {
               child: const Icon(Icons.format_list_bulleted_rounded),
             ),
           ),
+          ],
           IconButton(tooltip: 'Next image', onPressed: app.hasNext ? app.nextImage : null, icon: const Icon(Icons.chevron_right_rounded)),
         ]),
         ),

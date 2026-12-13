@@ -142,6 +142,10 @@ export const imagesAPI = {
     api.post(`/images/${id}/save_annotations/`, data),
   updateStatus: (id, status) =>
     api.post(`/images/${id}/update_status/`, { status }),
+  // Classification projects: set the one class of an image. An empty body clears it.
+  classify: (id, data) => api.post(`/images/${id}/classify/`, data),
+  // Reviewers: give many images of one batch the same class.
+  bulkClassify: (data) => api.post('/images/bulk_classify/', data),
   verify: (id) => api.post(`/images/${id}/verify/`),
   // Reviewers: nothing to annotate in this image. It leaves the work lists.
   skip: (id) => api.post(`/images/${id}/skip/`),

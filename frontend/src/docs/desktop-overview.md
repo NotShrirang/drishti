@@ -25,6 +25,7 @@ This is the first screen after sign-in. A project is a group of batches. Every b
 - Annotators see the projects where they have assigned images. Admins see the projects that have batches.
 - Each row shows the project name, the number of batches, the images (**Assigned** for annotators), **Done**, **Pending** (annotators) or **Verified** (admins), and a progress bar.
 - **Open**, or a double-click on the row, shows the batches of that project.
+- A **Classification** tag after the name means that each image gets one class and no boxes. See [Classification batches](/docs/desktop-annotate).
 - The summary line and the top bar are the same as on the work list below.
 
 On an older server that has no projects, all batches are under one project named **General**.
@@ -108,6 +109,7 @@ The app remembers the filters and the sort order of each batch while it is open.
 
 Columns: **#**, **Filename**, **Status**, **Review**, **Boxes**, **Classes**, **Size**, **Annotated by**, **QA**, **Flag reason**, **On this PC**.
 
+- In a classification batch the **Classes** column is named **Class** and shows the one class of the image. **Boxes** shows "-".
 - Click a column header to sort. Click again to reverse. A third click goes back to the normal order.
 - **On this PC** shows **Saved** when the image is kept offline, and **Not synced** when it has changes that are not sent yet.
 - Double-click a row, or select it and press Enter, to open the image.

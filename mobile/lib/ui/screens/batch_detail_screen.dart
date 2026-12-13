@@ -562,6 +562,9 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
               final im = _images[i];
               return _Tile(
                 im: im,
+                className: _batch?.ns('task_type') == 'classification'
+                    ? (_classes.where((c) => c.classId == im.ni('class_id')).firstOrNull?.name ?? 'No class')
+                    : null,
                 selected: _selected.contains(im.i('id')),
                 selecting: _selecting,
                 onTap: () {
@@ -857,7 +860,11 @@ class _Tile extends StatelessWidget {
   final J im;
   final bool selected, selecting;
   final VoidCallback onTap, onLongPress;
-  const _Tile({required this.im, required this.selected, required this.selecting, required this.onTap, required this.onLongPress});
+
+  /// Classification batches: the class name to show in place of the box count.
+  final String? className;
+  const _Tile(
+      {required this.im, required this.selected, required this.selecting, required this.onTap, required this.onLongPress, this.className});
 
   @override
   Widget build(BuildContext context) {
@@ -905,9 +912,16 @@ class _Tile extends StatelessWidget {
               right: 6,
               bottom: 5,
               child: Row(children: [
-                Icon(Icons.crop_free_rounded, size: 13, color: Colors.white),
-                const SizedBox(width: 2),
-                Text('${im.i('annotation_count')}', style: tt.labelSmall!.copyWith(color: Colors.white)),
+                if (className != null)
+                  Flexible(
+                    child: Text(className!,
+                        style: tt.labelSmall!.copyWith(color: Colors.white), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  )
+                else ...[
+                  Icon(Icons.crop_free_rounded, size: 13, color: Colors.white),
+                  const SizedBox(width: 2),
+                  Text('${im.i('annotation_count')}', style: tt.labelSmall!.copyWith(color: Colors.white)),
+                ],
                 if (im.i('quality_issues') > 0) ...[
                   const SizedBox(width: 6),
                   Icon(Icons.warning_amber_rounded, size: 13, color: cs.inProgress),

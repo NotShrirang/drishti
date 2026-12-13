@@ -173,6 +173,9 @@ class _ImagesScreenState extends State<ImagesScreen> {
                       itemCount: items.length,
                       itemBuilder: (_, i) => _ImageRow(
                         item: items[i],
+                        className: l.batch.isClassification
+                            ? (l.classes.where((c) => c.classId == items[i].classId).firstOrNull?.name ?? 'No class')
+                            : null,
                         number: (l.page - 1) * pageSize + i + 1,
                         onPhone: l.cached.contains(items[i].id),
                         first: i == 0,
@@ -227,8 +230,12 @@ class _ImageRow extends StatelessWidget {
   final int number;
   final bool onPhone, first, last;
   final VoidCallback onTap;
+
+  /// Classification batches: the class name to show where the box count is. Null for detection.
+  final String? className;
   const _ImageRow({
     required this.item,
+    this.className,
     required this.number,
     required this.onPhone,
     required this.first,
@@ -246,7 +253,7 @@ class _ImageRow extends StatelessWidget {
     final radius = BorderRadius.vertical(top: first ? big : small, bottom: last ? big : small);
     final meta = <String>[
       statusText(item.status),
-      '${item.annotationCount} ${item.annotationCount == 1 ? 'box' : 'boxes'}',
+      className ?? '${item.annotationCount} ${item.annotationCount == 1 ? 'box' : 'boxes'}',
       if (item.width > 0) '${item.width}×${item.height}',
     ];
     return Padding(

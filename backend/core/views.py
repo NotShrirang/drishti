@@ -38,7 +38,11 @@ from .utils import (
     run_yolo_inference_batch, get_video_info, count_frames_to_extract
 )
 from .storage import r2_storage, R2Source, R2SourceError
-from .project_views import project_from_request
+from .project_views import project_from_request, client_supports_classification
+from .classification import (
+    NO_CLASS_FOLDER, class_distribution as classification_distribution, labels_from_folders,
+    safe_folder_name, set_image_class,
+)
 from .r2_import import run_r2_import
 import time
 import json
@@ -391,6 +395,10 @@ class BatchViewSet(viewsets.ModelViewSet):
                 ).values_list('batch_id', flat=True).distinct()
                 queryset = queryset.filter(id__in=assigned_batch_ids)
 
+        # An old desktop or mobile app cannot show classification batches, so it does not get them.
+        if self.request is not None and not client_supports_classification(self.request):
+            queryset = queryset.exclude(project__task_type='classification')
+
         # The batches of one project: /batches/?project=<id>
         project = self.request.query_params.get('project') if self.request else None
         if project and str(project).isdigit():
@@ -613,6 +621,8 @@ class BatchViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def create_from_videos(self, request):
         """Create a new batch from raw video files"""
+        if self._is_classification_project(request):
+            return self._no_video_for_classification()
         serializer = VideoBatchCreateSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -993,6 +1003,8 @@ class BatchViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser])
     def create_from_video_file(self, request):
         """Create a new batch from uploaded video/zip file"""
+        if self._is_classification_project(request):
+            return self._no_video_for_classification()
         # Shallow copy to avoid deepcopying file objects
         data = {k: v for k, v in request.data.items()}
         if 'class_labels' in data and isinstance(data['class_labels'], str):
@@ -1632,6 +1644,17 @@ class BatchViewSet(viewsets.ModelViewSet):
             
             return download_dir
     
+    def _is_classification_project(self, request):
+        project = project_from_request(request)
+        return project is not None and project.task_type == 'classification'
+
+    def _no_video_for_classification(self):
+        # Video batches run a box detection model on the frames. That is for detection only.
+        return Response(
+            {'error': 'Video batches run a detection model. Use an image batch in a classification project.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
     def _process_batch(self, batch, provided_labels):
         """Process downloaded images and annotations"""
         batch_path = Path(batch.local_path)
@@ -1707,7 +1730,11 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         # Load annotations into database
         self._load_annotations(batch)
-    
+
+        # Classification: create the classes from the form, and read classes from folder names.
+        if batch.task_type == 'classification':
+            labels_from_folders(batch, provided_labels)
+
     def _load_annotations(self, batch):
         """Load existing annotations from txt files into database"""
         for image in batch.images.all():
@@ -1944,11 +1971,31 @@ class BatchViewSet(viewsets.ModelViewSet):
             total = image_qs.count()
             errors = 0
 
+            # Classification: one folder per class, plus labels.csv (file name, class).
+            # There are no box label files, so the detection folders are not used.
+            is_classification = batch.task_type == 'classification'
+            csv_rows = []
+            if is_classification:
+                for unused in (images_folder, labels_folder):
+                    if os.path.isdir(unused) and not os.listdir(unused):
+                        os.rmdir(unused)
+                image_qs = image_qs.select_related('class_label')
+
             # Phase 1: Download images and generate labels together
             for idx, img in enumerate(image_qs.iterator()):
                 current_file = img.filename
                 try:
                     dest_path = os.path.join(images_folder, img.filename)
+                    if is_classification:
+                        class_folder = safe_folder_name(img.class_label.name) if img.class_label_id else NO_CLASS_FOLDER
+                        os.makedirs(os.path.join(folder_path, class_folder), exist_ok=True)
+                        dest_path = os.path.join(folder_path, class_folder, img.filename)
+                        csv_rows.append((
+                            img.filename,
+                            img.class_label.class_id if img.class_label_id else '',
+                            img.class_label.name if img.class_label_id else '',
+                            img.status,
+                        ))
 
                     # Download image
                     if img.s3_key and r2_storage.is_configured():
@@ -1961,13 +2008,14 @@ class BatchViewSet(viewsets.ModelViewSet):
                         logger.warning(f"No source for image: {img.filename}")
                         errors += 1
 
-                    # Generate label file
-                    annotations = img.annotations.select_related('class_label').all()
-                    label_filename = os.path.splitext(img.filename)[0] + '.txt'
-                    label_path = os.path.join(labels_folder, label_filename)
-                    with open(label_path, 'w') as f:
-                        for ann in annotations:
-                            f.write(ann.to_yolo_format() + '\n')
+                    # Generate label file (detection only)
+                    if not is_classification:
+                        annotations = img.annotations.select_related('class_label').all()
+                        label_filename = os.path.splitext(img.filename)[0] + '.txt'
+                        label_path = os.path.join(labels_folder, label_filename)
+                        with open(label_path, 'w') as f:
+                            for ann in annotations:
+                                f.write(ann.to_yolo_format() + '\n')
 
                 except Exception as e:
                     logger.error(f"Error processing {current_file}: {e}")
@@ -1992,6 +2040,12 @@ class BatchViewSet(viewsets.ModelViewSet):
             with open(classes_path, 'w') as f:
                 for cl in class_labels:
                     f.write(cl.name + '\n')
+            if is_classification:
+                import csv
+                with open(os.path.join(folder_path, 'labels.csv'), 'w', newline='') as f:
+                    writer = csv.writer(f)
+                    writer.writerow(['filename', 'class_id', 'class_name', 'status'])
+                    writer.writerows(csv_rows)
 
             # Phase 3: Create zip if requested (for local download)
             zip_path = ''
@@ -2145,9 +2199,16 @@ class BatchViewSet(viewsets.ModelViewSet):
             else:
                 class_id_list = [int(cid) for cid in class_ids]
             if class_id_list:
+                # Boxes of these classes (detection), or the image's own class (classification).
                 images = images.filter(
-                    annotations__class_label__class_id__in=class_id_list
+                    Q(annotations__class_label__class_id__in=class_id_list)
+                    | Q(class_label__class_id__in=class_id_list)
                 ).distinct()
+
+        # Classification: only images with a class ("yes") or without one ("no").
+        has_class = filters.get('has_class')
+        if has_class in ('yes', 'no'):
+            images = images.filter(class_label__isnull=(has_class == 'no'))
 
         # Filter by quality issues
         quality_filter = filters.get('quality')
@@ -2234,10 +2295,11 @@ class BatchViewSet(viewsets.ModelViewSet):
             'annotated_by',
             'verified_by',
             'flagged_by',
+            'class_label',
         ).prefetch_related(
             'annotations', 'annotations__class_label',
         ).order_by('id')
-        
+
         # Data annotators can only see their assigned images. Images that a reviewer has
         # verified are finished, so they leave the annotator's list. A verified image that
         # is flagged later comes back, because its review result is then "flagged".
@@ -2393,6 +2455,9 @@ class BatchViewSet(viewsets.ModelViewSet):
                 'instance_count': instances_by_class.get(class_label.id, 0),  # Total number of bounding boxes
                 'image_count': images_by_class.get(class_label.id, 0),        # Number of images containing this class
             })
+        # A classification batch has no boxes. Count the images of each class.
+        if batch.task_type == 'classification':
+            class_distribution = classification_distribution(batch, images)
         
         # Check if load balancing is recommended (one annotator way behind)
         load_balance_suggestions = []
@@ -3248,6 +3313,94 @@ class ImageViewSet(viewsets.ModelViewSet):
             self._update_batch_stats(image.batch)
         return Response(ImageDetailSerializer(image).data)
 
+    def _class_label_for(self, batch, data):
+        """The ClassLabel named in a classify request, by class_label_id (row id) or class_id.
+
+        Returns (label, error text). An empty value means "clear the class": (None, None).
+        """
+        label_id = data.get('class_label_id')
+        class_id = data.get('class_id')
+        if label_id in (None, '') and class_id in (None, ''):
+            return None, None
+        try:
+            if label_id not in (None, ''):
+                return ClassLabel.objects.get(batch=batch, pk=int(label_id)), None
+            return ClassLabel.objects.get(batch=batch, class_id=int(class_id)), None
+        except (ClassLabel.DoesNotExist, ValueError, TypeError):
+            return None, 'This class does not belong to the batch of the image.'
+
+    @action(detail=True, methods=['post'])
+    def classify(self, request, pk=None):
+        """Classification projects: set the one class of an image, or clear it.
+
+        Body: {"class_label_id": <row id>} or {"class_id": <number>}. Both empty clears the
+        class. Optional "time_spent_seconds". Setting a class marks the image as annotated.
+        """
+        self.get_object()  # Checks that this user may see the image.
+        with transaction.atomic():
+            image = Image.objects.select_for_update(of=('self',)).select_related('batch__project').get(pk=pk)
+            if image.batch.task_type != 'classification':
+                return Response(
+                    {'error': 'This image is in a detection project. It takes boxes, not a class.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            label, error = self._class_label_for(image.batch, request.data)
+            if error:
+                return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                seconds = float(request.data.get('time_spent_seconds', 0) or 0)
+            except (TypeError, ValueError):
+                seconds = 0.0
+            set_image_class(image, label, request.user, seconds)
+
+        image = Image.objects.select_related(
+            'batch__project', 'assigned_to', 'annotated_by', 'verified_by', 'flagged_by',
+            'rectified_by', 'class_label'
+        ).prefetch_related('annotations__class_label', 'batch__class_labels').get(pk=pk)
+        return Response(ImageDetailSerializer(image).data)
+
+    @action(detail=False, methods=['post'])
+    def bulk_classify(self, request):
+        """Classification projects: give many images of one batch the same class (reviewers only).
+
+        Body: {"image_ids": [...], "class_label_id" or "class_id"}. Used by the grid review,
+        where a reviewer selects the wrong images of a class and moves them to another class.
+        """
+        if getattr(request.user, 'role', None) not in ['data_admin', 'ml_engineer', 'super_admin']:
+            return Response(
+                {'error': 'Only data admins and ML engineers can set the class of many images'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        image_ids = request.data.get('image_ids') or []
+        if not isinstance(image_ids, list) or not image_ids:
+            return Response({'error': 'image_ids is required'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(image_ids) > 1000:
+            return Response({'error': 'At most 1000 images in one call'}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            images = list(
+                Image.objects.select_for_update(of=('self',)).select_related('batch__project')
+                .filter(pk__in=image_ids, is_active=True)
+            )
+            batch_ids = {image.batch_id for image in images}
+            if len(batch_ids) != 1:
+                return Response(
+                    {'error': 'The images must exist and be in one batch'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            batch = images[0].batch
+            if batch.task_type != 'classification':
+                return Response(
+                    {'error': 'This batch is in a detection project'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            label, error = self._class_label_for(batch, request.data)
+            if error:
+                return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+            for image in images:
+                set_image_class(image, label, request.user)
+        return Response({'updated': len(images), 'class_label': label.id if label else None})
+
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def flag(self, request, pk=None):
@@ -3330,11 +3483,17 @@ class ImageViewSet(viewsets.ModelViewSet):
         
         # Only show active images
         assigned = Image.objects.filter(assigned_to=user, is_active=True)
+        # An old desktop or mobile app cannot show classification batches.
+        old_app = not client_supports_classification(request)
+        if old_app:
+            assigned = assigned.exclude(batch__project__task_type='classification')
         pending = assigned.filter(status__in=['inferred', 'being_annotated'])
         completed = assigned.filter(status__in=Image.DONE_STATUSES)
         
         # Group by batch - only show batches with active assigned images
         batches = Batch.objects.filter(images__assigned_to=user, images__is_active=True).distinct()
+        if old_app:
+            batches = batches.exclude(project__task_type='classification')
         batch_stats = []
         
         for batch in batches:

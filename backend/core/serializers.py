@@ -131,8 +131,12 @@ class ImageListSerializer(serializers.ModelSerializer):
         fields = ['id', 'filename', 'status', 'verification_status', 'assigned_to', 'assigned_to_name', 
                   'annotated_by', 'annotated_by_name', 'flagged_by', 'flagged_by_name', 
                   'flagged_at', 'flag_reason', 'rectified_at',
-                  'annotation_count', 'width', 'height', 'class_ids', 'quality_issues', 'image_url']
-    
+                  'annotation_count', 'width', 'height', 'class_ids', 'quality_issues', 'image_url',
+                  'class_label', 'class_id']
+
+    # Classification projects: the class of the image (its class_id), or None.
+    class_id = serializers.IntegerField(source='class_label.class_id', read_only=True, default=None)
+
     def get_annotation_count(self, obj):
         # Use prefetched annotations if available (avoids N+1 query)
         if hasattr(obj, '_prefetched_objects_cache') and 'annotations' in obj._prefetched_objects_cache:
@@ -141,6 +145,9 @@ class ImageListSerializer(serializers.ModelSerializer):
 
     def get_class_ids(self, obj):
         """Return unique class IDs present in this image's annotations"""
+        # A classified image has one class and no boxes.
+        if obj.class_label_id:
+            return [obj.class_label.class_id]
         if hasattr(obj, '_prefetched_objects_cache') and 'annotations' in obj._prefetched_objects_cache:
             return list(set(a.class_label.class_id for a in obj._prefetched_objects_cache['annotations']))
         return list(obj.annotations.values_list('class_label__class_id', flat=True).distinct())
@@ -170,7 +177,10 @@ class ImageDetailSerializer(serializers.ModelSerializer):
     batch_name = serializers.CharField(source='batch.name', read_only=True)
     class_labels = serializers.SerializerMethodField()
     image_url = serializers.SerializerMethodField()
-    
+    # 'detection' or 'classification'. For classification the class is in class_label / class_id.
+    task_type = serializers.CharField(source='batch.task_type', read_only=True)
+    class_id = serializers.IntegerField(source='class_label.class_id', read_only=True, default=None)
+
     class Meta:
         model = Image
         fields = ['id', 'filename', 'file_path', 'width', 'height', 'status', 'verification_status',
@@ -178,6 +188,7 @@ class ImageDetailSerializer(serializers.ModelSerializer):
                   'verified_by', 'verified_by_name', 'flagged_by', 'flagged_by_name',
                   'rectified_by', 'rectified_by_name', 'flag_reason',
                   'batch', 'batch_name', 'annotations', 'class_labels',
+                  'task_type', 'class_label', 'class_id',
                   'annotated_at', 'verified_at', 'flagged_at', 'rectified_at', 'created_at', 'image_url']
     
     def get_class_labels(self, obj):
@@ -216,7 +227,10 @@ class BatchListSerializer(serializers.ModelSerializer):
                   'total_images', 'annotated_images', 'verified_images', 
                   'downloaded_by', 'downloaded_by_name', 
                   'downloaded_at', 'progress_percentage', 'batch_type',
-                  'yolo_model', 'yolo_model_name', 'total_videos', 'processed_videos', 'qa_issues']
+                  'yolo_model', 'yolo_model_name', 'total_videos', 'processed_videos', 'qa_issues',
+                  'task_type']
+
+    task_type = serializers.CharField(read_only=True)
     
     def _get_user_images(self, obj):
         """Get the images queryset filtered for the current user if they're a data annotator"""
@@ -274,10 +288,19 @@ class BatchDetailSerializer(serializers.ModelSerializer):
         queryset=Project.objects.filter(is_deleted=False), required=False
     )
     project_name = serializers.CharField(source='project.name', read_only=True, default=None)
+    task_type = serializers.CharField(read_only=True)
+
+    def validate_project(self, value):
+        # A batch keeps its task type, so it can only move to a project of the same type.
+        if self.instance is not None and value.task_type != self.instance.task_type:
+            raise serializers.ValidationError(
+                'This project has another task type. A batch can only move between projects of the same type.'
+            )
+        return value
 
     class Meta:
         model = Batch
-        fields = ['id', 'name', 'project', 'project_name', 'gdrive_link', 'gdrive_id', 'local_path', 'status',
+        fields = ['id', 'name', 'task_type', 'project', 'project_name', 'gdrive_link', 'gdrive_id', 'local_path', 'status',
                   'progress_message', 'error_message', 'total_images', 'annotated_images', 
                   'verified_images', 'downloaded_by', 'downloaded_by_name', 
                   'downloaded_at', 'class_labels', 'created_at', 'updated_at', 'batch_type',

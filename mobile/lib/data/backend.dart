@@ -189,9 +189,13 @@ class Backend {
         r.status = d.status;
         r.verificationStatus = d.verificationStatus;
         r.annotationCount = d.annotations.length;
+        if (d.isClassification) r.classId = d.classId;
       }
       for (final it in outbox.items.where((i) => i.imageId == r.id)) {
         switch (it.kind) {
+          case OutboxKind.classify:
+            r.classId = it.classId;
+            r.status = statusAfterClassify(r.status, it.classId != null);
           case OutboxKind.save:
             if (r.status != 'verified' && r.status != 'skipped') r.status = it.status;
             r.annotationCount = it.boxes.length;
@@ -272,6 +276,11 @@ class Backend {
         );
       }).toList();
       if (d.status != 'verified' && d.status != 'skipped') d.status = s.status;
+    }
+    final c = outbox.pendingClassify(d.id);
+    if (c != null) {
+      d.classId = c.classId;
+      d.status = statusAfterClassify(d.status, c.classId != null);
     }
     if (outbox.pendingRectify(d.id)) d.verificationStatus = 'rectified';
   }
@@ -360,6 +369,7 @@ class Backend {
                 OutboxKind.save => a.saveAnnotations(item.imageId, item.boxes, item.status, item.timeSpent),
                 OutboxKind.setStatus => a.updateStatus(item.imageId, item.status),
                 OutboxKind.rectify => a.rectify(item.imageId),
+                OutboxKind.classify => a.classify(item.imageId, item.classId, item.timeSpent),
               });
           backoff = const Duration(seconds: 3);
           outbox.complete(item.imageId, item.rev);

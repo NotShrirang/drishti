@@ -413,7 +413,11 @@ class _BatchCard extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(mb.batch.name, style: tt.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 2),
-                  Text([if (type.isNotEmpty) type, '${groupDigits(mb.total)} images'].join(', '),
+                  Text(
+                      [
+                        if (mb.batch.isClassification) 'Classification' else if (type.isNotEmpty) type,
+                        '${groupDigits(mb.total)} images',
+                      ].join(', '),
                       style: tt.bodyMedium!.copyWith(color: cs.onSurfaceVariant)),
                 ]),
               ),

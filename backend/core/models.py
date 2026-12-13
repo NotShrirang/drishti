@@ -42,8 +42,16 @@ class User(AbstractUser):
 
 class Project(models.Model):
     """A group of batches. Every batch belongs to one project."""
+    # What annotators do in the batches of this project.
+    # detection: draw boxes. classification: give each image one class, with no boxes.
+    TASK_TYPE_CHOICES = [
+        ('detection', 'Object detection'),
+        ('classification', 'Classification'),
+    ]
+
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default='')
+    task_type = models.CharField(max_length=20, choices=TASK_TYPE_CHOICES, default='detection')
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='projects')
     # The project that gets every batch created without a project (old apps, scripts).
     # It can be renamed but not deleted.
@@ -152,6 +160,11 @@ class Batch(models.Model):
     def __str__(self):
         return f"{self.name} ({self.total_images} images)"
 
+    @property
+    def task_type(self):
+        """The task type of the project: 'detection' or 'classification'."""
+        return self.project.task_type if self.project_id else 'detection'
+
     def save(self, *args, **kwargs):
         if self.project_id is None:
             self.project = Project.get_default()
@@ -238,7 +251,14 @@ class Image(models.Model):
         User, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='assigned_images'
     )
-    
+
+    # Classification projects only: the one class of this image. Empty means "no class yet".
+    # Detection projects leave it empty and use boxes (Annotation rows).
+    class_label = models.ForeignKey(
+        'ClassLabel', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='classified_images'
+    )
+
     # Annotation tracking
     annotated_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True,

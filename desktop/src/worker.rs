@@ -786,10 +786,26 @@ fn apply_local_edits(s: &Shared, d: &mut ImageDetail) {
             d.status = status;
         }
     }
+    if let Some(class_id) = ob.pending_classify(d.id) {
+        apply_class(d, class_id);
+    }
     if ob.pending_rectify(d.id) {
         d.verification_status = "rectified".into();
     }
     apply_review(d, ob.pending_review(d.id).as_ref());
+}
+
+/// What the server does when the class of an image is set or cleared (classification).
+/// Verified and skipped images keep their status.
+pub fn apply_class(d: &mut ImageDetail, class_id: Option<i64>) {
+    d.class_id = class_id;
+    if d.status != "verified" && d.status != "skipped" {
+        if class_id.is_some() {
+            d.status = "annotated".into();
+        } else if d.status == "annotated" {
+            d.status = "inferred".into();
+        }
+    }
 }
 
 /// What the server does on verify / flag, done locally so the UI shows it before sync.
@@ -1058,6 +1074,7 @@ fn sync_loop(s: Arc<Shared>) {
                     OutboxKind::Flag { reason } => api.flag(item.image_id, reason).map(Some),
                     OutboxKind::Skip => api.skip(item.image_id).map(Some),
                     OutboxKind::Unskip => api.unskip(item.image_id).map(Some),
+                    OutboxKind::Classify { class_id, time_spent } => api.classify(item.image_id, *class_id, *time_spent).map(Some),
                 };
                 s.note(&r);
                 match r {

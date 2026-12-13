@@ -42,6 +42,7 @@ export const GROUPS = [
       { slug: "web-batch-detail", title: "Inside a batch" },
       { slug: "web-assign", title: "Classes and assigning work" },
       { slug: "web-annotate", title: "Annotate in the browser" },
+      { slug: "web-classify", title: "Classification projects" },
       { slug: "web-review", title: "Review, flags and quality checks" },
       { slug: "web-export", title: "Export and download" },
       { slug: "web-models", title: "Models and auto annotation" },

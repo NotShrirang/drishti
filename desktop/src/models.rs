@@ -67,9 +67,18 @@ pub struct BatchSummary {
     pub project: Option<i64>,
     #[serde(default)]
     pub project_name: Option<String>,
+    /// "detection" (boxes) or "classification" (one class per image). Empty on an old
+    /// server and in old saved copies, which means detection.
+    #[serde(default)]
+    pub task_type: String,
 }
 
 impl BatchSummary {
+    /// Classification batch: each image gets one class, and there are no boxes.
+    pub fn is_classification(&self) -> bool {
+        self.task_type == "classification"
+    }
+
     /// Batches without a project are shown under one "General" project with key 0.
     pub fn project_key(&self) -> i64 {
         self.project.unwrap_or(0)
@@ -86,6 +95,8 @@ pub struct ProjectRow {
     pub total: i64,
     pub done: i64,
     pub verified: i64,
+    /// All batches of a project have the same task type.
+    pub classification: bool,
 }
 
 /// Group batches into projects, sorted by name. Each item is (batch, total, done).
@@ -106,6 +117,7 @@ pub fn project_rows<'a>(items: impl Iterator<Item = (&'a BatchSummary, i64, i64)
         r.total += total;
         r.done += done;
         r.verified += b.verified_images;
+        r.classification |= b.is_classification();
     }
     rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     rows
@@ -191,6 +203,9 @@ pub struct ImageListItem {
     pub class_ids: Vec<i64>,
     #[serde(default)]
     pub quality_issues: i64,
+    /// Classification batches: the class of the image (its class_id). None = no class yet.
+    #[serde(default)]
+    pub class_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -458,6 +473,12 @@ pub struct ImageDetail {
     pub annotated_at: Option<String>,
     #[serde(default)]
     pub flagged_at: Option<String>,
+    /// "classification" when the image takes one class and no boxes.
+    #[serde(default)]
+    pub task_type: String,
+    /// Classification: the class of the image (its class_id). None = no class yet.
+    #[serde(default)]
+    pub class_id: Option<i64>,
     /// Presigned R2 URL. Short lived. Never cache it.
     #[serde(default, skip_serializing)]
     pub image_url: Option<String>,
@@ -757,8 +778,8 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                ProjectRow { key: 0, name: "General".into(), batches: 1, total: 5, done: 5, verified: 0 },
-                ProjectRow { key: 7, name: "Roads".into(), batches: 2, total: 30, done: 10, verified: 3 },
+                ProjectRow { key: 0, name: "General".into(), batches: 1, total: 5, done: 5, verified: 0, classification: false },
+                ProjectRow { key: 7, name: "Roads".into(), batches: 2, total: 30, done: 10, verified: 3, classification: false },
             ]
         );
     }

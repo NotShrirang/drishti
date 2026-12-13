@@ -282,6 +282,11 @@ export default function Batches() {
                         <h3 className="font-semibold text-slate-800 truncate">
                           {batch.name}
                         </h3>
+                        {batch.task_type === "classification" && (
+                          <span className="text-xs px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 flex-shrink-0">
+                            Classification
+                          </span>
+                        )}
                         {canEdit && (
                           <button
                             onClick={(e) => {
@@ -423,6 +428,7 @@ export default function Batches() {
         <CreateBatchModal
           projectId={project.id}
           projectName={project.name}
+          taskType={project.task_type}
           onClose={() => setShowCreateModal(false)}
           onSuccess={handleBatchCreated}
         />
@@ -1011,7 +1017,10 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
   );
 }
 
-function CreateBatchModal({ projectId, projectName, onClose, onSuccess }) {
+function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess }) {
+  // A classification project takes image batches only. The video and R2 tabs run a
+  // detection model on video frames, so they are hidden there.
+  const isClassification = taskType === "classification";
   const [activeTab, setActiveTab] = useState("annotated"); // 'annotated' or 'videos'
   const [uploadType, setUploadType] = useState("gdrive"); // 'gdrive' or 'file'
   const [name, setName] = useState("");
@@ -1261,7 +1270,13 @@ function CreateBatchModal({ projectId, projectName, onClose, onSuccess }) {
         </div>
 
         {/* Tabs */}
-        <div className="border-b border-slate-200">
+        {isClassification && (
+          <div className="px-6 py-3 border-b border-slate-200 bg-indigo-50 text-sm text-indigo-800">
+            Classification batch: upload a zip of images. If the zip has one folder per class,
+            the folder names become the classes and each image gets the class of its folder.
+          </div>
+        )}
+        <div className={`border-b border-slate-200 ${isClassification ? "hidden" : ""}`}>
           <div className="flex">
             <button
               type="button"
@@ -1341,7 +1356,9 @@ function CreateBatchModal({ projectId, projectName, onClose, onSuccess }) {
               ) : (
                 <>
                   <Layers className="w-4 h-4 inline mr-1" />
-                  Upload pre-annotated images with YOLO format labels.
+                  {isClassification
+                    ? "Upload the images. Label files are not needed."
+                    : "Upload pre-annotated images with YOLO format labels."}
                 </>
               )}
             </p>
