@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth import authenticate
-from .models import User, Batch, ClassLabel, Image, Annotation, Assignment, YOLOModel, AnnotatorStats
+from .models import User, Batch, ClassLabel, Image, Annotation, Assignment, YOLOModel, AnnotatorStats, Project
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -208,10 +208,11 @@ class BatchListSerializer(serializers.ModelSerializer):
     verified_images = serializers.SerializerMethodField()
     yolo_model_name = serializers.CharField(source='yolo_model.name', read_only=True)
     qa_issues = serializers.SerializerMethodField()
-    
+    project_name = serializers.CharField(source='project.name', read_only=True, default=None)
+
     class Meta:
         model = Batch
-        fields = ['id', 'name', 'status', 'progress_message', 'error_message',
+        fields = ['id', 'name', 'project', 'project_name', 'status', 'progress_message', 'error_message',
                   'total_images', 'annotated_images', 'verified_images', 
                   'downloaded_by', 'downloaded_by_name', 
                   'downloaded_at', 'progress_percentage', 'batch_type',
@@ -268,10 +269,15 @@ class BatchDetailSerializer(serializers.ModelSerializer):
     class_labels = ClassLabelSerializer(many=True, read_only=True)
     downloaded_by_name = serializers.CharField(source='downloaded_by.username', read_only=True)
     yolo_model_name = serializers.CharField(source='yolo_model.name', read_only=True)
-    
+    # Writable: PATCH {"project": id} moves the batch to another project.
+    project = serializers.PrimaryKeyRelatedField(
+        queryset=Project.objects.filter(is_deleted=False), required=False
+    )
+    project_name = serializers.CharField(source='project.name', read_only=True, default=None)
+
     class Meta:
         model = Batch
-        fields = ['id', 'name', 'gdrive_link', 'gdrive_id', 'local_path', 'status',
+        fields = ['id', 'name', 'project', 'project_name', 'gdrive_link', 'gdrive_id', 'local_path', 'status',
                   'progress_message', 'error_message', 'total_images', 'annotated_images', 
                   'verified_images', 'downloaded_by', 'downloaded_by_name', 
                   'downloaded_at', 'class_labels', 'created_at', 'updated_at', 'batch_type',

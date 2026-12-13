@@ -7,7 +7,7 @@ This page shows the whole path of a batch, and who does each step.
 | Step | Who | Where | Details |
 |---|---|---|---|
 | 1. Upload a model (only for video batches) | Admin | Web: **Models** | [Models](/docs/web-models) |
-| 2. Create the batch | Admin | Web: **Batches**, **New Batch** | [Create and import](/docs/web-batches) |
+| 2. Create the batch | Admin | Web: **Projects**, open a project, **New Batch** | [Create and import](/docs/web-batches) |
 | 3. Check the classes | Admin | Web: batch page, **Labels** | [Classes](/docs/web-assign) |
 | 4. Assign images to annotators | Admin | Web: batch page, **Assign** | [Assigning work](/docs/web-assign) |
 | 5. Annotate | Annotator | Desktop app, Android app or web | [Desktop](/docs/desktop-annotate), [Android](/docs/android-annotate), [Web](/docs/web-annotate) |

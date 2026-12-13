@@ -149,7 +149,8 @@ class _SearchScreenState extends State<SearchScreen> {
 
       // ----- pages -----
       _Hit('Pages', 'Home', 'Dashboard', Icons.home_rounded, (_) => tab(Section.home), words: ['dashboard', 'today', 'summary']),
-      _Hit('Pages', 'Batches', 'All batches', Icons.folder_copy_rounded, (_) => tab(Section.batches), words: ['images', 'datasets']),
+      _Hit('Pages', 'Projects', 'All projects and their batches', Icons.folder_copy_rounded, (_) => tab(Section.batches),
+          words: ['batches', 'images', 'datasets']),
       _Hit('Pages', 'My Work', 'Images assigned to you', Icons.assignment_rounded, (_) => tab(Section.work),
           words: ['assigned', 'tasks', 'annotate', 'download', 'offline']),
       if (admin) _Hit('Pages', 'Users', 'Team and speed', Icons.group_rounded, (_) => tab(Section.users), words: ['people', 'team', 'annotators']),

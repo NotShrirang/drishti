@@ -38,7 +38,7 @@ export const GROUPS = [
     title: "Web app",
     pages: [
       { slug: "web-dashboard", title: "Dashboard and My Work" },
-      { slug: "web-batches", title: "Batches: create and import" },
+      { slug: "web-batches", title: "Projects and batches" },
       { slug: "web-batch-detail", title: "Inside a batch" },
       { slug: "web-assign", title: "Classes and assigning work" },
       { slug: "web-annotate", title: "Annotate in the browser" },

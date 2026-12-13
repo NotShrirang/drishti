@@ -153,6 +153,9 @@ export default function MyWork() {
                         {batchData.batch.name}
                       </h3>
                       <p className="text-sm text-slate-500">
+                        {batchData.batch.project_name
+                          ? `${batchData.batch.project_name} · `
+                          : ""}
                         {batchData.total} images assigned
                       </p>
                     </div>

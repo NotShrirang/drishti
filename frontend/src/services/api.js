@@ -73,8 +73,18 @@ export const usersAPI = {
 };
 
 // Batches API
+// Projects API. A project is a group of batches.
+export const projectsAPI = {
+  getAll: () => api.get('/projects/'),
+  getById: (id) => api.get(`/projects/${id}/`),
+  create: (data) => api.post('/projects/', data),
+  update: (id, data) => api.patch(`/projects/${id}/`, data),
+  delete: (id) => api.delete(`/projects/${id}/`),
+};
+
 export const batchesAPI = {
-  getAll: () => api.get('/batches/'),
+  // params: { project: id } gives the batches of one project.
+  getAll: (params) => api.get('/batches/', { params }),
   getById: (id) => api.get(`/batches/${id}/`),
   create: (data) => api.post('/batches/', data),
   update: (id, data) => api.patch(`/batches/${id}/`, data),

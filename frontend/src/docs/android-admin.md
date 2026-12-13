@@ -69,9 +69,22 @@ Results appear on the **QA issues** tab. The chips filter by kind (**Blurry**, *
 
 The zip opens in the phone's browser. For what is inside, see [Export and download](/docs/web-export#what-is-in-the-export).
 
+## Projects
+
+Open **Projects** in the bottom bar.
+
+| Action | Where | What it does |
+|---|---|---|
+| **New project** | Button on the Projects page | Asks for a name and creates an empty project. |
+| **Rename** | **More** menu on a project card | Changes the name. |
+| **Delete** | **More** menu on a project card | Deletes an empty project. Only ML Engineers and Super Admins. |
+| **Move to project** | **More** menu on a batch card, or **Batch actions** inside a batch | Moves the batch to another project. |
+
+A project that still has batches cannot be deleted. Move or delete its batches first. The default project cannot be deleted, but you can rename it.
+
 ## New batch
 
-Tap **New batch** on Home or on the Batches page.
+Open a project and tap **New batch**. The batch goes into that project. **New batch** on Home puts the batch into the default project. You can move it later.
 
 1. Type the **Batch name**.
 2. Choose **What are you adding?**: **Frames**, **Videos** or **R2 bucket**.

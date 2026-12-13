@@ -129,7 +129,7 @@ export default function Dashboard() {
           <div className="p-4 border-b border-slate-200 flex items-center justify-between">
             <h2 className="font-semibold text-slate-800">Recent Batches</h2>
             <Link
-              to="/batches"
+              to="/projects"
               className="text-sm text-blue-600 hover:text-blue-700 flex items-center gap-1"
             >
               View all <ArrowRight className="w-4 h-4" />
@@ -238,7 +238,7 @@ export default function Dashboard() {
             </div>
             <div className="p-4 space-y-3">
               <Link
-                to="/batches"
+                to="/projects"
                 className="flex items-center gap-3 p-4 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors"
               >
                 <div className="p-2 bg-blue-500 rounded-lg">

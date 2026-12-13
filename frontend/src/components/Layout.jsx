@@ -36,7 +36,7 @@ export default function Layout() {
 
   const navItems = [
     { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
-    { to: "/batches", icon: FolderOpen, label: "Batches" },
+    { to: "/projects", icon: FolderOpen, label: "Projects" },
     { to: "/my-work", icon: ClipboardList, label: "My Work" },
   ];
 

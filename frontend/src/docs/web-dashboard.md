@@ -6,7 +6,7 @@ These are the first two pages you see after signing in to the web app.
 
 | Item | Who sees it |
 |---|---|
-| Dashboard, Batches, My Work | Everyone |
+| Dashboard, Projects, My Work | Everyone |
 | Models, Users, Trash | Admins |
 | Analytics | ML Engineers and Super Admins |
 | Downloads, Help | Everyone |
@@ -27,7 +27,7 @@ The heading says "Welcome back" with your name. Below it are four cards.
 
 > **Note:** "Pending" here does not mean "not annotated yet". An annotated image still counts as pending until an admin verifies it.
 
-**Recent Batches** lists 5 batches with image count, status and percent done. Click one to open it. **View all** opens the Batches page.
+**Recent Batches** lists 5 batches with image count, status and percent done. Click one to open it. **View all** opens the Projects page.
 
 ### For annotators
 
@@ -37,7 +37,7 @@ The heading says "Welcome back" with your name. Below it are four cards.
 
 **Quick Actions** has two links:
 
-- **Upload New Batch** opens the Batches page. Click **New Batch** there.
+- **Upload New Batch** opens the Projects page. Open a project and click **New Batch** there.
 - **View Annotator Progress** opens the Users page.
 
 ## My Work

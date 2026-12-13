@@ -1,8 +1,28 @@
-# Batches: create and import
+# Projects and batches
 
-The **Batches** page lists every batch you can see. Admins create new batches here.
+A **project** is a group of batches. Every batch belongs to one project. The **Projects** page in the sidebar is the starting point.
+
+## The project list
+
+Each card shows the project name, its description, and four numbers: **Batches**, **Images**, **Done** (annotated + verified + skipped) and **Verified**. The bar shows **Annotation Progress** as a percent.
+
+Click a card to open the project and see its batches.
+
+Annotators only see projects in which images are assigned to them. The numbers on their cards count only their own images.
+
+## Create, rename and delete a project
+
+Only admins see these controls.
+
+1. **Create**: click **New Project**, type a name and an optional description, then click **Create Project**. Two projects cannot have the same name.
+2. **Rename or change the description**: hover over the card and click the pencil icon. The same pencil is next to the project name inside the project.
+3. **Delete**: hover over the card and click the bin icon. Only ML Engineers and Super Admins see it. A project can only be deleted when it has no batches. Move or delete its batches first.
+
+The project called **General** is the default project. All batches that existed before projects were added are in it. Batches created by an old version of an app also go there. You can rename it, but you cannot delete it.
 
 ## The batch list
+
+Open a project to see its batches. **All projects** at the top goes back to the project list.
 
 Each card shows:
 
@@ -19,6 +39,14 @@ While a batch is importing, the card shows the progress text. Hover and click **
 
 Annotators only see batches in which images are assigned to them.
 
+## Move a batch to another project
+
+1. Hover over the batch card and click the folder icon next to the pencil.
+2. Pick the project under **Move to**.
+3. Click **Move**.
+
+Only the project changes. The images, boxes and assignments stay as they are.
+
 ## Before you start
 
 1. **Images must come as a zip file or a Google Drive link.** You cannot upload loose image files or a folder from your PC.
@@ -29,7 +57,7 @@ Annotators only see batches in which images are assigned to them.
 
 ## Create a batch
 
-Click **New Batch**. The window **Create New Batch** has three tabs.
+Open the project that should hold the batch, then click **New Batch**. The new batch goes into that project. The window **Create New Batch** has three tabs.
 
 ### Tab 1: Annotated Frames
 

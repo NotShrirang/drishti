@@ -9,7 +9,8 @@ import '../../main.dart';
 import '../../nav.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
-import '../widgets/page.dart' show LiftedFab, SpringIn;
+import '../widgets/nav_bar.dart' show Section;
+import '../widgets/page.dart' show DrishtiPage, LiftedFab, SpringIn;
 import 'assign_work_sheet.dart';
 import 'images_screen.dart';
 import 'shell.dart';
@@ -44,6 +45,7 @@ class _WorkScreenState extends State<WorkScreen> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final w = app.work;
+    final projects = w == null ? null : _groupByProject(w.batches);
     final name = app.session?.user.shortName ?? '';
     // Inside the shell: this includes the bottom bar when pages run under it (Android 17).
     final bottom = MediaQuery.paddingOf(context).bottom;
@@ -85,10 +87,20 @@ class _WorkScreenState extends State<WorkScreen> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(24, 28, 24, 12),
-                  child: Text('Your batches', style: tt.titleLarge),
+                  child: Text(projects == null ? 'Your batches' : 'Your projects', style: tt.titleLarge),
                 ),
               ),
-              if (w.batches.isEmpty)
+              if (projects != null)
+                // One card per project. The batches are one tap further in.
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverList.separated(
+                    itemCount: projects.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, i) => _ProjectCard(p: projects[i]),
+                  ),
+                )
+              else if (w.batches.isEmpty)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -253,6 +265,122 @@ class _SlowSpinState extends State<_SlowSpin> with SingleTickerProviderStateMixi
 
   @override
   Widget build(BuildContext context) => RotationTransition(turns: _c, child: widget.child);
+}
+
+/// The assigned batches of one project, with their totals.
+class _WorkProject {
+  final int id;
+  final String name;
+  final List<MyWorkBatch> batches = [];
+  _WorkProject(this.id, this.name);
+
+  int get total => batches.fold(0, (n, b) => n + b.total);
+  int get completed => batches.fold(0, (n, b) => n + b.completed);
+}
+
+/// Groups the batches by project, on the phone, so it also works offline.
+/// Null when there is nothing to group: no batches, or a server from before projects.
+List<_WorkProject>? _groupByProject(List<MyWorkBatch> batches) {
+  if (batches.isEmpty || batches.every((b) => b.batch.project == null)) return null;
+  final byId = <int, _WorkProject>{};
+  for (final b in batches) {
+    final id = b.batch.project ?? 0;
+    byId.putIfAbsent(id, () => _WorkProject(id, b.batch.projectName ?? 'Other batches')).batches.add(b);
+  }
+  return byId.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+}
+
+class _ProjectCard extends StatelessWidget {
+  final _WorkProject p;
+  const _ProjectCard({required this.p});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final n = p.batches.length;
+    final complete = p.total > 0 && p.completed >= p.total;
+    return Card(
+      child: InkWell(
+        onTap: () => push(_ProjectWorkScreen(projectId: p.id, name: p.name)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 12, 18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(Icons.folder_copy_rounded, color: cs.primary),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(p.name, style: tt.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 2),
+                  Text('$n ${n == 1 ? 'batch' : 'batches'}, ${groupDigits(p.total)} images',
+                      style: tt.bodyMedium!.copyWith(color: cs.onSurfaceVariant)),
+                ]),
+              ),
+              Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
+            ]),
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ProgressBar(value: p.completed / math.max(p.total, 1), color: complete ? cs.verified : cs.primary),
+            ),
+            const SizedBox(height: 12),
+            Row(children: [
+              if (complete) ...[
+                Icon(Icons.check_circle_rounded, size: 18, color: cs.verified),
+                const SizedBox(width: 6),
+              ],
+              Text('${groupDigits(p.completed)} of ${groupDigits(p.total)} done',
+                  style: tabular(tt.labelLarge!.copyWith(color: complete ? cs.verified : cs.onSurfaceVariant))),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// The assigned batches of one project. Opened from a project card on My Work.
+class _ProjectWorkScreen extends StatelessWidget {
+  final int projectId;
+  final String name;
+  const _ProjectWorkScreen({required this.projectId, required this.name});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    // Read from the live work list, so progress and downloads stay up to date here.
+    final batches = (app.work?.batches ?? const <MyWorkBatch>[]).where((b) => (b.batch.project ?? 0) == projectId).toList();
+    return DrishtiPage(
+      title: name,
+      subtitle: '${batches.length} ${batches.length == 1 ? 'batch' : 'batches'}',
+      section: Section.work,
+      onRefresh: app.refreshWork,
+      slivers: [
+        if (app.workFromCache) const SliverToBoxAdapter(child: _OfflineNote()),
+        if (batches.isEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              child: Text('No batches in this project are assigned to you now. Pull down to check again.',
+                  style: tt.bodyLarge!.copyWith(color: cs.onSurfaceVariant)),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.separated(
+              itemCount: batches.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (_, i) => _BatchCard(app: app, mb: batches[i]),
+            ),
+          ),
+        const SliverToBoxAdapter(child: SizedBox(height: 32)),
+      ],
+    );
+  }
 }
 
 class _BatchCard extends StatelessWidget {

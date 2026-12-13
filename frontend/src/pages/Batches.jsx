@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
-import { batchesAPI, yoloModelsAPI } from "../services/api";
+import { batchesAPI, projectsAPI, yoloModelsAPI } from "../services/api";
+import { ProjectFormModal } from "./Projects";
+import { apiErrorText } from "../utils/apiError";
 import { AuthImage } from "../hooks/useAuthImage.jsx";
 import StreamImportProgress, { formatBytes as formatSize } from "../components/StreamImportProgress";
 import {
@@ -30,27 +32,43 @@ import {
   Folder,
   ChevronRight,
   KeyRound,
+  ArrowLeft,
+  FolderInput,
 } from "lucide-react";
 
+// The batches of one project. The route is /projects/:projectId.
 export default function Batches() {
-  const { hasAdminAccess, isMLEngineer, isDataAdmin } = useAuthStore();
+  const { projectId } = useParams();
+  const { hasAdminAccess, isMLEngineer, isDataAdmin, isSuperAdmin } = useAuthStore();
+  const [project, setProject] = useState(null);
+  const [projectMissing, setProjectMissing] = useState(false);
   const [batches, setBatches] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showEditProject, setShowEditProject] = useState(false);
+  const [movingBatch, setMovingBatch] = useState(null);
   const [downloadingBatch, setDownloadingBatch] = useState(null);
   const [editingBatchId, setEditingBatchId] = useState(null);
   const [editingBatchName, setEditingBatchName] = useState("");
 
   useEffect(() => {
+    setIsLoading(true);
+    setProjectMissing(false);
     loadBatches();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
 
   const loadBatches = async () => {
     try {
-      const response = await batchesAPI.getAll();
-      setBatches(response.data);
+      const [projectRes, batchesRes] = await Promise.all([
+        projectsAPI.getById(projectId),
+        batchesAPI.getAll({ project: projectId }),
+      ]);
+      setProject(projectRes.data);
+      setBatches(batchesRes.data);
     } catch (error) {
       console.error("Failed to load batches:", error);
+      if (error.response?.status === 404) setProjectMissing(true);
     } finally {
       setIsLoading(false);
     }
@@ -80,7 +98,7 @@ export default function Batches() {
     loadBatches();
   };
 
-  const canEdit = isMLEngineer() || isDataAdmin();
+  const canEdit = isMLEngineer() || isDataAdmin() || isSuperAdmin();
 
   const handleStartEdit = (batch) => {
     if (!canEdit) return;
@@ -117,18 +135,65 @@ export default function Batches() {
     );
   }
 
+  if (projectMissing || !project) {
+    return (
+      <div className="p-6">
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-12 text-center">
+          <FolderOpen className="w-12 h-12 text-slate-300 mx-auto mb-4" />
+          <h3 className="text-lg font-medium text-slate-800 mb-2">
+            {projectMissing ? "Project not found" : "Could not load this project"}
+          </h3>
+          <p className="text-slate-500 mb-4">
+            {projectMissing
+              ? "It was deleted, or nothing in it is assigned to you."
+              : "Check your connection and reload the page."}
+          </p>
+          <Link
+            to="/projects"
+            className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors"
+          >
+            <ArrowLeft className="w-5 h-5" />
+            <span>All projects</span>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-6">
       {/* Header */}
+      <Link
+        to="/projects"
+        className="inline-flex items-center gap-2 text-slate-500 hover:text-slate-900 transition-colors py-1 mb-2"
+      >
+        <ArrowLeft className="w-5 h-5" />
+        <span className="font-medium text-sm">All projects</span>
+      </Link>
       <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-800">Batches</h1>
-          <p className="text-slate-500 mt-1">Manage your annotation batches</p>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 group">
+            <h1 className="text-2xl font-bold text-slate-800 truncate">
+              {project.name}
+            </h1>
+            {hasAdminAccess() && (
+              <button
+                onClick={() => setShowEditProject(true)}
+                className="p-1 text-slate-400 hover:text-blue-600 rounded transition-colors"
+                title="Rename or edit the description"
+              >
+                <Edit2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+          <p className="text-slate-500 mt-1">
+            {project.description || "The batches of this project"}
+          </p>
         </div>
         {hasAdminAccess() && (
           <button
             onClick={() => setShowCreateModal(true)}
-            className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors w-full md:w-auto"
+            className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors w-full md:w-auto flex-shrink-0"
           >
             <Plus className="w-5 h-5" />
             <span>New Batch</span>
@@ -141,10 +206,12 @@ export default function Batches() {
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-12 text-center">
           <FolderOpen className="w-12 h-12 text-slate-300 mx-auto mb-4" />
           <h3 className="text-lg font-medium text-slate-800 mb-2">
-            No batches yet
+            No batches in this project yet
           </h3>
           <p className="text-slate-500 mb-4">
-            Create your first batch by uploading data from Google Drive
+            {hasAdminAccess()
+              ? "Create a batch here, or move one in from another project."
+              : "A batch shows up here when an admin assigns images to you."}
           </p>
           {hasAdminAccess() && (
             <button
@@ -225,6 +292,19 @@ export default function Batches() {
                             title="Edit batch name"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canEdit && (
+                          <button
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setMovingBatch(batch);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 text-slate-400 hover:text-blue-600 rounded transition-all"
+                            title="Move to another project"
+                          >
+                            <FolderInput className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
@@ -340,8 +420,32 @@ export default function Batches() {
       {/* Create Modal */}
       {showCreateModal && (
         <CreateBatchModal
+          projectId={project.id}
+          projectName={project.name}
           onClose={() => setShowCreateModal(false)}
           onSuccess={handleBatchCreated}
+        />
+      )}
+
+      {showEditProject && (
+        <ProjectFormModal
+          project={project}
+          onClose={() => setShowEditProject(false)}
+          onSaved={(saved) => {
+            setShowEditProject(false);
+            setProject((prev) => ({ ...prev, ...saved }));
+          }}
+        />
+      )}
+
+      {movingBatch && (
+        <MoveBatchModal
+          batch={movingBatch}
+          onClose={() => setMovingBatch(null)}
+          onMoved={() => {
+            setMovingBatch(null);
+            loadBatches();
+          }}
         />
       )}
 
@@ -356,6 +460,103 @@ export default function Batches() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+// Pick another project for a batch. Exported because the batch page uses it too.
+export function MoveBatchModal({ batch, onClose, onMoved }) {
+  const [projects, setProjects] = useState(null);
+  const [target, setTarget] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    projectsAPI
+      .getAll()
+      .then((res) => {
+        const others = res.data.filter((p) => p.id !== batch.project);
+        setProjects(others);
+        if (others.length) setTarget(String(others[0].id));
+      })
+      .catch(() => {
+        setProjects([]);
+        setError("Could not load the projects.");
+      });
+  }, [batch.project]);
+
+  const handleMove = async () => {
+    if (!target) return;
+    setIsSaving(true);
+    setError("");
+    try {
+      const res = await batchesAPI.update(batch.id, { project: parseInt(target) });
+      onMoved(res.data);
+    } catch (err) {
+      setError(apiErrorText(err, "Could not move the batch."));
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-5">
+        <h2 className="text-lg font-semibold text-slate-800 mb-1">
+          Move "{batch.name}"
+        </h2>
+        <p className="text-sm text-slate-500 mb-4">
+          Now in: {batch.project_name || "no project"}. Images, boxes and
+          assignments stay as they are.
+        </p>
+        {projects === null ? (
+          <div className="flex items-center gap-2 text-slate-500 text-sm mb-4">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Loading projects...</span>
+          </div>
+        ) : projects.length === 0 ? (
+          <p className="text-sm text-slate-600 mb-4">
+            {error ? "" : "There is no other project. Create one on the Projects page first."}
+          </p>
+        ) : (
+          <div className="mb-4">
+            <label className="block text-sm font-medium text-slate-700 mb-1">
+              Move to
+            </label>
+            <select
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {error && (
+          <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+            {error}
+          </div>
+        )}
+        <div className="flex justify-end gap-3">
+          <button
+            onClick={onClose}
+            className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleMove}
+            disabled={isSaving || !target}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-lg transition-colors"
+          >
+            {isSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>Move</span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -809,7 +1010,7 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
   );
 }
 
-function CreateBatchModal({ onClose, onSuccess }) {
+function CreateBatchModal({ projectId, projectName, onClose, onSuccess }) {
   const [activeTab, setActiveTab] = useState("annotated"); // 'annotated' or 'videos'
   const [uploadType, setUploadType] = useState("gdrive"); // 'gdrive' or 'file'
   const [name, setName] = useState("");
@@ -978,6 +1179,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
           ...r2Creds,
           prefixes: r2Selected,
           name,
+          project: projectId,
           yolo_model_id: parseInt(selectedModel),
           extract_every_n_frames: extractEveryNFrames,
         });
@@ -988,6 +1190,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
       if (uploadType === "file") {
         const formData = new FormData();
         formData.append("name", name);
+        formData.append("project", projectId);
         formData.append("file", selectedFile);
         formData.append("class_labels", JSON.stringify(classLabels));
 
@@ -1014,6 +1217,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
 
           response = await batchesAPI.createFromVideos({
             name,
+            project: projectId,
             gdrive_link: gdriveLink,
             yolo_model_id: parseInt(selectedModel),
             extract_every_n_frames: extractEveryNFrames,
@@ -1023,6 +1227,7 @@ function CreateBatchModal({ onClose, onSuccess }) {
           // Annotated frames batch creation
           response = await batchesAPI.create({
             name,
+            project: projectId,
             gdrive_link: gdriveLink,
             class_labels: classLabels,
           });
@@ -1040,7 +1245,12 @@ function CreateBatchModal({ onClose, onSuccess }) {
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-white text-slate-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col">
         <div className="p-6 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-xl font-semibold">Create New Batch</h2>
+          <div className="min-w-0">
+            <h2 className="text-xl font-semibold">Create New Batch</h2>
+            <p className="text-sm text-slate-500 truncate">
+              In project: {projectName}
+            </p>
+          </div>
           <button
             onClick={onClose}
             className="p-2 hover:bg-slate-100 rounded-lg transition-colors"

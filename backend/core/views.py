@@ -38,6 +38,7 @@ from .utils import (
     run_yolo_inference_batch, get_video_info, count_frames_to_extract
 )
 from .storage import r2_storage, R2Source, R2SourceError
+from .project_views import project_from_request
 from .r2_import import run_r2_import
 import time
 import json
@@ -390,7 +391,12 @@ class BatchViewSet(viewsets.ModelViewSet):
                 ).values_list('batch_id', flat=True).distinct()
                 queryset = queryset.filter(id__in=assigned_batch_ids)
 
-        return queryset
+        # The batches of one project: /batches/?project=<id>
+        project = self.request.query_params.get('project') if self.request else None
+        if project and str(project).isdigit():
+            queryset = queryset.filter(project_id=int(project))
+
+        return queryset.select_related('project')
     
     def get_serializer_class(self):
         if self.action == 'list':
@@ -474,6 +480,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         # Create batch record
         batch = Batch.objects.create(
+            project=project_from_request(request),
             name=data['name'],
             gdrive_link=gdrive_link,
             gdrive_id=gdrive_id,
@@ -581,6 +588,7 @@ class BatchViewSet(viewsets.ModelViewSet):
 
         # Only the name, model and frame step are stored. Nothing about the bucket.
         batch = Batch.objects.create(
+            project=project_from_request(request),
             name=name,
             gdrive_link='',
             gdrive_id='',
@@ -631,6 +639,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         # Create batch record
         batch = Batch.objects.create(
+            project=project_from_request(request),
             name=data['name'],
             gdrive_link=gdrive_link,
             gdrive_id=gdrive_id,
@@ -935,6 +944,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         # Create batch record
         batch = Batch.objects.create(
+            project=project_from_request(request),
             name=data['name'],
             gdrive_link='', # Not applicable
             gdrive_id='',   # Not applicable
@@ -1009,6 +1019,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         # Create batch record
         batch = Batch.objects.create(
+            project=project_from_request(request),
             name=data['name'],
             gdrive_link='', # Not applicable
             gdrive_id='',   # Not applicable

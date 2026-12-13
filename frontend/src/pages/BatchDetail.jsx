@@ -566,7 +566,7 @@ export default function BatchDetail() {
     setIsDeleting(true);
     try {
       await batchesAPI.delete(id);
-      navigate("/batches");
+      navigate(batch?.project ? `/projects/${batch.project}` : "/projects");
     } catch (error) {
       console.error("Failed to delete batch:", error);
       setIsDeleting(false);
@@ -777,11 +777,15 @@ export default function BatchDetail() {
         {/* Navigation & Title */}
         <div className="flex flex-col gap-2">
           <button
-            onClick={() => navigate("/batches")}
+            onClick={() =>
+              navigate(batch.project ? `/projects/${batch.project}` : "/projects")
+            }
             className="self-start flex items-center gap-2 text-slate-500 hover:text-slate-900 transition-colors py-1 pl-0 pr-4"
           >
             <ArrowLeft className="w-5 h-5" />
-            <span className="font-medium text-sm">Back</span>
+            <span className="font-medium text-sm">
+              {batch.project_name || "Projects"}
+            </span>
           </button>
 
           <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
