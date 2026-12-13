@@ -173,6 +173,9 @@ impl App {
                         let id = b.batch.id;
                         row.col(|ui| {
                             ui.label(RichText::new(&b.batch.name).strong()).on_hover_text(format!("Batch #{id}. Double-click the row to open."));
+                            if b.batch.is_classification() {
+                                classification_tag(ui);
+                            }
                         });
                         row.col(|ui| {
                             ui.label(b.batch.batch_type.replace('_', " "));
@@ -345,6 +348,9 @@ impl App {
                     let p = &rows[row.index()];
                     row.col(|ui| {
                         ui.label(RichText::new(&p.name).strong()).on_hover_text("Double-click the row to open.");
+                        if p.classification {
+                            classification_tag(ui);
+                        }
                     });
                     row.col(|ui| {
                         ui.label(p.batches.to_string());
@@ -466,6 +472,9 @@ impl App {
                     let id = b.id;
                     row.col(|ui| {
                         ui.label(RichText::new(&b.name).strong()).on_hover_text(format!("Batch #{id}. Double-click the row to open."));
+                        if b.is_classification() {
+                            classification_tag(ui);
+                        }
                     });
                     row.col(|ui| {
                         ui.label(b.batch_type.replace('_', " "));

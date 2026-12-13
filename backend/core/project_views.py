@@ -33,6 +33,19 @@ def project_from_request(request):
         return None
 
 
+def client_supports_classification(request):
+    """False for a desktop or mobile app that is too old to show classification batches.
+
+    New app versions send the header "X-Drishti-Features: classification". An old app would
+    open such a batch with the box tools, so the server hides these batches from it.
+    The web app is always up to date with the server.
+    """
+    agent = request.headers.get('User-Agent', '')
+    if agent.startswith('drishti-desktop') or agent.startswith('drishti-mobile'):
+        return 'classification' in request.headers.get('X-Drishti-Features', '')
+    return True
+
+
 class ProjectSerializer(serializers.ModelSerializer):
     created_by_name = serializers.CharField(source='created_by.username', read_only=True, default=None)
     batch_count = serializers.SerializerMethodField()
@@ -43,7 +56,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Project
-        fields = ['id', 'name', 'description', 'is_default', 'created_by', 'created_by_name',
+        fields = ['id', 'name', 'description', 'task_type', 'is_default', 'created_by', 'created_by_name',
                   'created_at', 'updated_at', 'batch_count', 'total_images', 'annotated_images',
                   'verified_images', 'progress_percentage']
         read_only_fields = ['is_default', 'created_by', 'created_at', 'updated_at']
@@ -57,6 +70,12 @@ class ProjectSerializer(serializers.ModelSerializer):
             same = same.exclude(pk=self.instance.pk)
         if same.exists():
             raise serializers.ValidationError('A project with this name already exists.')
+        return value
+
+    def validate_task_type(self, value):
+        # The batches of a project were made for its task type, so it is fixed once there are any.
+        if self.instance is not None and value != self.instance.task_type and self.instance.batches.exists():
+            raise serializers.ValidationError('The task type cannot change once the project has batches.')
         return value
 
     def _counts(self, obj):
@@ -112,6 +131,8 @@ class ProjectViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = Project.objects.filter(is_deleted=False)
+        if not client_supports_classification(self.request):
+            queryset = queryset.exclude(task_type='classification')
         if self._is_annotator():
             # Annotators only see projects where they have assigned images.
             ids = Image.objects.filter(

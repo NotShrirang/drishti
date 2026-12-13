@@ -96,6 +96,9 @@ impl Api {
     }
 
     fn with_auth(&self, req: ureq::Request) -> ureq::Request {
+        // Tells the server that this build can show classification batches. Without it the
+        // server hides them, because an older app would open them with the box tools.
+        let req = req.set("X-Drishti-Features", "classification");
         match &self.token {
             Some(t) => req.set("Authorization", &format!("Bearer {t}")),
             None => req,
@@ -228,6 +231,18 @@ impl Api {
             body["time_spent_seconds"] = json!(time_spent_seconds);
         }
         self.post_json(&format!("/images/{image_id}/save_annotations/"), body)
+    }
+
+    /// Classification batches: set the one class of an image. `None` clears it.
+    pub fn classify(&self, image_id: i64, class_id: Option<i64>, time_spent_seconds: f64) -> ApiResult<ImageDetail> {
+        let mut body = json!({});
+        if let Some(c) = class_id {
+            body["class_id"] = json!(c);
+        }
+        if time_spent_seconds > 0.0 {
+            body["time_spent_seconds"] = json!(time_spent_seconds);
+        }
+        self.post_json(&format!("/images/{image_id}/classify/"), body)
     }
 
     pub fn update_status(&self, image_id: i64, status: &str) -> ApiResult<ImageDetail> {

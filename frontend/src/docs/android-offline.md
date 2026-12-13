@@ -34,6 +34,7 @@ Only batches in My Work can be downloaded. Every image you open while online is 
 | My Work and image lists from the saved copy | Sign in |
 | Open and annotate any image that is on the phone | Open an image that is not on the phone |
 | Save, auto save, **Mark as fixed** | Verify, flag, delete (admins) |
+| Set or clear the class of an image (classification) | |
 | Read the last saved copy of Home, Batches, Users, Models and Analytics | Assign, new batch, export, quality check |
 | | Trash, change password |
 

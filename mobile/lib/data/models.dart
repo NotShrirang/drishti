@@ -83,6 +83,10 @@ class BatchSummary {
   final int? project;
   final String? projectName;
 
+  /// "detection" (draw boxes) or "classification" (one class per image, no boxes).
+  final String taskType;
+  bool get isClassification => taskType == 'classification';
+
   const BatchSummary({
     required this.id,
     this.name = '',
@@ -93,9 +97,11 @@ class BatchSummary {
     this.verifiedImages = 0,
     this.project,
     this.projectName,
+    this.taskType = 'detection',
   });
 
   factory BatchSummary.fromJson(Map<String, dynamic> j) => BatchSummary(
+        taskType: _taskType(j['task_type']),
         id: _i(j['id']),
         name: _s(j['name']),
         status: _s(j['status']),
@@ -111,6 +117,7 @@ class BatchSummary {
         'name': name,
         if (project != null) 'project': project,
         if (projectName != null) 'project_name': projectName,
+        'task_type': taskType,
         'status': status,
         'batch_type': batchType,
         'total_images': totalImages,
@@ -177,13 +184,28 @@ class ClassLabel {
   int get hashCode => Object.hash(id, classId, name, color);
 }
 
+/// The status of an image after its class was set or cleared. Same rule as the server:
+/// verified and skipped stay, a class means "annotated", clearing an annotated image
+/// puts it back to "not started".
+String statusAfterClassify(String old, bool hasClass) {
+  if (old == 'verified' || old == 'skipped') return old;
+  if (hasClass) return 'annotated';
+  return old == 'annotated' ? 'inferred' : old;
+}
+
+/// The task type sent by the server. A server from before classification sends nothing.
+String _taskType(dynamic v) => v == 'classification' ? 'classification' : 'detection';
+
 class BatchDetail {
   final int id;
-  final String name, batchType;
+  final String name, batchType, taskType;
   final List<ClassLabel> classLabels;
-  const BatchDetail({required this.id, this.name = '', this.batchType = '', this.classLabels = const []});
+  bool get isClassification => taskType == 'classification';
+  const BatchDetail(
+      {required this.id, this.name = '', this.batchType = '', this.taskType = 'detection', this.classLabels = const []});
 
   factory BatchDetail.fromJson(Map<String, dynamic> j) => BatchDetail(
+        taskType: _taskType(j['task_type']),
         id: _i(j['id']),
         name: _s(j['name']),
         batchType: _s(j['batch_type']),
@@ -193,6 +215,7 @@ class BatchDetail {
         'id': id,
         'name': name,
         'batch_type': batchType,
+        'task_type': taskType,
         'class_labels': classLabels.map((c) => c.toJson()).toList(),
       };
 }
@@ -204,7 +227,11 @@ class ImageListItem {
   int annotationCount, width, height, qualityIssues;
   List<int> classIds;
 
+  /// Classification batches: the class of the image (0-based class index), or null.
+  int? classId;
+
   ImageListItem({
+    this.classId,
     required this.id,
     this.filename = '',
     this.status = '',
@@ -232,6 +259,7 @@ class ImageListItem {
         height: _i(j['height']),
         qualityIssues: _i(j['quality_issues']),
         classIds: (j['class_ids'] is List) ? (j['class_ids'] as List).map(_i).toList() : const [],
+        classId: j['class_id'] == null ? null : _i(j['class_id']),
       );
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -246,6 +274,7 @@ class ImageListItem {
         'height': height,
         'quality_issues': qualityIssues,
         'class_ids': classIds,
+        'class_id': classId,
       };
 }
 
@@ -353,10 +382,20 @@ class ImageDetail {
   List<Annotation> annotations;
   List<ClassLabel> classLabels;
 
+  /// "detection" or "classification". For classification the class is in [classId].
+  String taskType;
+  int? classId;
+  bool get isClassification => taskType == 'classification';
+
+  /// The class of a classified image, or null.
+  ClassLabel? get classLabel => classId == null ? null : classLabels.where((c) => c.classId == classId).firstOrNull;
+
   /// Presigned R2 URL. Short lived, so it is never written to disk.
   String? imageUrl;
 
   ImageDetail({
+    this.taskType = 'detection',
+    this.classId,
     required this.id,
     this.filename = '',
     this.status = '',
@@ -394,6 +433,8 @@ class ImageDetail {
         annotations: _list(j['annotations']).map(Annotation.fromJson).toList(),
         classLabels: _list(j['class_labels']).map(ClassLabel.fromJson).toList(),
         imageUrl: _ns(j['image_url']),
+        taskType: _taskType(j['task_type']),
+        classId: j['class_id'] == null ? null : _i(j['class_id']),
       );
 
   /// image_url is left out on purpose. It expires.
@@ -414,6 +455,8 @@ class ImageDetail {
         'batch': batch,
         'annotations': annotations.map((a) => a.toJson()).toList(),
         'class_labels': classLabels.map((c) => c.toJson()).toList(),
+        'task_type': taskType,
+        'class_id': classId,
       };
 }
 

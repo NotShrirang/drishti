@@ -1308,7 +1308,70 @@ impl App {
 
     /// Save the current image to the local outbox. The sync thread sends it.
     /// `with_time` is true for manual save and navigation, false for auto-save.
+    /// The open batch is a classification batch: one class per image, and no boxes.
+    pub fn is_classification(&self) -> bool {
+        self.list.as_ref().map(|l| l.batch.is_classification()).unwrap_or(false)
+            || self.ann.detail.as_ref().map(|d| d.task_type == "classification").unwrap_or(false)
+    }
+
+    /// Classification: give the open image the class at `class_idx` (its place in the class
+    /// list), then open the next image. `None` clears the class and stays on the image.
+    /// The choice goes to the outbox, so it also works offline.
+    pub fn classify(&mut self, ctx: &egui::Context, class_idx: Option<usize>) {
+        let Some(id) = self.ann.image_id else { return };
+        if self.ann.loading {
+            return;
+        }
+        let Some((was_done, old_class)) = self.ann.detail.as_ref().map(|d| (is_done(&d.status), d.class_id)) else { return };
+        let class = match class_idx {
+            Some(i) => match self.classes().get(i).cloned() {
+                Some(c) => Some(c),
+                None => return,
+            },
+            None => None,
+        };
+        let class_id = class.as_ref().map(|c| c.class_id);
+        if class_id.is_none() && old_class.is_none() {
+            return;
+        }
+        let Some(b) = self.backend.clone() else { return };
+        self.track_activity();
+        let time = if class_id.is_some() && self.ann.active_secs > 0.5 { self.ann.active_secs } else { 0.0 };
+        self.ann.active_secs = 0.0;
+        b.outbox.lock().unwrap().push_classify(id, self.batch_id(), class_id, time);
+        b.kick_sync();
+
+        let mut status = String::new();
+        if let Some(d) = self.ann.detail.as_mut() {
+            worker::apply_class(d, class_id);
+            status = d.status.clone();
+        }
+        let row_status = status.clone();
+        self.update_row(id, |r| {
+            r.class_id = class_id;
+            r.class_ids = class_id.into_iter().collect();
+            r.status = row_status;
+        });
+        let now_done = is_done(&status);
+        if now_done != was_done {
+            if let Some(l) = self.list.as_mut() {
+                l.completed = (l.completed + if now_done { 1 } else { -1 }).clamp(0, l.total);
+            }
+        }
+        match class {
+            Some(c) => {
+                self.status(ctx, format!("✔ {}", c.name));
+                self.next_image(ctx);
+            }
+            None => self.status(ctx, "Class cleared"),
+        }
+    }
+
     pub fn save_current(&mut self, with_time: bool) -> bool {
+        // A classification image has no boxes to save. Its class is saved when it is picked.
+        if self.is_classification() {
+            return false;
+        }
         let Some(id) = self.ann.image_id else { return false };
         let Some(was_done) = self.ann.detail.as_ref().map(|d| is_done(&d.status)) else { return false };
         if self.ann.loading {

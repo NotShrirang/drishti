@@ -66,6 +66,8 @@ class Api {
   Map<String, String> get _headers => {
         'Accept': 'application/json',
         'User-Agent': 'drishti-mobile/0.1',
+        // Tells the server this app can show classification batches. Without it they are hidden.
+        'X-Drishti-Features': 'classification',
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
@@ -197,6 +199,13 @@ class Api {
 
   Future<ImageDetail> updateStatus(int imageId, String status) async =>
       ImageDetail.fromJson(await _post('/images/$imageId/update_status/', {'status': status}));
+
+  /// Classification: set the class of an image. A null [classId] clears it.
+  Future<ImageDetail> classify(int imageId, int? classId, double timeSpent) async =>
+      ImageDetail.fromJson(await _post('/images/$imageId/classify/', {
+        'class_id': ?classId,
+        if (timeSpent > 0) 'time_spent_seconds': timeSpent,
+      }));
 
   Future<ImageDetail> rectify(int imageId) async => ImageDetail.fromJson(await _post('/images/$imageId/rectify/', {}));
 

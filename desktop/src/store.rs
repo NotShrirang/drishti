@@ -320,6 +320,8 @@ pub enum OutboxKind {
     Skip,
     /// Admin: undo a skip.
     Unskip,
+    /// Classification batches: the class of the image (class_id). None clears it.
+    Classify { class_id: Option<i64>, time_spent: f64 },
 }
 
 impl OutboxKind {
@@ -337,6 +339,8 @@ impl OutboxKind {
             OutboxKind::Flag { reason } => format!("Flag: {reason}"),
             OutboxKind::Skip => "Skip".into(),
             OutboxKind::Unskip => "Unskip".into(),
+            OutboxKind::Classify { class_id: Some(c), .. } => format!("Set class {c}"),
+            OutboxKind::Classify { class_id: None, .. } => "Clear class".into(),
         }
     }
 }
@@ -421,8 +425,48 @@ impl Outbox {
         self.persist();
     }
 
+    /// Classification: the class of an image. A newer choice replaces an unsent one for the
+    /// same image, and keeps its place in the queue (in front of a later review decision).
+    pub fn push_classify(&mut self, image_id: i64, batch_id: i64, class_id: Option<i64>, time_spent: f64) {
+        let rev = self.bump();
+        self.items.retain(|i| {
+            !(i.image_id == image_id && matches!(&i.kind, OutboxKind::SetStatus { status } if status == "being_annotated"))
+        });
+        if let Some(existing) =
+            self.items.iter_mut().find(|i| i.image_id == image_id && matches!(i.kind, OutboxKind::Classify { .. }))
+        {
+            let prev_time = match &existing.kind {
+                OutboxKind::Classify { time_spent, .. } => *time_spent,
+                _ => 0.0,
+            };
+            existing.kind = OutboxKind::Classify { class_id, time_spent: prev_time + time_spent };
+            existing.rev = rev;
+        } else {
+            self.items.push(OutboxItem {
+                image_id,
+                batch_id,
+                kind: OutboxKind::Classify { class_id, time_spent },
+                created_at: now_secs(),
+                rev,
+            });
+        }
+        self.persist();
+    }
+
+    /// Unsent class choice for an image: Some(None) means "cleared".
+    pub fn pending_classify(&self, image_id: i64) -> Option<Option<i64>> {
+        self.items.iter().find_map(|i| match &i.kind {
+            OutboxKind::Classify { class_id, .. } if i.image_id == image_id => Some(*class_id),
+            _ => None,
+        })
+    }
+
     pub fn push_status(&mut self, image_id: i64, batch_id: i64, status: &str) {
-        if self.items.iter().any(|i| i.image_id == image_id && matches!(i.kind, OutboxKind::Save { .. })) {
+        if self
+            .items
+            .iter()
+            .any(|i| i.image_id == image_id && matches!(i.kind, OutboxKind::Save { .. } | OutboxKind::Classify { .. }))
+        {
             return;
         }
         if self.items.iter().any(|i| i.image_id == image_id && i.kind == OutboxKind::SetStatus { status: status.into() }) {

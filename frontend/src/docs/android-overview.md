@@ -45,6 +45,8 @@ The **Projects** page shows one card per project. The card has the name and the 
 
 Annotators only see projects in which images are assigned to them. The counts are then their own images.
 
+A project is for detection (boxes) or for classification (one class per image). Classification projects and their batches show the word **Classification** on the card. In their image lists, each image shows its class name where a detection batch shows the box count.
+
 ## Batches
 
 The batch list opens when you tap a project. Each card shows three preview images, the name, the status, and the counts **images**, **done**, **pending** and **QA issues**. Tap a card to open the batch.

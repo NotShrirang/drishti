@@ -124,6 +124,11 @@ export default function Projects() {
                     <p className="text-xs text-slate-500">
                       {project.batch_count}{" "}
                       {project.batch_count === 1 ? "batch" : "batches"}
+                      {project.task_type === "classification" && (
+                        <span className="ml-2 px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                          Classification
+                        </span>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -232,6 +237,7 @@ export function ProjectFormModal({ project, onClose, onSaved }) {
   const isNew = !project.id;
   const [name, setName] = useState(project.name || "");
   const [description, setDescription] = useState(project.description || "");
+  const [taskType, setTaskType] = useState(project.task_type || "detection");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -245,6 +251,8 @@ export function ProjectFormModal({ project, onClose, onSaved }) {
     setError("");
     try {
       const data = { name: name.trim(), description: description.trim() };
+      // The task type is chosen once, when the project is created.
+      if (isNew) data.task_type = taskType;
       const response = isNew
         ? await projectsAPI.create(data)
         : await projectsAPI.update(project.id, data);
@@ -300,6 +308,38 @@ export function ProjectFormModal({ project, onClose, onSaved }) {
               className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
               placeholder="What this project is about"
             />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">
+              Task
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                ["detection", "Object detection", "Draw boxes around objects"],
+                ["classification", "Classification", "One class per image, no boxes"],
+              ].map(([value, title, hint]) => (
+                <button
+                  key={value}
+                  type="button"
+                  disabled={!isNew}
+                  onClick={() => setTaskType(value)}
+                  data-testid={`task-${value}`}
+                  className={`text-left px-3 py-2 rounded-lg border ${
+                    taskType === value
+                      ? "border-blue-500 bg-blue-50"
+                      : "border-slate-300 hover:bg-slate-50"
+                  } ${!isNew && taskType !== value ? "opacity-40" : ""}`}
+                >
+                  <div className="text-sm font-medium text-slate-800">{title}</div>
+                  <div className="text-xs text-slate-500">{hint}</div>
+                </button>
+              ))}
+            </div>
+            {!isNew && (
+              <p className="text-xs text-slate-500 mt-1">
+                The task of a project cannot change after it is created.
+              </p>
+            )}
           </div>
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">

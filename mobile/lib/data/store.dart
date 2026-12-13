@@ -283,7 +283,7 @@ class Store {
 // Outbox: local changes waiting to reach the server
 // ---------------------------------------------------------------------------
 
-enum OutboxKind { save, setStatus, rectify }
+enum OutboxKind { save, setStatus, rectify, classify }
 
 class OutboxItem {
   final int imageId, batchId, createdAt;
@@ -291,6 +291,9 @@ class OutboxItem {
   List<SaveBox> boxes;
   String status;
   double timeSpent;
+
+  /// For [OutboxKind.classify]: the class to set. Null clears the class.
+  int? classId;
 
   /// Bumped every time the item is merged with a newer change. The sync loop only
   /// removes an item if the rev did not change while it was being sent.
@@ -303,6 +306,7 @@ class OutboxItem {
     this.boxes = const [],
     this.status = '',
     this.timeSpent = 0,
+    this.classId,
     required this.createdAt,
     required this.rev,
   });
@@ -316,6 +320,7 @@ class OutboxItem {
             .toList(),
         status: (j['status'] as String?) ?? '',
         timeSpent: ((j['time_spent'] as num?) ?? 0).toDouble(),
+        classId: (j['class_id'] as num?)?.toInt(),
         createdAt: (j['created_at'] as int?) ?? 0,
         rev: (j['rev'] as int?) ?? 0,
       );
@@ -327,6 +332,7 @@ class OutboxItem {
         'boxes': boxes.map((b) => b.toJson()).toList(),
         'status': status,
         'time_spent': timeSpent,
+        if (classId != null) 'class_id': classId,
         'created_at': createdAt,
         'rev': rev,
       };
@@ -395,8 +401,36 @@ class Outbox {
     _persist();
   }
 
+  /// Classification: set the class of an image (null clears it). A newer choice for the
+  /// same image replaces the one still waiting.
+  void pushClassify(int imageId, int batchId, int? classId, double timeSpent) {
+    final rev = _bump();
+    items.removeWhere((i) => i.imageId == imageId && i.kind == OutboxKind.setStatus && i.status == 'being_annotated');
+    final existing = items.where((i) => i.imageId == imageId && i.kind == OutboxKind.classify).firstOrNull;
+    if (existing != null) {
+      existing.classId = classId;
+      existing.timeSpent += timeSpent;
+      existing.rev = rev;
+    } else {
+      items.add(OutboxItem(
+        imageId: imageId,
+        batchId: batchId,
+        kind: OutboxKind.classify,
+        classId: classId,
+        timeSpent: timeSpent,
+        createdAt: nowSecs(),
+        rev: rev,
+      ));
+    }
+    _persist();
+  }
+
+  /// Latest unsynced class choice for an image.
+  OutboxItem? pendingClassify(int imageId) =>
+      items.where((i) => i.imageId == imageId && i.kind == OutboxKind.classify).firstOrNull;
+
   void pushStatus(int imageId, int batchId, String status) {
-    if (items.any((i) => i.imageId == imageId && i.kind == OutboxKind.save)) return;
+    if (items.any((i) => i.imageId == imageId && (i.kind == OutboxKind.save || i.kind == OutboxKind.classify))) return;
     if (items.any((i) => i.imageId == imageId && i.kind == OutboxKind.setStatus && i.status == status)) return;
     items.add(OutboxItem(
         imageId: imageId, batchId: batchId, kind: OutboxKind.setStatus, status: status, createdAt: nowSecs(), rev: _bump()));

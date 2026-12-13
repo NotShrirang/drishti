@@ -975,6 +975,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       r.verificationStatus = d.verificationStatus;
       r.annotationCount = d.annotations.length;
       r.annotatedByName = d.annotatedByName;
+      if (d.isClassification) r.classId = d.classId;
     });
     if (list != null) list!.cached.add(id);
     _set();
@@ -1166,6 +1167,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool saveCurrent({required bool withTime}) {
     final id = imageId, d = detail, b = backend;
     if (id == null || d == null || b == null || imageLoading) return false;
+    // A classified image has no boxes to save. Its class is saved by [classify].
+    if (d.isClassification) return false;
     final wasDone = isDone(d.status);
     _trackActivity();
     final sendTime = withTime && _activeSecs > 0.5;
@@ -1192,6 +1195,45 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final l = list;
     if (!wasDone && l != null) l.completed = (l.completed + 1).clamp(0, l.total);
     return true;
+  }
+
+  /// True when the open image belongs to a classification batch: one class, no boxes.
+  bool get isClassification => detail?.isClassification ?? list?.batch.isClassification ?? false;
+
+  /// Classification: set the class of the open image, or clear it with null.
+  /// It goes through the outbox like a box save, so it also works offline.
+  bool classify(int? classId) {
+    final id = imageId, d = detail, b = backend;
+    if (id == null || d == null || b == null || imageLoading) return false;
+    final wasDone = isDone(d.status);
+    _trackActivity();
+    b.outbox.pushClassify(id, batchId, classId, _activeSecs > 0.5 ? _activeSecs : 0);
+    b.kickSync();
+    _activeSecs = 0;
+    savedAt = DateTime.now();
+    d.classId = classId;
+    d.status = statusAfterClassify(d.status, classId != null);
+    _updateRow(id, (r) {
+      r.classId = classId;
+      r.status = d.status;
+    });
+    final l = list;
+    final nowDone = isDone(d.status);
+    if (l != null && wasDone != nowDone) l.completed = (l.completed + (nowDone ? 1 : -1)).clamp(0, l.total);
+    HapticFeedback.selectionClick();
+    _set();
+    return true;
+  }
+
+  /// Classification: a tap on class [ci] of [classes]. Sets it and opens the next image.
+  void classifyAndNext(int ci) {
+    if (ci < 0 || ci >= classes.length) return;
+    if (!classify(classes[ci].classId)) return;
+    if (hasNext) {
+      nextImage();
+    } else {
+      showHint('Saved. This is the last image.');
+    }
   }
 
   /// Manual save. Always marks the image as annotated, even with no edits, so an

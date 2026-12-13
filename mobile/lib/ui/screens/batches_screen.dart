@@ -140,7 +140,11 @@ class BatchCard extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(b.s('name'), style: tt.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
                   Text(
-                    [if (b.ns('downloaded_by_name') != null) 'by ${b.s('downloaded_by_name')}', if (b.ns('yolo_model_name') != null) b.s('yolo_model_name')].join(', '),
+                    [
+                      if (b.ns('task_type') == 'classification') 'Classification',
+                      if (b.ns('downloaded_by_name') != null) 'by ${b.s('downloaded_by_name')}',
+                      if (b.ns('yolo_model_name') != null) b.s('yolo_model_name'),
+                    ].join(', '),
                     style: tt.bodySmall!.copyWith(color: cs.onSurfaceVariant),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

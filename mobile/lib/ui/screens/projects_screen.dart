@@ -27,6 +27,7 @@ List<J> groupProjects(List<J> batches) {
         () => <String, dynamic>{
               'id': id,
               'name': b.ns('project_name') ?? 'All batches',
+              'task_type': b.ns('task_type') ?? 'detection',
               'grouped': true,
               'batch_count': 0,
               'total_images': 0,
@@ -160,7 +161,12 @@ class ProjectCard extends StatelessWidget {
     final real = !p.b('grouped') && p.ni('id') != null;
     final canRename = real && app.isAdmin;
     final canDelete = real && !p.b('is_default') && (app.role == 'ml_engineer' || app.role == 'super_admin');
-    final sub = p.ns('description') ?? (p.b('is_default') ? 'Default project' : null);
+    // Classification projects get a tag. Detection is the usual kind and gets none.
+    final cls = p.ns('task_type') == 'classification';
+    final desc = p.ns('description');
+    final sub = cls
+        ? ['Classification', if (desc != null && desc.isNotEmpty) desc].join(', ')
+        : desc ?? (p.b('is_default') ? 'Default project' : null);
 
     return Card(
       child: InkWell(
@@ -176,7 +182,7 @@ class ProjectCard extends StatelessWidget {
                 dimension: 44,
                 child: CustomPaint(
                   painter: ShapeFill(MaterialShapes.cookie7Sided, cs.secondaryContainer),
-                  child: Icon(Icons.folder_copy_rounded, size: 22, color: cs.onSecondaryContainer),
+                  child: Icon(cls ? Icons.category_rounded : Icons.folder_copy_rounded, size: 22, color: cs.onSecondaryContainer),
                 ),
               ),
               const SizedBox(width: 14),

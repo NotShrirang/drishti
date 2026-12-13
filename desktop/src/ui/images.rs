@@ -406,6 +406,7 @@ impl App {
             }
 
             let class_names: HashMap<i64, &str> = l.classes.iter().map(|c| (c.class_id, c.name.as_str())).collect();
+            let classification = l.batch.is_classification();
             let pending: HashSet<i64> = self.backend.as_ref().map(|b| b.outbox.lock().unwrap().items.iter().map(|i| i.image_id).collect()).unwrap_or_default();
             let selected = l.selected_row;
             let offset = (l.page - 1) * PAGE_SIZE;
@@ -449,7 +450,7 @@ impl App {
                         ("Status", Some(SortCol::Status)),
                         ("Review", Some(SortCol::Review)),
                         ("Boxes", Some(SortCol::Boxes)),
-                        ("Classes", Some(SortCol::Classes)),
+                        (if classification { "Class" } else { "Classes" }, Some(SortCol::Classes)),
                         ("Size", Some(SortCol::Size)),
                         ("Annotated by", Some(SortCol::AnnotatedBy)),
                         ("QA", Some(SortCol::Quality)),
@@ -486,7 +487,12 @@ impl App {
                             };
                         });
                         row.col(|ui| {
-                            ui.label(it.annotation_count.to_string());
+                            // A classification image has a class (next column), not boxes.
+                            if classification {
+                                ui.colored_label(MUTED, "-");
+                            } else {
+                                ui.label(it.annotation_count.to_string());
+                            }
                         });
                         row.col(|ui| {
                             // A to Z, so the first name is the one the Classes sort uses.
