@@ -347,6 +347,14 @@ class Annotation(models.Model):
     
     class Meta:
         db_table = 'annotations'
+        indexes = [
+            # Only the boxes with a quality issue. They are few, so counting them per batch
+            # reads this small index and not the whole table.
+            models.Index(
+                fields=['image'], name='annotations_qa_issue_idx',
+                condition=models.Q(quality_status__in=['blurry', 'pixelated', 'small_object']),
+            ),
+        ]
     
     def to_yolo_format(self):
         """Return annotation in YOLO format string"""

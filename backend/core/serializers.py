@@ -261,9 +261,11 @@ class BatchListSerializer(serializers.ModelSerializer):
 
             cache = {b: {'total': 0, 'annotated': 0, 'verified': 0, 'qa': 0} for b in batch_ids}
             rows = images.values('batch_id').annotate(
-                total=Count('id'),
-                annotated=Count('id', filter=Q(status__in=Image.DONE_STATUSES)),
-                verified=Count('id', filter=Q(status='verified')),
+                # Count the batch column, not the id: the index on (batch, is_active, status)
+                # then answers the query alone, without reading the table rows.
+                total=Count('batch_id'),
+                annotated=Count('batch_id', filter=Q(status__in=Image.DONE_STATUSES)),
+                verified=Count('batch_id', filter=Q(status='verified')),
             )
             for r in rows:
                 cache[r['batch_id']].update(
