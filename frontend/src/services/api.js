@@ -218,6 +218,9 @@ export const trainingAPI = {
   // params: { job, status } (status can be a comma list)
   getRuns: (params) => api.get('/training/runs/', { params }),
   getRun: (id) => api.get(`/training/runs/${id}/`),
+  // The runs of one project with the numbers of every epoch. group: a group key, or nothing
+  // for the project with the newest run.
+  compare: (group) => api.get('/training/compare/', { params: group ? { group } : {} }),
   deleteRun: (id) => api.delete(`/training/runs/${id}/`),
   stopRun: (id) => api.post(`/training/runs/${id}/stop/`),
   // body: {} = same run again, { resume: true } = continue, { same_data: true } = same snapshot.

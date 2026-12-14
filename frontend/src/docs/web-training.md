@@ -12,12 +12,13 @@ Training works with three things:
 
 A job does nothing by itself. Training starts when you click **Run now**.
 
-## The three tabs
+## The four tabs
 
 | Tab | What it shows |
 | --- | --- |
-| **Jobs** | Every job, with its last 8 runs as small coloured marks |
-| **Runs** | Every run of every job, newest first, with a status filter |
+| **Jobs** | Every job, with its project and its last 8 runs as small coloured marks |
+| **Runs** | Every run, grouped by project, newest first, with a status filter |
+| **Compare** | The runs of one project side by side: a results table and one chart per metric |
 | **Compute** | The GPUs of the server, what ran on them in the last 24 hours, and the queue |
 
 The colours mean the same everywhere:
@@ -155,6 +156,32 @@ When a run starts, it first freezes its data. This is the **Snapshot data** step
 - `train/weights/best.pt` is the model of the best epoch. This is the file you normally want.
 - `train/weights/last.pt` is the model of the last epoch.
 - `train.log` is the full log.
+
+## Compare runs
+
+Runs belong to the project their images come from. The **Runs** tab lists them per project, and the **Compare** tab puts the runs of one project next to each other.
+
+- A job that uses two projects gets its own group, named after both.
+- Open it from the **Compare** tab, or click **Compare these runs** in the **Runs** tab.
+
+| Part | What it shows |
+| --- | --- |
+| **Project** | Which project to compare. The one with the newest run is picked first |
+| **Runs table** | One row per run: status, epochs, the results of its best epoch, start model, image size, batch and duration |
+| **Charts** | One chart per metric, with one line per run. Accuracy, validation loss, training loss and learning rate |
+| **Settings that differ** | Only the settings that are not the same in all shown runs |
+
+**How to use it**
+
+1. Tick or untick a run in the table to show or hide its line in every chart.
+2. Move the mouse over a row to make the other lines pale.
+3. Click a column name to sort the table. Click again to turn the order around.
+4. Move **Smooth the lines** to the right when the lines are noisy. It changes only the drawing, not the numbers in the table.
+5. Move the mouse over a chart to read the values of all runs at one epoch.
+
+Green in the table marks the best value among the shown runs. A run that failed before its first epoch is listed, but it has no line.
+
+The tab loads the newest 40 runs of a project.
 
 ## Stop and continue
 

@@ -362,6 +362,18 @@ def selected_batches(data):
     return Batch.objects.filter(query, is_deleted=False, project__task_type='detection')
 
 
+def project_ids_of(data, project_of_batch):
+    """The ids of the projects a data config takes its images from, sorted.
+
+    project_of_batch: {batch id: project id}, for the single batches of the config.
+    """
+    ids = set(data.get('project_ids') or [])
+    for batch_id in data.get('batch_ids') or []:
+        if project_of_batch.get(batch_id):
+            ids.add(project_of_batch[batch_id])
+    return sorted(ids)
+
+
 def class_plan(batch_ids, class_map):
     """How the classes of the batches become the classes of the model.
 

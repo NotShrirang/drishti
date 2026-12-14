@@ -10,6 +10,7 @@ DELETE /api/training/jobs/{id}/           delete a job (not while a run is activ
 POST   /api/training/jobs/{id}/run/       queue a run, with optional changes for this run only
 POST   /api/training/jobs/{id}/clone/     copy a job
 GET    /api/training/runs/                runs, newest first (?job=, ?status=)
+GET    /api/training/compare/             the runs of one project with all their metrics (?group=)
 GET    /api/training/runs/{id}/           one run with its metrics
 DELETE /api/training/runs/{id}/           delete a finished run and its files
 POST   /api/training/runs/{id}/stop/      stop a queued or running run
@@ -34,7 +35,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from . import training
-from .models import Batch, Project, TrainingJob, TrainingRun, YOLOModel
+from .models import Batch, Project, TrainingJob, TrainingMetric, TrainingRun, YOLOModel
 from .training import ConfigError
 
 LOG_CHUNK = 256 * 1024
@@ -63,11 +64,34 @@ def _seconds(run):
     return max(0, int((end - run.started_at).total_seconds()))
 
 
-def run_json(run, detail=False):
+class ProjectGroups:
+    """Finds the project of a job or run from its data config.
+
+    Jobs and runs are grouped by the projects they take images from. A job on two
+    projects gets its own group, named after both. Two small queries, made once.
+    """
+
+    def __init__(self):
+        self.of_batch = dict(Batch.objects.values_list('id', 'project_id'))
+        self.names = dict(Project.objects.values_list('id', 'name'))
+
+    def group(self, config):
+        ids = [i for i in training.project_ids_of((config or {}).get('data') or {}, self.of_batch)
+               if i in self.names]
+        if not ids:
+            return {'key': 'none', 'name': 'No project', 'project_ids': []}
+        return {'key': '-'.join(str(i) for i in ids),
+                'name': ' + '.join(self.names[i] for i in ids),
+                'project_ids': ids}
+
+
+def run_json(run, detail=False, groups=None):
     data = {
         'id': run.id,
         'job': run.job_id,
         'job_name': run.job.name,
+        # The project of the run's data. Runs are grouped and compared by it.
+        'group': (groups or ProjectGroups()).group(run.config),
         'number': run.number,
         'status': run.status,
         'stop_requested': run.stop_requested,
@@ -97,10 +121,12 @@ def run_json(run, detail=False):
     return data
 
 
-def job_json(job, runs=None, detail=False):
+def job_json(job, runs=None, detail=False, groups=None):
+    groups = groups or ProjectGroups()
     data = {
         'id': job.id,
         'name': job.name,
+        'group': groups.group(job.config),
         'description': job.description,
         'template': job.template,
         'gpu_count': job.gpu_count,
@@ -115,7 +141,7 @@ def job_json(job, runs=None, detail=False):
                                 'queued_at': r.queued_at, 'finished_at': r.finished_at} for r in runs]
         data['last_run_at'] = runs[0].queued_at if runs else None
     if detail:
-        data['runs'] = [run_json(r) for r in job.runs.select_related('job', 'created_by')]
+        data['runs'] = [run_json(r, groups=groups) for r in job.runs.select_related('job', 'created_by')]
     return data
 
 
@@ -224,7 +250,8 @@ def jobs(request):
     if request.method == 'GET':
         recent = _recent_runs()
         rows = TrainingJob.objects.filter(is_deleted=False).select_related('created_by')
-        return Response([job_json(job, runs=recent.get(job.id, [])) for job in rows])
+        groups = ProjectGroups()
+        return Response([job_json(job, runs=recent.get(job.id, []), groups=groups) for job in rows])
     try:
         job = TrainingJob.objects.create(
             name=_clean_job_name(request.data.get('name')),
@@ -363,7 +390,59 @@ def runs(request):
         rows = rows.filter(job_id=request.query_params['job'])
     if request.query_params.get('status'):
         rows = rows.filter(status__in=request.query_params['status'].split(','))
-    return Response([run_json(r) for r in rows[:200]])
+    groups = ProjectGroups()
+    return Response([run_json(r, groups=groups) for r in rows[:200]])
+
+
+# The most runs of one project that the Compare tab loads, newest first.
+COMPARE_LIMIT = 40
+
+
+@api_view(['GET'])
+def compare(request):
+    """The runs of one project with the numbers of every epoch, to compare them.
+
+    ?group=<key> picks the project. Without it, the project with the newest run is used.
+    """
+    denied = _forbidden(request)
+    if denied:
+        return denied
+    groups = ProjectGroups()
+    found = {}
+    for run in TrainingRun.objects.filter(job__is_deleted=False).select_related('job', 'created_by'):
+        group = groups.group(run.config)
+        entry = found.setdefault(group['key'], {**group, 'run_count': 0, 'last_run_at': run.queued_at, 'runs': []})
+        entry['run_count'] += 1
+        entry['runs'].append(run)
+    listed = [{k: v for k, v in entry.items() if k != 'runs'} for entry in found.values()]
+    wanted = request.query_params.get('group')
+    if wanted not in found:
+        # Runs come newest first, so the first group has the newest run.
+        wanted = next(iter(found), None)
+    chosen = found[wanted]['runs'][:COMPARE_LIMIT] if wanted else []
+    metrics = {}
+    for m in TrainingMetric.objects.filter(run_id__in=[r.id for r in chosen]).order_by('run_id', 'epoch'):
+        metrics.setdefault(m.run_id, []).append({'epoch': m.epoch, **m.values})
+    rows = []
+    for run in chosen:
+        config = run.config or {}
+        rows.append({
+            **run_json(run, groups=groups),
+            'model': (config.get('model') or {}).get('base'),
+            'params': config.get('params') or {},
+            'extra': config.get('extra') or {},
+            'train_images': (run.snapshot or {}).get('train_images'),
+            'val_images': (run.snapshot or {}).get('val_images'),
+            'classes': len((run.snapshot or {}).get('classes') or []),
+            'metrics': metrics.get(run.id, []),
+        })
+    return Response({
+        'groups': sorted(listed, key=lambda g: g['name'].lower()),
+        'group': wanted,
+        'runs': rows,
+        'limit': COMPARE_LIMIT,
+        'left_out': max(0, found[wanted]['run_count'] - len(chosen)) if wanted else 0,
+    })
 
 
 @api_view(['GET', 'DELETE'])
@@ -544,15 +623,16 @@ def compute(request):
               .select_related('job', 'created_by'))
     queue = (TrainingRun.objects.filter(status='queued').select_related('job', 'created_by')
              .order_by('-priority', 'queued_at', 'id'))
+    groups = ProjectGroups()
     response = Response({
         'server_time': now,
         'trainer': {'alive': alive, 'time': beat.get('time'), 'started_at': beat.get('started_at')},
         'gpus': beat.get('gpus', []) if alive else [],
         'allowed_gpus': beat.get('allowed_gpus', []),
         'cpu_only': bool(beat.get('cpu_only')),
-        'running': [run_json(r) for r in active],
-        'recent': [run_json(r) for r in recent],
-        'queue': [run_json(r) for r in queue],
+        'running': [run_json(r, groups=groups) for r in active],
+        'recent': [run_json(r, groups=groups) for r in recent],
+        'queue': [run_json(r, groups=groups) for r in queue],
     })
     response['Cache-Control'] = 'no-store'
     return response

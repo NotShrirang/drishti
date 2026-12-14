@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Copy, Cpu, Edit2, Loader2, Play, Plus, Trash2 } from "lucide-react";
 import { trainingAPI } from "../services/api";
 import { apiErrorText } from "../utils/apiError";
+import CompareBoard from "../components/training/CompareBoard";
 import ComputeBoard from "../components/training/ComputeBoard";
 import RunNowDialog from "../components/training/RunNowDialog";
 import {
@@ -28,8 +29,24 @@ import { useNow, usePolling } from "../components/training/usePolling";
 const TABS = [
   { key: "jobs", label: "Jobs" },
   { key: "runs", label: "Runs" },
+  { key: "compare", label: "Compare" },
   { key: "compute", label: "Compute" },
 ];
+
+// Runs come newest first. Groups keep that order: the project with the newest run is first.
+function groupByProject(runs) {
+  const groups = [];
+  runs.forEach((run) => {
+    const key = run.group?.key || "none";
+    let group = groups.find((g) => g.key === key);
+    if (!group) {
+      group = { key, name: run.group?.name || "No project", runs: [] };
+      groups.push(group);
+    }
+    group.runs.push(run);
+  });
+  return groups;
+}
 
 export default function Training() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -76,6 +93,7 @@ export default function Training() {
 
       {tab === "jobs" && <JobsTab />}
       {tab === "runs" && <RunsTab />}
+      {tab === "compare" && <CompareBoard />}
       {tab === "compute" && <ComputeTab />}
     </div>
   );
@@ -173,6 +191,7 @@ function JobsTab() {
                   </p>
                 )}
                 <p className="text-xs text-slate-500 mt-1">
+                  {job.group?.project_ids?.length ? `${job.group.name}. ` : ""}
                   Starts from {baseModelLabel(job.config?.model?.base)},{" "}
                   {job.gpu_count} {job.gpu_count === 1 ? "GPU" : "GPUs"}
                 </p>
@@ -308,9 +327,33 @@ function RunsTab() {
         </label>
         {refreshing && <Loader2 className="w-4 h-4 animate-spin text-slate-400" />}
       </div>
-      <div className={CARD}>
-        <RunsTable runs={runs} now={now} />
-      </div>
+      {runs.length === 0 ? (
+        <div className={CARD}>
+          <RunsTable runs={runs} now={now} />
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {groupByProject(runs).map((group) => (
+            <section key={group.key} className={CARD} aria-label={group.name}>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200">
+                <h2 className="font-semibold text-slate-800">
+                  {group.name}
+                  <span className="ml-2 text-sm font-normal text-slate-500">
+                    {group.runs.length} {group.runs.length === 1 ? "run" : "runs"}
+                  </span>
+                </h2>
+                <Link
+                  to={`/training?tab=compare&project=${encodeURIComponent(group.key)}`}
+                  className="text-sm text-blue-700 hover:underline focus:outline-none focus-visible:underline"
+                >
+                  Compare these runs
+                </Link>
+              </div>
+              <RunsTable runs={group.runs} now={now} />
+            </section>
+          ))}
+        </div>
+      )}
     </>
   );
 }

@@ -35,6 +35,7 @@ urlpatterns = [
     path('training/jobs/<int:pk>/run/', training_views.job_run, name='training-job-run'),
     path('training/jobs/<int:pk>/clone/', training_views.job_clone, name='training-job-clone'),
     path('training/runs/', training_views.runs, name='training-runs'),
+    path('training/compare/', training_views.compare, name='training-compare'),
     path('training/runs/<int:pk>/', training_views.run_detail, name='training-run'),
     path('training/runs/<int:pk>/stop/', training_views.run_stop, name='training-run-stop'),
     path('training/runs/<int:pk>/retry/', training_views.run_retry, name='training-run-retry'),
