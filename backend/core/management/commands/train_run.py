@@ -51,7 +51,10 @@ class Command(BaseCommand):
         resume = run.resume and last.is_file()
 
         visible = [g for g in os.environ.get('CUDA_VISIBLE_DEVICES', '').split(',') if g.strip()]
-        device = 'cpu' if not visible else (0 if len(visible) == 1 else list(range(len(visible))))
+        # Pass the real GPU numbers. Ultralytics writes CUDA_VISIBLE_DEVICES itself from this value,
+        # so 0..n-1 here would move the run to the first GPUs of the machine.
+        device = 'cpu' if not visible else (
+            int(visible[0]) if len(visible) == 1 else [int(g) for g in visible])
         log(f'Run {run.id}: {run.job.name}, run {run.number}. '
             f'GPUs: {", ".join(visible) if visible else "none (CPU)"}.')
 
