@@ -232,29 +232,60 @@ class BatchListSerializer(serializers.ModelSerializer):
 
     task_type = serializers.CharField(read_only=True)
     
-    def _get_user_images(self, obj):
-        """Get the images queryset filtered for the current user if they're a data annotator"""
-        request = self.context.get('request')
-        images = obj.images.filter(is_active=True)
-        
-        if request and hasattr(request, 'user') and request.user.is_authenticated:
-            if getattr(request.user, 'role', None) == 'data_annotator':
-                images = images.filter(assigned_to=request.user)
-        
-        return images
-    
+    QA_ISSUE_STATUSES = ['blurry', 'pixelated', 'small_object']
+
+    def _stats(self, obj):
+        """The image counts and QA issue count of a batch.
+
+        Counted for every batch of the list at once, with 2 queries in total.
+        One query per batch and number made the batch list slow with many batches.
+        """
+        from django.db.models import Count, Q
+
+        root = self.root
+        cache = getattr(root, '_batch_stats', None)
+        if cache is None:
+            instance = root.instance
+            if isinstance(instance, Batch) or instance is None:
+                batch_ids = [obj.id]
+            else:
+                batch_ids = [b.id for b in instance]
+                if obj.id not in batch_ids:
+                    batch_ids.append(obj.id)
+
+            images = Image.objects.filter(batch_id__in=batch_ids, is_active=True)
+            request = self.context.get('request')
+            if request and hasattr(request, 'user') and request.user.is_authenticated:
+                if getattr(request.user, 'role', None) == 'data_annotator':
+                    images = images.filter(assigned_to=request.user)
+
+            cache = {b: {'total': 0, 'annotated': 0, 'verified': 0, 'qa': 0} for b in batch_ids}
+            rows = images.values('batch_id').annotate(
+                total=Count('id'),
+                annotated=Count('id', filter=Q(status__in=Image.DONE_STATUSES)),
+                verified=Count('id', filter=Q(status='verified')),
+            )
+            for r in rows:
+                cache[r['batch_id']].update(
+                    total=r['total'], annotated=r['annotated'], verified=r['verified'])
+
+            issues = Annotation.objects.filter(
+                image__batch_id__in=batch_ids, image__is_active=True,
+                quality_status__in=self.QA_ISSUE_STATUSES,
+            ).values('image__batch_id').annotate(n=Count('id'))
+            for r in issues:
+                cache[r['image__batch_id']]['qa'] = r['n']
+            root._batch_stats = cache
+        return cache.get(obj.id) or {'total': 0, 'annotated': 0, 'verified': 0, 'qa': 0}
+
     def get_total_images(self, obj):
-        return self._get_user_images(obj).count()
+        return self._stats(obj)['total']
     
     def get_annotated_images(self, obj):
-        return self._get_user_images(obj).filter(
-            status__in=Image.DONE_STATUSES
-        ).count()
+        return self._stats(obj)['annotated']
     
     def get_verified_images(self, obj):
-        return self._get_user_images(obj).filter(
-            status='verified'
-        ).count()
+        return self._stats(obj)['verified']
     
     def get_progress_percentage(self, obj):
         total = self.get_total_images(obj)
@@ -265,17 +296,8 @@ class BatchListSerializer(serializers.ModelSerializer):
     
     def get_qa_issues(self, obj):
         """Return count of annotations with quality issues"""
-        from django.db.models import Count, Q
         
-        issues = Annotation.objects.filter(
-            image__batch=obj,
-            image__is_active=True
-        ).filter(
-            Q(quality_status='blurry') | 
-            Q(quality_status='pixelated') | 
-            Q(quality_status='small_object')
-        ).count()
-        return issues
+        return self._stats(obj)['qa']
 
 
 class BatchDetailSerializer(serializers.ModelSerializer):

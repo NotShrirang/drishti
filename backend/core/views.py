@@ -404,8 +404,8 @@ class BatchViewSet(viewsets.ModelViewSet):
         if project and str(project).isdigit():
             queryset = queryset.filter(project_id=int(project))
 
-        return queryset.select_related('project')
-    
+        return queryset.select_related('project', 'downloaded_by', 'yolo_model')
+
     def get_serializer_class(self):
         if self.action == 'list':
             return BatchListSerializer
