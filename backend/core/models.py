@@ -513,3 +513,103 @@ class ScheduledDowntime(models.Model):
 
     def __str__(self):
         return f"Downtime at {self.starts_at:%Y-%m-%d %H:%M} UTC, about {self.expected_minutes} min"
+
+
+class TrainingJob(models.Model):
+    """A saved training recipe: which data, which model, which parameters, how many GPUs.
+
+    A job does nothing by itself. Each "Run now" makes a TrainingRun with a frozen copy of
+    the job's config, so later edits of the job never change an old run.
+    See core/training.py for the shape of "config".
+    """
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default='')
+    # The kind of training. Only 'yolo_detect' for now.
+    template = models.CharField(max_length=40, default='yolo_detect')
+    config = models.JSONField(default=dict, blank=True)
+    gpu_count = models.PositiveIntegerField(default=1)
+    # Higher runs first in the queue.
+    priority = models.IntegerField(default=0)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='training_jobs')
+    is_deleted = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'training_jobs'
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class TrainingRun(models.Model):
+    """One execution of a TrainingJob.
+
+    The trainer process (manage.py trainer) picks up queued runs, gives them GPUs and
+    starts one process per run (manage.py train_run). The web server only reads and
+    writes these rows and the files in the run's folder.
+    """
+    STATUS_CHOICES = [
+        ('queued', 'Queued'),
+        ('running', 'Running'),
+        ('stopping', 'Stopping'),
+        ('succeeded', 'Succeeded'),
+        ('failed', 'Failed'),
+        ('stopped', 'Stopped'),
+    ]
+    ACTIVE_STATUSES = ['queued', 'running', 'stopping']
+    FINISHED_STATUSES = ['succeeded', 'failed', 'stopped']
+
+    job = models.ForeignKey(TrainingJob, on_delete=models.CASCADE, related_name='runs')
+    # 1, 2, 3, ... inside one job.
+    number = models.PositiveIntegerField(default=1)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='queued', db_index=True)
+    # Frozen copy of the job's config, with the changes made for this run.
+    config = models.JSONField(default=dict, blank=True)
+    gpu_count = models.PositiveIntegerField(default=1)
+    # The GPU numbers this run got, for example [1, 2]. Empty while it waits, or on a CPU.
+    gpu_ids = models.JSONField(default=list, blank=True)
+    priority = models.IntegerField(default=0)
+    # The steps of the run: [{"key": "snapshot", "status": "succeeded", "started_at": ..., "finished_at": ...}, ...]
+    steps = models.JSONField(default=list, blank=True)
+    # What the snapshot step found: image counts, classes, skipped files.
+    snapshot = models.JSONField(default=dict, blank=True)
+    # Epochs done and planned.
+    epoch = models.PositiveIntegerField(default=0)
+    epochs = models.PositiveIntegerField(default=0)
+    # The metrics of the best epoch, for lists and comparing.
+    best = models.JSONField(default=dict, blank=True)
+    error_message = models.TextField(blank=True, default='')
+    stop_requested = models.BooleanField(default=False)
+    # Continue from the last saved checkpoint of this run instead of starting again.
+    resume = models.BooleanField(default=False)
+    pid = models.IntegerField(null=True, blank=True)
+    # How often the trainer put this run back in the queue after the trainer itself restarted.
+    restarts = models.PositiveIntegerField(default=0)
+    # The folder of this run, with its data snapshot, log and weights.
+    run_dir = models.CharField(max_length=500, blank=True, default='')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='training_runs')
+    queued_at = models.DateTimeField(default=timezone.now)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'training_runs'
+        ordering = ['-id']
+        unique_together = ['job', 'number']
+
+    def __str__(self):
+        return f"{self.job.name} run {self.number} ({self.status})"
+
+
+class TrainingMetric(models.Model):
+    """The numbers of one epoch of a run (losses, mAP, learning rate)."""
+    run = models.ForeignKey(TrainingRun, on_delete=models.CASCADE, related_name='metrics')
+    epoch = models.PositiveIntegerField()
+    values = models.JSONField(default=dict)
+
+    class Meta:
+        db_table = 'training_metrics'
+        ordering = ['epoch']
+        unique_together = ['run', 'epoch']

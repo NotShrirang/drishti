@@ -233,6 +233,8 @@ __marimo__/
 
 backend/media/
 backend/desktop_releases/
+# Model training: data snapshots, logs and weights of every run
+backend/training/
 staticfiles/
 frontend/dev-dist/
 *.bash_history

@@ -46,6 +46,7 @@ export const GROUPS = [
       { slug: "web-review", title: "Review, flags and quality checks" },
       { slug: "web-export", title: "Export and download" },
       { slug: "web-models", title: "Models and auto annotation" },
+      { slug: "web-training", title: "Model training" },
       { slug: "web-users", title: "Users" },
       { slug: "web-analytics", title: "Analytics" },
       { slug: "web-trash", title: "Trash and Profile" },

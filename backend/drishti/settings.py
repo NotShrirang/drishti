@@ -144,6 +144,10 @@ os.makedirs(MEDIA_ROOT / 'batches', exist_ok=True)
 # Auto update files for the desktop annotator app (see core/desktop_views.py)
 DESKTOP_RELEASES_DIR = Path(os.environ.get('DESKTOP_RELEASES_DIR', BASE_DIR / 'desktop_releases'))
 
+# Model training (see core/training.py): data snapshots, logs and weights of every run.
+# The web server and the trainer container must both see this folder at the same path.
+TRAINING_DIR = Path(os.environ.get('TRAINING_DIR', BASE_DIR / 'training'))
+
 # Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

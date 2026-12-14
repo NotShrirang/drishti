@@ -1,0 +1,192 @@
+# Model training
+
+The **Training** page trains YOLO detection models on the data in Drishti. It is for ML engineers and super admins.
+
+Training works with three things:
+
+| Thing | What it is |
+| --- | --- |
+| **Job** | A saved recipe: which data, which start model, which settings, how many GPUs |
+| **Run** | One execution of a job. A job can have many runs |
+| **Queue** | The runs that wait for a free GPU |
+
+A job does nothing by itself. Training starts when you click **Run now**.
+
+## The three tabs
+
+| Tab | What it shows |
+| --- | --- |
+| **Jobs** | Every job, with its last 8 runs as small coloured marks |
+| **Runs** | Every run of every job, newest first, with a status filter |
+| **Compute** | The GPUs of the server, what ran on them in the last 24 hours, and the queue |
+
+The colours mean the same everywhere:
+
+| Colour | Status |
+| --- | --- |
+| Light grey | Queued |
+| Blue | Running |
+| Amber | Stopping |
+| Green | Succeeded |
+| Red | Failed |
+| Dark grey | Stopped |
+
+## Create a job
+
+1. Open **Training** and click **New job**.
+2. Give the job a name.
+3. **Data**: tick the projects or the single batches to train on.
+4. Pick the image statuses to use. The default is **Verified** only.
+5. Choose how to pick the validation images (see below).
+6. Check the counts and the class list on the right.
+7. **Model**: pick the model to start from.
+8. **Compute**: pick the number of GPUs and the priority.
+9. **Parameters**: change what you need. Each field explains itself.
+10. Click **Save job**, or **Save and run** to start the first run at once.
+
+> **Note:** Only detection projects can be picked. Classification projects are not trained here yet.
+
+### Projects or single batches
+
+- A ticked **project** covers all its batches, also batches added to it later.
+- A ticked **batch** covers only that batch.
+
+### Validation images
+
+Validation images are not used for training. The model is tested on them after every epoch.
+
+| Choice | How it works |
+| --- | --- |
+| **A share of all images** | For example 0.1 puts 10% of the images into validation. The **split seed** decides which ones. The same seed picks the same images every time |
+| **Whole batches** | The ticked batches are used for validation only. Everything else is for training |
+
+### Class changes
+
+The panel on the right lists every class of the picked batches, with its number of boxes. Classes with the same name in different batches count as one class.
+
+| You want to | Do this |
+| --- | --- |
+| Leave a class out | Untick it |
+| Rename a class | Type a new name in its field |
+| Merge two classes | Give both the same name |
+
+The line under the list shows the classes the model will get.
+
+### Start model
+
+| Group | What it is |
+| --- | --- |
+| **Standard models** | The public YOLO models. "n" is the smallest and fastest, "x" the largest. The server downloads one the first time it is used |
+| **Uploaded models** | The `.pt` models of the **Models** page |
+| **Best weights of a run** | The result of an earlier run. Use this to train further on new data |
+
+### Parameters and extra arguments
+
+- The form shows the common parameters in three groups: **Basics**, **Optimizer** and **Augmentation**.
+- **Reset to default** appears next to a field you changed.
+- **Extra arguments** takes any other training argument of ultralytics. Write one `name: value` per line, for example `copy_paste: 0.1`.
+- The server checks the names. A wrong name gives an error when you save.
+
+## Run a job
+
+Click **Run now** on a job. A dialog lets you change a few things for this run only:
+
+- Epochs, image size and batch size
+- GPUs and priority
+- Extra arguments
+- The data: a new snapshot, or the snapshot of an older run
+
+The job keeps its saved values. The run opens right away.
+
+## The queue
+
+- A run waits until the number of GPUs it asked for is free.
+- A run with a higher priority starts first. Runs with the same priority start in the order they were queued.
+- The queue is strict. A small run does not jump ahead of a larger run that is first in line.
+- Some GPUs can be kept for auto annotation. The **Compute** tab shows them with stripes.
+
+> **Warning:** If the **Compute** tab says "The trainer is not running", queued runs wait until an admin starts it on the server.
+
+## Data snapshots
+
+When a run starts, it first freezes its data. This is the **Snapshot data** step.
+
+- The snapshot lists the images, the boxes and the classes as they are at that moment.
+- Later edits in Drishti do not change a snapshot. The run trains on what it froze.
+- Images are not copied, so a snapshot takes little disk space.
+- Boxes that reach over the image edge are cut to fit. The run page shows how many.
+- Images whose file is not on the server are left out. The run page shows how many.
+
+**New snapshot or old snapshot**
+
+| Choice | Use it when |
+| --- | --- |
+| **New snapshot** | You want the newest verified images in the training |
+| **Snapshot of an older run** | You want to compare two settings on the same data |
+
+## The run page
+
+| Part | What it shows |
+| --- | --- |
+| **Top** | Status, GPUs, duration, epoch and the best mAP50-95 so far |
+| **Steps** | **Snapshot data**, then **Train**, with the time each took |
+| **Loss** | The training and validation losses per epoch. Lower is better |
+| **Accuracy on validation** | mAP50-95, mAP50, precision and recall per epoch. Higher is better |
+| **Log** | Everything the run prints, live |
+| **Files** | The weights, plots and other files, with a download button each |
+| **Data snapshot** | Image counts and boxes per class |
+| **Settings of this run** | The values this run used |
+
+**Charts**
+
+- Move the mouse over a chart to read the values of one epoch.
+- Click a name in the legend to hide or show its line.
+- The green dashed line marks the best epoch.
+- With the keyboard: focus the chart and press **Left** or **Right**.
+
+**Log**
+
+- The log follows the newest lines.
+- Scroll up to read older lines. The log then stays where you are.
+- Click **Jump to latest** to follow again.
+
+**Files**
+
+- `train/weights/best.pt` is the model of the best epoch. This is the file you normally want.
+- `train/weights/last.pt` is the model of the last epoch.
+- `train.log` is the full log.
+
+## Stop and continue
+
+| Button | When | What it does |
+| --- | --- | --- |
+| **Stop run** | Queued or running | A queued run leaves the queue. A running run stops within a few seconds |
+| **Continue from checkpoint** | Failed or stopped, with saved weights | The same run goes back into the queue and continues after its last finished epoch |
+| **Run again** | Finished | A new run with the same settings and a new data snapshot |
+| **Run again on the same data** | Finished | A new run with the same settings and the snapshot of this run |
+| **Delete** | Finished | Deletes the run and all its files |
+
+- A stopped run keeps the weights it saved so far.
+- A run that finished all its epochs cannot be continued. Start a new run that begins from its best weights.
+
+> **Warning:** **Delete** removes the weights, the log, the plots and the snapshot from the server. This cannot be undone.
+
+A run cannot be deleted while another run uses its snapshot or starts from its weights. Delete that other run first.
+
+## Edit, clone and delete a job
+
+| Button | What it does |
+| --- | --- |
+| **Edit** | Changes the saved recipe. Old runs keep the values they ran with |
+| **Clone** | Makes a copy of the job and opens it for editing |
+| **Delete** | Removes the job and its runs from the lists. A job with a queued or running run cannot be deleted |
+
+## Common problems
+
+| Problem | What to do |
+| --- | --- |
+| A run stays **Queued** | Open **Compute**. Either all GPUs are busy, or the trainer is not running |
+| "The snapshot has no validation images" | Raise the validation share, or pick a validation batch |
+| "The snapshot has no training images" | Check the picked batches and statuses. Maybe no image is verified yet |
+| The loss becomes NaN | Turn off **Mixed precision** under **Optimizer**, or lower the start learning rate |
+| The run fails with "out of memory" | Lower the batch size or the image size, or pick a smaller model |

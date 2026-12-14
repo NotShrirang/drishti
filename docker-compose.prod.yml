@@ -138,6 +138,48 @@ services:
               count: all
               capabilities: [gpu]
 
+  # ============== Trainer (model training queue) ==============
+  # Runs "manage.py trainer": it gives GPUs to queued training runs and starts one process
+  # per run. It is its own container, so a restart of the backend never stops a training.
+  # A restart of THIS container does stop its runs. They go back in the queue and continue
+  # from their last checkpoint. See backend/core/management/commands/trainer.py.
+  trainer:
+    container_name: "drishti-trainer"
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - ./backend/.env
+    command: python manage.py trainer
+    volumes:
+      - ./backend:/opt/
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    environment:
+      - DJANGO_SETTINGS_MODULE=drishti.settings
+      - HOME=/opt
+      - ENV=prod
+      # GPU numbers training may use, for example "1,2,3". Leave one out to keep it for
+      # auto annotation. "all" uses every GPU.
+      - TRAINER_GPUS=${TRAINER_GPUS:-all}
+    # The image loaders of PyTorch pass images through shared memory. Docker's default
+    # of 64 MB is too small and makes training crash with "bus error".
+    shm_size: "16gb"
+    # Time for the runs to stop cleanly before Docker kills the container.
+    stop_grace_period: 30s
+    restart: always
+    logging: *default-logging
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
 volumes:
   drishti-db:
 

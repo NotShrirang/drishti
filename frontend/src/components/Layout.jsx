@@ -17,6 +17,7 @@ import {
   Trash2,
   Download,
   BookOpen,
+  Cpu,
 } from "lucide-react";
 
 export default function Layout() {
@@ -42,6 +43,10 @@ export default function Layout() {
 
   if (hasAdminAccess()) {
     navItems.push({ to: "/models", icon: Brain, label: "Models" });
+    // Model training only for ML Engineers and Super Admins
+    if (user?.role === "ml_engineer" || user?.role === "super_admin") {
+      navItems.push({ to: "/training", icon: Cpu, label: "Training" });
+    }
     navItems.push({ to: "/users", icon: Users, label: "Users" });
   }
 

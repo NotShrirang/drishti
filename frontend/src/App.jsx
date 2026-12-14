@@ -14,6 +14,10 @@ import Models from "./pages/Models";
 import Profile from "./pages/Profile";
 import Analytics from "./pages/Analytics";
 import Trash from "./pages/Trash";
+import Training from "./pages/Training";
+import TrainingJobForm from "./pages/TrainingJobForm";
+import TrainingJob from "./pages/TrainingJob";
+import TrainingRun from "./pages/TrainingRun";
 import Downloads from "./pages/Downloads";
 import PublicShell from "./components/PublicShell";
 import { lazy, Suspense } from "react";
@@ -138,6 +142,46 @@ function App() {
             element={
               <PrivateRoute allowedRoles={["ml_engineer", "super_admin"]}>
                 <Analytics />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/training"
+            element={
+              <PrivateRoute allowedRoles={["ml_engineer", "super_admin"]}>
+                <Training />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/training/jobs/new"
+            element={
+              <PrivateRoute allowedRoles={["ml_engineer", "super_admin"]}>
+                <TrainingJobForm />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/training/jobs/:id"
+            element={
+              <PrivateRoute allowedRoles={["ml_engineer", "super_admin"]}>
+                <TrainingJob />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/training/jobs/:id/edit"
+            element={
+              <PrivateRoute allowedRoles={["ml_engineer", "super_admin"]}>
+                <TrainingJobForm />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/training/runs/:id"
+            element={
+              <PrivateRoute allowedRoles={["ml_engineer", "super_admin"]}>
+                <TrainingRun />
               </PrivateRoute>
             }
           />

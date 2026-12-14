@@ -1,6 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from . import views, desktop_views, dashboard_views, downtime_views, project_views
+from . import views, desktop_views, dashboard_views, downtime_views, project_views, training_views
 
 router = DefaultRouter()
 router.register(r'users', views.UserViewSet)
@@ -27,5 +27,20 @@ urlpatterns = [
     # Planned server downtime. The desktop and mobile apps poll this. See downtime_views.py.
     path('downtime/', downtime_views.downtime, name='downtime'),
     path('downtime/<int:pk>/', downtime_views.downtime_cancel, name='downtime-cancel'),
+    # Model training: jobs, runs and GPUs. See training_views.py.
+    path('training/options/', training_views.options, name='training-options'),
+    path('training/preview/', training_views.preview, name='training-preview'),
+    path('training/jobs/', training_views.jobs, name='training-jobs'),
+    path('training/jobs/<int:pk>/', training_views.job_detail, name='training-job'),
+    path('training/jobs/<int:pk>/run/', training_views.job_run, name='training-job-run'),
+    path('training/jobs/<int:pk>/clone/', training_views.job_clone, name='training-job-clone'),
+    path('training/runs/', training_views.runs, name='training-runs'),
+    path('training/runs/<int:pk>/', training_views.run_detail, name='training-run'),
+    path('training/runs/<int:pk>/stop/', training_views.run_stop, name='training-run-stop'),
+    path('training/runs/<int:pk>/retry/', training_views.run_retry, name='training-run-retry'),
+    path('training/runs/<int:pk>/logs/', training_views.run_logs, name='training-run-logs'),
+    path('training/runs/<int:pk>/files/', training_views.run_files, name='training-run-files'),
+    path('training/runs/<int:pk>/files/<path:path>', training_views.run_file, name='training-run-file'),
+    path('training/compute/', training_views.compute, name='training-compute'),
 ]
 

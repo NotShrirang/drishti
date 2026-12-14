@@ -202,6 +202,39 @@ export const analyticsAPI = {
   get: (params) => api.get('/analytics/', { params }),
 };
 
+// Model training: jobs, runs and GPUs (ML engineers and super admins only).
+export const trainingAPI = {
+  options: () => api.get('/training/options/'),
+  // data: the "data" part of a job config. Gives image and class counts.
+  preview: (data) => api.post('/training/preview/', { data }),
+  getJobs: () => api.get('/training/jobs/'),
+  getJob: (id) => api.get(`/training/jobs/${id}/`),
+  createJob: (data) => api.post('/training/jobs/', data),
+  updateJob: (id, data) => api.patch(`/training/jobs/${id}/`, data),
+  deleteJob: (id) => api.delete(`/training/jobs/${id}/`),
+  // body: { config: { params, extra, data: { reuse_run } }, gpu_count, priority }, all optional.
+  runJob: (id, body = {}) => api.post(`/training/jobs/${id}/run/`, body),
+  cloneJob: (id, body = {}) => api.post(`/training/jobs/${id}/clone/`, body),
+  // params: { job, status } (status can be a comma list)
+  getRuns: (params) => api.get('/training/runs/', { params }),
+  getRun: (id) => api.get(`/training/runs/${id}/`),
+  deleteRun: (id) => api.delete(`/training/runs/${id}/`),
+  stopRun: (id) => api.post(`/training/runs/${id}/stop/`),
+  // body: {} = same run again, { resume: true } = continue, { same_data: true } = same snapshot.
+  retryRun: (id, body = {}) => api.post(`/training/runs/${id}/retry/`, body),
+  // Without an offset the server sends the last part of the log.
+  runLogs: (id, offset) =>
+    api.get(`/training/runs/${id}/logs/`, {
+      params: offset === undefined || offset === null ? {} : { offset },
+    }),
+  runFiles: (id) => api.get(`/training/runs/${id}/files/`),
+  downloadRunFile: (id, path) =>
+    api.get(`/training/runs/${id}/files/${path.split('/').map(encodeURIComponent).join('/')}`, {
+      responseType: 'blob',
+    }),
+  compute: () => api.get('/training/compute/'),
+};
+
 // Installers for the desktop and Android apps. Public, works without a login.
 export const downloadsAPI = {
   get: () => api.get('/downloads/'),
