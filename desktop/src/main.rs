@@ -5,6 +5,7 @@
 
 mod api;
 mod app;
+mod keys;
 mod models;
 mod store;
 mod ui;

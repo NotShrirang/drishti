@@ -67,6 +67,9 @@ impl App {
                     if ui.add_enabled(!self.work.loading, egui::Button::new("⟳ Refresh")).clicked() {
                         self.refresh_work();
                     }
+                    if ui.button("Shortcuts").on_hover_text("See the keyboard shortcuts and set your own").clicked() {
+                        self.open_keys_dialog();
+                    }
                     if let Some(s) = &self.session {
                         ui.label(RichText::new(format!("{}  ·  {}", s.user.display_name(), s.user.role.replace('_', " "))).color(MUTED));
                     }

@@ -1,9 +1,10 @@
 //! Annotate screen. Same layout as the PyQt Drishti window:
 //! canvas on the left, a 350 px panel on the right, status bar with progress at the bottom.
 
-use eframe::egui::{self, Color32, Key, Modifiers, RichText};
+use eframe::egui::{self, Color32, Key, RichText};
 
 use super::canvas::{CanvasEvent, CanvasInput};
+use crate::keys::{Action, KeyMap};
 use super::class_popup::{ClassPopup, PopupResult, PopupTarget};
 use super::*;
 use crate::app::{parse_color, App};
@@ -11,37 +12,42 @@ use crate::models::*;
 
 impl App {
     fn handle_annotate_keys(&mut self, ctx: &egui::Context) {
-        if self.ann.popup.is_some() || self.ann.confirm_clear || self.ann.flag_dialog.is_some() || self.relogin.is_some() || ctx.wants_keyboard_input() {
+        if self.ann.popup.is_some()
+            || self.ann.confirm_clear
+            || self.ann.flag_dialog.is_some()
+            || self.relogin.is_some()
+            || self.keys_dialog.is_some()
+            || ctx.wants_keyboard_input()
+        {
             return;
         }
+        // The keys below are the user's own (see keys.rs). The defaults are named here.
         // Admins: Ctrl+E = Verify & Next, like the webapp.
-        if self.is_admin() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::E)) && !self.ann.canvas.is_busy() {
+        if self.is_admin() && ctx.input_mut(|i| self.keys.pressed(i, Action::VerifyNext)) && !self.ann.canvas.is_busy() {
             self.verify_and_next(ctx);
             return;
         }
         // Admins: Ctrl+K = Skip & Next.
-        if self.is_admin() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) && !self.ann.canvas.is_busy() {
+        if self.is_admin() && ctx.input_mut(|i| self.keys.pressed(i, Action::SkipNext)) && !self.ann.canvas.is_busy() {
             self.skip_and_next(ctx);
             return;
         }
         // Classification: a number key picks the class and opens the next image. There are
         // no boxes, so the box keys (copy, paste, undo, delete box, save) do nothing here.
         if self.is_classification() {
-            let mut digit = None;
-            let (next, prev, clear) = ctx.input_mut(|i| {
-                for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9].into_iter().enumerate() {
-                    if i.consume_key(Modifiers::NONE, k) {
-                        digit = Some(n);
-                    }
-                }
-                if i.consume_key(Modifiers::COMMAND, Key::Num0) {
-                    self.ann.canvas.reset_zoom();
-                }
-                let next = i.consume_key(Modifiers::NONE, Key::D) || i.consume_key(Modifiers::NONE, Key::ArrowRight);
-                let prev = i.consume_key(Modifiers::NONE, Key::A) || i.consume_key(Modifiers::NONE, Key::ArrowLeft);
-                let clear = i.consume_key(Modifiers::NONE, Key::Num0) || i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace);
-                (next, prev, clear)
+            let keys = &self.keys;
+            let (digit, zoom, next, prev, clear) = ctx.input_mut(|i| {
+                (
+                    keys.class_pressed(i),
+                    keys.pressed(i, Action::ResetZoom),
+                    keys.pressed(i, Action::Next),
+                    keys.pressed(i, Action::Prev),
+                    keys.pressed(i, Action::ClearClass),
+                )
             });
+            if zoom {
+                self.ann.canvas.reset_zoom();
+            }
             if let Some(d) = digit {
                 self.classify(ctx, Some(d));
             } else if clear {
@@ -73,27 +79,25 @@ impl App {
             self.paste_boxes(ctx);
         }
 
-        let mut digit = None;
-        let (next, prev, save, del, hide, show, undo, redo, esc) = ctx.input_mut(|i| {
-            for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9].into_iter().enumerate() {
-                if i.consume_key(Modifiers::NONE, k) {
-                    digit = Some(n);
-                }
-            }
-            let next = i.consume_key(Modifiers::NONE, Key::D) || i.consume_key(Modifiers::NONE, Key::ArrowRight);
-            let prev = i.consume_key(Modifiers::NONE, Key::A) || i.consume_key(Modifiers::NONE, Key::ArrowLeft);
-            let save = i.consume_key(Modifiers::COMMAND, Key::S);
-            let del = i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace);
-            let hide = i.consume_key(Modifiers::COMMAND, Key::H);
-            let show = i.consume_key(Modifiers::COMMAND, Key::A);
-            let redo = i.consume_key(Modifiers::COMMAND, Key::Y) || i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-            let undo = i.consume_key(Modifiers::COMMAND, Key::Z);
-            let esc = i.consume_key(Modifiers::NONE, Key::Escape);
-            if i.consume_key(Modifiers::COMMAND, Key::Num0) {
-                self.ann.canvas.reset_zoom();
-            }
-            (next, prev, save, del, hide, show, undo, redo, esc)
+        let keys = &self.keys;
+        let (digit, zoom, next, prev, save, del, hide, show, undo, redo, esc) = ctx.input_mut(|i| {
+            (
+                keys.class_pressed(i),
+                keys.pressed(i, Action::ResetZoom),
+                keys.pressed(i, Action::Next),
+                keys.pressed(i, Action::Prev),
+                keys.pressed(i, Action::Save),
+                keys.pressed(i, Action::Delete),
+                keys.pressed(i, Action::ToggleBoxes),
+                keys.pressed(i, Action::ShowBoxes),
+                keys.pressed(i, Action::Undo),
+                keys.pressed(i, Action::Redo),
+                keys.pressed(i, Action::Deselect),
+            )
         });
+        if zoom {
+            self.ann.canvas.reset_zoom();
+        }
 
         if let Some(d) = digit {
             if let Some(c) = self.classes().get(d).cloned() {
@@ -110,7 +114,8 @@ impl App {
         if hide {
             // Webapp behaviour: Ctrl+H toggles.
             self.ann.boxes_visible = !self.ann.boxes_visible;
-            self.status(ctx, if self.ann.boxes_visible { "Boxes shown" } else { "All boxes hidden (Ctrl+A to show)" });
+            let msg = if self.ann.boxes_visible { "Boxes shown".to_string() } else { format!("All boxes hidden ({} to show)", self.keys.label(Action::ShowBoxes)) };
+            self.status(ctx, msg);
         }
         if show {
             self.ann.boxes_visible = true;
@@ -388,7 +393,7 @@ impl App {
                 // Classification has no boxes: picking a class saves it, so there is no Save button.
                 let classification = self.is_classification();
                 if !classification {
-                    if full_button(ui, "Save (Ctrl+S)", self.ann.detail.is_some()).clicked() {
+                    if full_button(ui, format!("Save ({})", self.keys.label(Action::Save)), self.ann.detail.is_some()).clicked() {
                         self.manual_save(ctx);
                     }
                     let mut auto = self.cfg.auto_save;
@@ -408,13 +413,17 @@ impl App {
                     self.cfg.keep_aspect = keep;
                     self.cfg.save();
                 }
+                if ui.small_button("Keyboard shortcuts…").on_hover_text("See the keys and set your own").clicked() {
+                    self.open_keys_dialog();
+                }
 
                 ui.add_space(4.0);
+                let (prev_key, next_key) = (self.keys.label(Action::Prev), self.keys.label(Action::Next));
                 ui.columns(2, |c| {
-                    if c[0].add_sized([c[0].available_width(), 28.0], egui::Button::new("Previous (A)")).clicked() {
+                    if c[0].add_sized([c[0].available_width(), 28.0], egui::Button::new(format!("Previous ({prev_key})"))).clicked() {
                         self.prev_image(ctx);
                     }
-                    if c[1].add_sized([c[1].available_width(), 28.0], egui::Button::new("Next (D)")).clicked() {
+                    if c[1].add_sized([c[1].available_width(), 28.0], egui::Button::new(format!("Next ({next_key})"))).clicked() {
                         self.next_image(ctx);
                     }
                 });
@@ -462,7 +471,7 @@ impl App {
                                 self.ann.flag_dialog = Some(String::new());
                             }
                         });
-                        if full_button(ui, RichText::new("✔ Verify & Next (Ctrl+E)").color(EMERALD), ok).on_hover_text("Verify, then open the next annotated image that is not verified yet").clicked() {
+                        if full_button(ui, RichText::new(format!("✔ Verify & Next ({})", self.keys.label(Action::VerifyNext))).color(EMERALD), ok).on_hover_text("Verify, then open the next annotated image that is not verified yet").clicked() {
                             self.verify_and_next(ctx);
                         }
                         if skipped {
@@ -470,7 +479,7 @@ impl App {
                             if full_button(ui, RichText::new("↩ Unskip"), ok).on_hover_text("Put this image back into the work lists").clicked() {
                                 self.unskip(ctx);
                             }
-                        } else if full_button(ui, RichText::new("⏭ Skip & Next (Ctrl+K)").color(BLUE_INFO), ok)
+                        } else if full_button(ui, RichText::new(format!("⏭ Skip & Next ({})", self.keys.label(Action::SkipNext))).color(BLUE_INFO), ok)
                             .on_hover_text("Nothing to annotate in this image. It leaves the work lists of the annotators and the reviewers. You can still find it with the Status filter \"Skipped\".")
                             .clicked()
                         {
@@ -555,7 +564,7 @@ impl App {
                 if let Some(a) = self.ann.canvas.selected.and_then(|i| self.ann.boxes.get(i)).filter(|a| a.has_quality_issue()) {
                     ui.label(RichText::new(format!("⚠ {}", qa_hint(&a.quality_status))).color(super::review::qa_color(&a.quality_status)).small());
                 }
-                if full_button(ui, "Delete Box (Del)", self.ann.canvas.selected.is_some()).clicked() {
+                if full_button(ui, format!("Delete Box ({})", self.keys.label(Action::Delete)), self.ann.canvas.selected.is_some()).clicked() {
                     self.delete_selected(ctx);
                 }
                 if full_button(ui, "Clear All", !self.ann.boxes.is_empty()).clicked() {
@@ -671,17 +680,26 @@ impl App {
                 ui.label(msg);
                 if (self.ann.canvas.zoom - 1.0).abs() > 0.001 {
                     ui.label(RichText::new(format!("Zoom {:.0}%", self.ann.canvas.zoom * 100.0)).color(MUTED));
-                    if ui.small_button("Fit").on_hover_text("Reset zoom (Ctrl+0)").clicked() {
+                    if ui.small_button("Fit").on_hover_text(format!("Reset zoom ({})", self.keys.label(Action::ResetZoom))).clicked() {
                         self.ann.canvas.reset_zoom();
                     }
                 }
                 let wide = ui.available_width() > 1150.0;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if wide && self.is_classification() {
-                        ui.label(RichText::new("1-9: Set class and go to next | 0: Clear class | A / D: Previous / Next").color(DARK_GREEN).strong().small());
+                        let k = &self.keys;
+                        let class_keys = if (0..9).all(|n| k.combos(Action::Class(n)) == KeyMap::default().combos(Action::Class(n))) { "1-9" } else { "Class keys" };
+                        let hint = format!(
+                            "{class_keys}: Set class and go to next | {}: Clear class | {} / {}: Previous / Next",
+                            k.label(Action::ClearClass),
+                            k.label(Action::Prev),
+                            k.label(Action::Next)
+                        );
+                        ui.label(RichText::new(hint).color(DARK_GREEN).strong().small());
                         ui.separator();
                     } else if wide {
-                        ui.label(RichText::new("DRAG: Draw | DOUBLE-CLICK: Move | CORNER: Resize | RIGHT-CLICK: Edit | Ctrl+Z: Undo | Ctrl+C/V: Copy/Paste").color(DARK_GREEN).strong().small());
+                        let hint = format!("DRAG: Draw | DOUBLE-CLICK: Move | CORNER: Resize | RIGHT-CLICK: Edit | {}: Undo | Ctrl+C/V: Copy/Paste", self.keys.label(Action::Undo));
+                        ui.label(RichText::new(hint).color(DARK_GREEN).strong().small());
                         ui.separator();
                     }
                     let (done, total) = self.list.as_ref().map(|l| (l.completed, l.total)).unwrap_or((0, 0));

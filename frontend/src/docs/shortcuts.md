@@ -2,6 +2,8 @@
 
 Shortcuts for the annotate screen, side by side for the web app and the desktop app. The Android app has no keyboard shortcuts. See [its gestures](/docs/android-annotate#gestures).
 
+The desktop keys below are the defaults. In the desktop app each user can [set their own keys](/docs/desktop-annotate#set-your-own-keys).
+
 ## Keys
 
 | Action | Web app | Desktop app |

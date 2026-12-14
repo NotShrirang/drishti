@@ -71,6 +71,24 @@ Zoom resets when you go to another image.
 
 The keys do nothing while a popup is open or while the cursor is in a text field.
 
+These are the default keys. You can set your own.
+
+### Set your own keys
+
+1. Click **Shortcuts** in the top bar of My Work, or **Keyboard shortcuts…** in the right panel of the annotate screen.
+2. Click **+ Add key** next to an action, then press the key. You can hold `Ctrl`, `Shift` or `Alt` with it. `Esc` cancels.
+3. Click a key to remove it.
+
+Good to know:
+
+- An action can have up to 3 keys.
+- If the key belongs to another action, it moves to the new one. The window tells you which action lost it.
+- The keys are yours. Another person who logs in on the same PC has their own keys.
+- The keys are saved on this PC. On another PC you start with the default keys.
+- `Ctrl+C`, `Ctrl+V` and `Ctrl+X` can't be changed. The class popup always uses `1` to `9`.
+- **Reset to defaults** puts every key back.
+- The buttons and hints in the app show your keys.
+
 ## The right panel
 
 From top to bottom:

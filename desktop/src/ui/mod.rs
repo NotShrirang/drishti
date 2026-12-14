@@ -2,6 +2,7 @@ pub mod annotate;
 pub mod canvas;
 pub mod class_popup;
 pub mod images;
+pub mod keys;
 pub mod login;
 pub mod review;
 pub mod work;

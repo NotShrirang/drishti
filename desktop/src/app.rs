@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32};
 
+use crate::keys::{Action, KeyMap};
 use crate::models::*;
 use crate::store::*;
 use crate::ui::canvas::Canvas;
@@ -232,6 +233,22 @@ pub struct App {
     pub updater: Updater,
     pub update_prompt: UpdatePrompt,
     pub downtime: DowntimeState,
+    /// Keyboard shortcuts of the logged in user.
+    pub keys: KeyMap,
+    /// The "Keyboard shortcuts" window, when it is open.
+    pub keys_dialog: Option<KeysDialog>,
+}
+
+/// State of the "Keyboard shortcuts" window.
+#[derive(Default)]
+pub struct KeysDialog {
+    /// The action that gets the next key the user presses.
+    pub capture: Option<Action>,
+    /// One line about the last change, like "D was taken from Next image".
+    pub note: Option<String>,
+    pub confirm_reset: bool,
+    /// Frames drawn since the window opened. It has its final place after a few.
+    pub frames: u8,
 }
 
 /// What we know about a planned stop of the server. Shown as a bar at the top of every screen.
@@ -309,6 +326,8 @@ impl App {
             updater,
             update_prompt: UpdatePrompt::default(),
             downtime: DowntimeState::default(),
+            keys: KeyMap::default(),
+            keys_dialog: None,
         };
         app.logo = load_logo(&cc.egui_ctx);
         // Saved session: go straight in, like the webapp does with localStorage.
@@ -321,6 +340,7 @@ impl App {
     pub fn start_session(&mut self, s: Session, ctx: &egui::Context) {
         let backend = worker::start(&s, self.tx.clone(), ctx.clone());
         self.work = WorkState { cache_size: backend.store.cache_size(), ..Default::default() };
+        self.keys = backend.store.load_keys();
         self.backend = Some(backend);
         self.session = Some(s);
         self.screen = Screen::Work;
@@ -340,6 +360,9 @@ impl App {
         self.ann = AnnotateState::default();
         self.work = WorkState::default();
         self.downtime = DowntimeState::default();
+        // The next user gets their own keys at login.
+        self.keys = KeyMap::default();
+        self.keys_dialog = None;
         self.login.password.clear();
         self.login.error = None;
         self.screen = Screen::Login;
@@ -1594,6 +1617,8 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
 
+        // Before the screens, so the key the user gives to an action does nothing else.
+        self.capture_key(ctx);
         self.ui_downtime(ctx);
         match self.screen {
             Screen::Login => self.ui_login(ctx),
@@ -1601,6 +1626,7 @@ impl eframe::App for App {
             Screen::Images => self.ui_images(ctx),
             Screen::Annotate => self.ui_annotate(ctx),
         }
+        self.ui_keys_dialog(ctx);
         self.ui_relogin(ctx);
         self.ui_update_popup(ctx);
         self.ui_toast(ctx);

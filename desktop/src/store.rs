@@ -9,6 +9,7 @@
 //!       pages/b<batch>_<query key>_p<page>.json   ("all", or a hash of filters + sort)
 //!       images/<image_id>.json      (image detail with annotations)
 //!       images/<image_id>.img       (raw image file)
+//!       keys.json                   (keyboard shortcuts this user changed)
 //!       outbox.json                 (unsynced changes)
 //!       failed.json                 (changes the server rejected)
 
@@ -202,6 +203,23 @@ impl Store {
     }
     pub fn load_batch(&self, id: i64) -> Option<BatchDetail> {
         read_json(&self.root.join("batches").join(format!("{id}.json")))
+    }
+
+    // ----- keyboard shortcuts of this user -----
+    pub fn load_keys(&self) -> crate::keys::KeyMap {
+        match read_json(&self.root.join("keys.json")) {
+            Some(file) => crate::keys::KeyMap::from_file(&file),
+            None => crate::keys::KeyMap::default(),
+        }
+    }
+    /// Default keys are not kept on disk, so a later version can change a default.
+    pub fn save_keys(&self, keys: &crate::keys::KeyMap) {
+        let path = self.root.join("keys.json");
+        if keys.is_default() {
+            let _ = fs::remove_file(path);
+        } else {
+            write_json(&path, &keys.to_file());
+        }
     }
 
     // ----- where the user stopped -----
