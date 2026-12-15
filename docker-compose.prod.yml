@@ -165,6 +165,8 @@ services:
       # GPU numbers training may use, for example "1,2,3". Leave one out to keep it for
       # auto annotation. "all" uses every GPU.
       - TRAINER_GPUS=${TRAINER_GPUS:-all}
+      # "1" lets runs use the CPU when the machine has no GPU. Only for a test PC.
+      - TRAINER_ALLOW_CPU=${TRAINER_ALLOW_CPU:-}
     # The image loaders of PyTorch pass images through shared memory. Docker's default
     # of 64 MB is too small and makes training crash with "bus error".
     shm_size: "16gb"

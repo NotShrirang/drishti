@@ -630,6 +630,7 @@ def compute(request):
         'gpus': beat.get('gpus', []) if alive else [],
         'allowed_gpus': beat.get('allowed_gpus', []),
         'cpu_only': bool(beat.get('cpu_only')),
+        'no_gpu': alive and bool(beat.get('no_gpu')),
         'running': [run_json(r, groups=groups) for r in active],
         'recent': [run_json(r, groups=groups) for r in recent],
         'queue': [run_json(r, groups=groups) for r in queue],

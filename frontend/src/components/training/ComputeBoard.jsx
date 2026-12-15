@@ -134,6 +134,18 @@ export default function ComputeBoard({ data }) {
           </span>
         </div>
       )}
+      {data.no_gpu && (
+        <div
+          role="alert"
+          className="p-3 bg-amber-50 border border-amber-300 rounded-lg flex items-start gap-2 text-amber-900 text-sm"
+        >
+          <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <span>
+            The trainer cannot see any GPU. Queued runs wait. If this stays for more than a
+            minute, restart the trainer container on the server.
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_20rem] gap-4 items-start">
         <div className={`${CARD} p-4`}>

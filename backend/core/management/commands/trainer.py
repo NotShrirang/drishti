@@ -40,6 +40,8 @@ from core.models import TrainingRun
 MAX_RESTARTS = 3
 # Seconds between "please stop" and a forced kill.
 KILL_AFTER = 20
+# Seconds without any GPU, after the trainer had GPUs, before it restarts itself.
+GPU_LOST_RESTART = 30
 
 
 def log(message):
@@ -58,6 +60,10 @@ class Command(BaseCommand):
         self.stop_sent = {}       # run id -> time of the first stop signal
         self.started_at = timezone.now().isoformat()
         self.free_mb = int(os.environ.get('TRAINER_GPU_FREE_MB', '1500'))
+        # Training on the CPU is far too slow for real data. It is only for a PC with no GPU.
+        self.allow_cpu = os.environ.get('TRAINER_ALLOW_CPU', '') == '1'
+        self.had_gpus = False
+        self.no_gpu_since = None
         self.quit = False
         signal.signal(signal.SIGTERM, self.on_quit)
         signal.signal(signal.SIGINT, self.on_quit)
@@ -113,9 +119,26 @@ class Command(BaseCommand):
     def tick(self):
         gpus = training.read_gpus()
         allowed = self.allowed_gpus(gpus)
+        self.check_gpu_loss(gpus)
         self.watch_children()
         self.write_heartbeat(gpus, allowed)
         self.start_queued(gpus, allowed)
+
+    def check_gpu_loss(self, gpus):
+        """A docker container can lose its GPUs while it runs (after a systemd reload on the
+        host). A restart of the container brings them back, so the trainer exits and docker
+        starts it again. Runs wait in the queue meanwhile."""
+        if gpus:
+            self.had_gpus = True
+            self.no_gpu_since = None
+            return
+        if self.no_gpu_since is None:
+            self.no_gpu_since = time.time()
+            log('No GPU found.' + (' Runs use the CPU.' if self.allow_cpu else ' Queued runs wait.'))
+        lost_for = time.time() - self.no_gpu_since
+        if self.had_gpus and not self.children and lost_for > GPU_LOST_RESTART:
+            log('The GPUs are gone. Stopping, so that the trainer starts again with its GPUs.')
+            self.quit = True
 
     def allowed_gpus(self, gpus):
         found = [g['index'] for g in gpus]
@@ -131,7 +154,8 @@ class Command(BaseCommand):
             'started_at': self.started_at,
             'gpus': gpus,
             'allowed_gpus': allowed,
-            'cpu_only': not gpus,
+            'cpu_only': not gpus and self.allow_cpu,
+            'no_gpu': not gpus and not self.allow_cpu,
             'running': sorted(self.children),
         }
         path = training.heartbeat_path()
@@ -184,7 +208,9 @@ class Command(BaseCommand):
         queue = TrainingRun.objects.filter(status='queued').select_related('job').order_by('-priority', 'queued_at', 'id')
         for run in queue:
             if cpu_only:
-                # No GPU on this machine (a development PC): one run at a time on the CPU.
+                if not self.allow_cpu:
+                    return  # never move a run to the CPU by itself: it would take weeks
+                # A PC with no GPU and TRAINER_ALLOW_CPU=1: one run at a time on the CPU.
                 if self.children:
                     return
                 ids = []
