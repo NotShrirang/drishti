@@ -6,7 +6,6 @@ import { dashboardAPI, imagesAPI } from "../services/api";
 import { apiErrorText } from "../utils/apiError";
 
 const REFRESH_MS = 60000;
-const WORK_HOURS = 8;
 const CARD = "bg-white rounded-xl border border-slate-200";
 const LINK = "font-medium text-blue-700 hover:text-blue-900 hover:underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 
@@ -14,14 +13,17 @@ const LINK = "font-medium text-blue-700 hover:text-blue-900 hover:underline roun
 const STAGES = [
   { key: "unassigned", label: "Not assigned", color: "#cbd5e1" },
   { key: "assigned", label: "Assigned, not started", color: "#64748b" },
-  { key: "in_progress", label: "In progress", color: "#f59e0b" },
+  { key: "in_progress", label: "Opened, not finished", color: "#f59e0b" },
   { key: "review", label: "Waiting for review", color: "#2563eb" },
   { key: "verified", label: "Verified", color: "#10b981" },
   { key: "skipped", label: "Skipped", color: "#a7f3d0" },
 ];
+const BLUES = ["#dbeafe", "#93c5fd", "#3b82f6", "#1d4ed8"];
+const GREENS = ["#d1fae5", "#6ee7b7", "#10b981", "#047857"];
 
-const num = (n) => (n ?? 0).toLocaleString();
-const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+const num = (n) => Math.round(n ?? 0).toLocaleString();
+const plural = (n, one, many) => `${num(n)} ${Math.round(n) === 1 ? one : many}`;
+const names = (list) => (list.length <= 2 ? list.join(" and ") : `${list.slice(0, 2).join(", ")} and ${list.length - 2} more`);
 
 function ago(iso, now) {
   if (!iso) return "";
@@ -37,8 +39,18 @@ function ago(iso, now) {
 function waited(iso, now) {
   const hours = (now - new Date(iso).getTime()) / 3600000;
   if (hours < 1) return "less than an hour";
-  if (hours < 48) return `${Math.round(hours)} ${Math.round(hours) === 1 ? "hour" : "hours"}`;
+  if (hours < 48) return plural(hours, "hour", "hours");
   return `${Math.round(hours / 24)} days`;
+}
+
+// "3 days", "half a day": how long the images left last at this person's usual speed.
+function workLeft(left, perDay) {
+  if (!perDay) return "";
+  const days = left / perDay;
+  if (left === 0) return "none";
+  if (days < 0.75) return "under a day";
+  if (days < 1.5) return "1 day";
+  return `${Math.round(days)} days`;
 }
 
 const hourLabel = (h) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? " am" : " pm"}`;
@@ -57,33 +69,47 @@ function hourRange(hourMaps, nowHour) {
 }
 
 // A darker cell means more images in that hour. The steps are relative to the best hour.
-function cellStyle(n, max) {
+function cellStyle(n, max, scale) {
   if (!n) return { background: "#f1f5f9", color: "transparent" };
-  const part = n / Math.max(max, 1);
-  if (part > 0.75) return { background: "#1d4ed8", color: "#fff" };
-  if (part > 0.5) return { background: "#3b82f6", color: "#fff" };
-  if (part > 0.25) return { background: "#93c5fd", color: "#1e3a8a" };
-  return { background: "#dbeafe", color: "#1e3a8a" };
+  const step = Math.min(3, Math.floor((n / Math.max(max, 1)) * 4 - 0.001));
+  return { background: scale[step], color: step >= 2 ? "#fff" : "#0f172a" };
 }
 
-function HourCells({ hours, range, max, nowHour, label }) {
+function HourCells({ hours, range, max, nowHour, label, scale = BLUES, verb = "finished" }) {
   return range.map((h) => {
     const n = hours[h] || 0;
     const future = h > nowHour;
     return (
       <td key={h} className="p-0.5">
         <div
-          title={`${label}, ${hourLabel(h)}: ${plural(n, "image", "images")}`}
-          className={`h-7 min-w-[2rem] rounded text-[11px] leading-7 text-center tabular-nums ${
-            future ? "border border-dashed border-slate-200" : ""
+          title={`${label} ${verb} ${plural(n, "image", "images")} from ${hourLabel(h)}`}
+          className={`h-8 min-w-[2.25rem] rounded text-xs leading-8 text-center tabular-nums ${
+            future ? "border border-dashed border-slate-200" : h === nowHour ? "ring-1 ring-inset ring-slate-300" : ""
           }`}
-          style={future ? undefined : cellStyle(n, max)}
+          style={future ? undefined : cellStyle(n, max, scale)}
         >
           {n > 0 ? n : ""}
         </div>
       </td>
     );
   });
+}
+
+// Today against what this person has usually done by this time of day.
+function Pace({ today, usual, perDay }) {
+  if (!usual) return <span className="text-xs text-slate-400">No usual pace yet</span>;
+  const part = today / usual;
+  const low = part < 0.6;
+  const text = part >= 1 ? `+${Math.round((part - 1) * 100)}%` : `-${Math.round((1 - part) * 100)}%`;
+  return (
+    <div className="flex items-center gap-2" title={`Usually ${num(usual)} by this time, and ${num(perDay)} in a full day`}>
+      <div className="relative h-2 w-24 rounded-full bg-slate-100">
+        <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${Math.min(part / 1.5, 1) * 100}%`, background: low ? "#f59e0b" : "#2563eb" }} />
+        <div className="absolute -inset-y-0.5 w-px bg-slate-700" style={{ left: `${(1 / 1.5) * 100}%` }} />
+      </div>
+      <span className={`text-xs tabular-nums w-10 ${low ? "text-amber-700 font-semibold" : "text-slate-600"}`}>{text}</span>
+    </div>
+  );
 }
 
 function StageBar({ row, className = "h-3" }) {
@@ -106,7 +132,7 @@ function DayBars({ days, annotated, verified }) {
   const max = Math.max(1, ...annotated, ...(verified || []));
   return (
     <div>
-      <div className="flex items-end gap-1.5 h-32">
+      <div className="flex items-end gap-1.5 h-36">
         {days.map((day, i) => {
           const date = new Date(`${day}T00:00:00`);
           const title = `${date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}: ${num(annotated[i])} annotated${
@@ -114,9 +140,9 @@ function DayBars({ days, annotated, verified }) {
           }`;
           return (
             <div key={day} title={title} className="flex-1 h-full flex items-end justify-center gap-px">
-              <div className="w-1/2 max-w-[14px] rounded-t bg-blue-600" style={{ height: `${(annotated[i] / max) * 100}%`, minHeight: annotated[i] ? 2 : 0 }} />
+              <div className="w-1/2 max-w-[18px] rounded-t bg-blue-600" style={{ height: `${(annotated[i] / max) * 100}%`, minHeight: annotated[i] ? 2 : 0 }} />
               {verified && (
-                <div className="w-1/2 max-w-[14px] rounded-t bg-emerald-500" style={{ height: `${(verified[i] / max) * 100}%`, minHeight: verified[i] ? 2 : 0 }} />
+                <div className="w-1/2 max-w-[18px] rounded-t bg-emerald-500" style={{ height: `${(verified[i] / max) * 100}%`, minHeight: verified[i] ? 2 : 0 }} />
               )}
             </div>
           );
@@ -137,79 +163,115 @@ function DayBars({ days, annotated, verified }) {
   );
 }
 
-// What the lead should act on, most urgent first. Built from the same numbers as the page.
+// What the lead should decide today, most urgent first. Every item says what is wrong,
+// gives the numbers, and links to the place to fix it.
 function attentionItems(data, now) {
   const items = [];
-  const projects = data.projects || [];
-  const batches = projects.flatMap((p) => p.batches);
+  const people = data.annotators || [];
+  const batches = (data.projects || []).flatMap((p) => p.batches);
+  const today = data.annotated_per_day[data.annotated_per_day.length - 1];
+  const verifiedToday = data.verified_per_day[data.verified_per_day.length - 1];
+  const unassigned = batches.reduce((sum, b) => sum + b.unassigned, 0);
   const mostUnassigned = [...batches].sort((a, b) => b.unassigned - a.unassigned)[0];
-  const assignLink = mostUnassigned?.unassigned
+  const assignLink = unassigned
     ? { to: `/batches/${mostUnassigned.id}?assignment=unassigned`, label: `Assign from ${mostUnassigned.name}` }
-    : { to: "/projects", label: "Open projects" };
+    : { to: "/projects", label: "Add a batch" };
 
   (data.failed_batches || []).forEach((b) =>
-    items.push({ level: "bad", text: `The import of batch "${b.name}" failed.`, to: `/batches/${b.id}`, label: "Open the batch" }),
+    items.push({ level: "bad", title: `The import of "${b.name}" failed`, text: "Its images are not available to the team.", to: `/batches/${b.id}`, label: "Open the batch" }),
   );
   (data.training || [])
     .filter((r) => r.status === "failed")
     .forEach((r) =>
-      items.push({ level: "bad", text: `Training run ${r.number} of "${r.job}" failed.`, to: `/training/runs/${r.id}`, label: "See why" }),
+      items.push({ level: "bad", title: `Training run ${r.number} failed`, text: `Job "${r.job}". It was not started again.`, to: `/training/runs/${r.id}`, label: "See why" }),
     );
 
-  (data.annotators || []).forEach((a) => {
-    const left = a.not_started + a.in_progress;
-    const pace = a.per_day || a.today;
-    if (!pace) return;
-    if (left === 0) {
-      items.push({ level: "warn", text: `${a.name} has no images left to annotate.`, ...assignLink });
-    } else if (left < pace / 2) {
-      const hours = Math.max(1, Math.round(left / (pace / WORK_HOURS)));
+  // People with too little work, soonest first.
+  people
+    .filter((a) => a.per_day > 0 && (a.not_started + a.in_progress) / a.per_day < 2)
+    .sort((a, b) => a.not_started + a.in_progress - (b.not_started + b.in_progress))
+    .forEach((a) => {
+      const left = a.not_started + a.in_progress;
+      const when = left === 0 ? "has no images left" : left / a.per_day < 1 ? "runs out of images today" : "runs out of images tomorrow";
       items.push({
         level: "warn",
-        text: `${a.name} has ${plural(left, "image", "images")} left. That is about ${plural(hours, "hour", "hours")} of work.`,
+        title: `${a.name} ${when}`,
+        text: `${plural(left, "image", "images")} left, at about ${num(a.per_day)} a day.${unassigned ? "" : " No image is unassigned, so move some from another person or add a batch."}`,
         ...assignLink,
       });
-    }
-  });
+    });
 
+  // Review against annotation.
   const waiting = batches.filter((b) => b.review > 0);
   if (waiting.length) {
     const total = waiting.reduce((sum, b) => sum + b.review, 0);
     const oldest = [...waiting].filter((b) => b.review_oldest).sort((a, b) => new Date(a.review_oldest) - new Date(b.review_oldest))[0];
-    const old = oldest && now - new Date(oldest.review_oldest).getTime() > 24 * 3600000;
     const target = oldest || waiting[0];
+    const age = oldest ? now - new Date(oldest.review_oldest).getTime() : 0;
+    const pace = data.verified_usual_day || 0;
+    const behind = age > 24 * 3600000 || today > verifiedToday * 1.5 || (pace > 0 && total > pace);
+    const parts = [`${num(today)} annotated and ${num(verifiedToday)} verified today.`];
+    if (oldest) parts.push(`The oldest image has waited ${waited(oldest.review_oldest, now)}.`);
+    if (pace > 0) parts.push(`At the usual ${num(pace)} a day, the queue takes about ${workLeft(total, pace)} to clear.`);
     items.push({
-      level: old ? "warn" : "info",
-      text: `${plural(total, "image waits", "images wait")} for review in ${plural(waiting.length, "batch", "batches")}.${
-        oldest ? ` The oldest has waited ${waited(oldest.review_oldest, now)}.` : ""
-      }`,
+      level: behind ? "warn" : "info",
+      title: behind ? `Review is falling behind: ${plural(total, "image waits", "images wait")}` : `${plural(total, "image waits", "images wait")} for review`,
+      text: parts.join(" "),
       to: `/batches/${target.id}?status=annotated`,
       label: `Review ${target.name}`,
     });
   }
-  if (data.flagged > 0) {
-    items.push({ level: "warn", text: `${plural(data.flagged, "flagged image is", "flagged images are")} not fixed yet.`, to: "/analytics", label: "See who has them" });
+
+  // People far below their own usual pace.
+  const idle = people.filter((a) => a.today === 0 && a.usual_by_now >= 40 && a.not_started + a.in_progress > 0);
+  if (idle.length) {
+    items.push({
+      level: "warn",
+      title: `${names(idle.map((a) => a.name))} ${idle.length === 1 ? "has" : "have"} not finished an image today`,
+      text: idle.map((a) => `${a.name} has usually done ${num(a.usual_by_now)} by now.`).join(" ") + " Work done offline shows up when the app syncs.",
+      to: "/users",
+      label: "Open users",
+    });
   }
-  const unassigned = batches.reduce((sum, b) => sum + b.unassigned, 0);
+  const slow = people.filter((a) => a.today > 0 && a.usual_by_now >= 40 && a.today < a.usual_by_now * 0.6);
+  if (slow.length) {
+    items.push({
+      level: "warn",
+      title: `${names(slow.map((a) => a.name))} ${slow.length === 1 ? "is" : "are"} well below the usual pace`,
+      text: slow.map((a) => `${a.name}: ${num(a.today)} so far, usually ${num(a.usual_by_now)} by now.`).join(" "),
+      to: "/analytics",
+      label: "Open analytics",
+    });
+  }
+
+  const flagged = people.filter((a) => a.flagged > 0).sort((a, b) => b.flagged - a.flagged);
+  if (data.flagged > 0) {
+    items.push({
+      level: "warn",
+      title: `${plural(data.flagged, "flagged image is", "flagged images are")} not fixed yet`,
+      text: flagged.length ? `With ${flagged.map((a) => `${a.name} (${a.flagged})`).join(", ")}.` : "They are not assigned to anyone.",
+      to: "/analytics",
+      label: "Open analytics",
+    });
+  }
+
+  const opened = people.filter((a) => a.in_progress > 0).sort((a, b) => b.in_progress - a.in_progress);
+  const openedTotal = opened.reduce((sum, a) => sum + a.in_progress, 0);
+  if (openedTotal > Math.max(200, today)) {
+    items.push({
+      level: "info",
+      title: `${num(openedTotal)} images were opened and not finished`,
+      text: `Most are with ${opened.slice(0, 3).map((a) => `${a.name} (${num(a.in_progress)})`).join(", ")}. An image counts as done only when the annotator finishes it.`,
+      to: `/batches/${[...batches].sort((a, b) => b.in_progress - a.in_progress)[0].id}?status=being_annotated`,
+      label: "See these images",
+    });
+  }
   if (unassigned > 0) {
-    items.push({ level: "info", text: `${plural(unassigned, "image is", "images are")} not assigned to anyone.`, ...assignLink });
+    items.push({ level: "info", title: `${plural(unassigned, "image is", "images are")} not assigned to anyone`, text: `Most are in ${mostUnassigned.name}.`, ...assignLink });
   }
   (data.busy_batches || []).forEach((b) =>
-    items.push({ level: "info", text: `Batch "${b.name}" is being imported (${b.status.replace(/_/g, " ")}).`, to: `/batches/${b.id}`, label: "Open the batch" }),
+    items.push({ level: "info", title: `"${b.name}" is being imported`, text: `Step: ${b.status.replace(/_/g, " ")}.`, to: `/batches/${b.id}`, label: "Open the batch" }),
   );
-  (data.training || [])
-    .filter((r) => r.status !== "failed")
-    .forEach((r) =>
-      items.push({
-        level: "info",
-        text:
-          r.status === "queued"
-            ? `Training run ${r.number} of "${r.job}" waits for a GPU.`
-            : `Training run ${r.number} of "${r.job}" is at epoch ${r.epoch} of ${r.epochs}.`,
-        to: `/training/runs/${r.id}`,
-        label: "Open the run",
-      }),
-    );
   return items;
 }
 
@@ -217,19 +279,19 @@ const LEVEL_COLOR = { bad: "#dc2626", warn: "#f59e0b", info: "#94a3b8" };
 
 function Attention({ items }) {
   return (
-    <section className={`${CARD} mb-5`} aria-labelledby="attention-title">
+    <section className={CARD} aria-labelledby="attention-title">
       <h2 id="attention-title" className="px-5 pt-4 pb-2 font-semibold text-slate-800">
-        Needs attention
+        Needs a decision
       </h2>
       {items.length === 0 ? (
-        <p className="px-5 pb-4 text-sm text-slate-600">Nothing needs you right now.</p>
+        <p className="px-5 pb-4 text-sm text-slate-600">Nothing needs you right now. Everyone has work and the review queue is under control.</p>
       ) : (
-        <ul className="divide-y divide-slate-100">
+        <ul className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-1">
           {items.map((item, i) => (
-            <li key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2.5 text-sm">
-              <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: LEVEL_COLOR[item.level] }} aria-hidden="true" />
-              <span className="flex-1 min-w-[14rem] text-slate-800">{item.text}</span>
-              <Link to={item.to} className={LINK}>
+            <li key={i} className="px-5 py-3 text-sm border-l-4 border-t border-t-slate-100" style={{ borderLeftColor: LEVEL_COLOR[item.level] }}>
+              <p className="font-semibold text-slate-900">{item.title}</p>
+              <p className="mt-0.5 text-slate-600">{item.text}</p>
+              <Link to={item.to} className={`${LINK} inline-block mt-1`}>
                 {item.label}
               </Link>
             </li>
@@ -243,26 +305,28 @@ function Attention({ items }) {
 function Shift({ data, now }) {
   const nowHour = new Date(now).getHours();
   const people = data.annotators || [];
-  const range = hourRange(people.map((p) => p.hours), nowHour);
+  const reviewers = data.reviewers || [];
+  const range = hourRange([...people, ...reviewers].map((p) => p.hours), nowHour);
   const max = Math.max(1, ...people.flatMap((p) => Object.values(p.hours)));
+  const reviewMax = Math.max(1, ...reviewers.flatMap((p) => Object.values(p.hours)));
   const totals = {};
   people.forEach((p) => Object.entries(p.hours).forEach(([h, n]) => (totals[h] = (totals[h] || 0) + n)));
-  const totalMax = Math.max(1, ...Object.values(totals));
+  const TH = "font-medium px-3 py-1 whitespace-nowrap";
 
   return (
-    <section className={`${CARD} mb-5`} aria-labelledby="shift-title">
+    <section className={CARD} aria-labelledby="shift-title">
       <div className="flex flex-wrap items-baseline justify-between gap-2 px-5 pt-4 pb-3">
         <h2 id="shift-title" className="font-semibold text-slate-800">
           Today, hour by hour
         </h2>
-        <p className="text-xs text-slate-500">Each cell is the number of images a person finished in that hour.</p>
+        <p className="text-xs text-slate-500">A cell is the number of images finished in that hour. Darker means more.</p>
       </div>
-      {people.length === 0 ? (
+      {people.length === 0 && reviewers.length === 0 ? (
         <p className="px-5 pb-5 text-sm text-slate-600">
           Nobody has images assigned. <Link to="/projects" className={LINK}>Open a batch</Link> to assign some.
         </p>
       ) : (
-        <div className="overflow-x-auto pb-3">
+        <div className="overflow-x-auto pb-4">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs text-slate-500">
@@ -272,15 +336,19 @@ function Shift({ data, now }) {
                     {hourLabel(h).replace(" ", "")}
                   </th>
                 ))}
-                <th scope="col" className="text-right font-medium px-3 py-1">Today</th>
-                <th scope="col" className="text-right font-medium px-3 py-1" title="The average of the days this person worked in the last week">Usual day</th>
-                <th scope="col" className="text-right font-medium px-3 py-1" title="Assigned images that are not done yet">Left</th>
-                <th scope="col" className="text-left font-medium pl-3 pr-5 py-1">Last image</th>
+                <th scope="col" className={`${TH} text-right`}>Today</th>
+                <th scope="col" className={`${TH} text-left`} title="Today against what this person has usually done by this time of day. The line marks the usual amount.">
+                  Against usual
+                </th>
+                <th scope="col" className={`${TH} text-right`} title="Assigned images that are not done yet">Left</th>
+                <th scope="col" className={`${TH} text-left`} title="How long the images left last at this person's usual speed">Enough for</th>
+                <th scope="col" className="text-left font-medium pl-3 pr-5 py-1 whitespace-nowrap">Last image</th>
               </tr>
             </thead>
             <tbody>
               {people.map((p) => {
                 const left = p.not_started + p.in_progress;
+                const short = p.per_day > 0 && left / p.per_day < 2;
                 return (
                   <tr key={p.id}>
                     <th scope="row" className="text-left font-medium text-slate-800 pl-5 pr-3 whitespace-nowrap">
@@ -293,36 +361,46 @@ function Shift({ data, now }) {
                     </th>
                     <HourCells hours={p.hours} range={range} max={max} nowHour={nowHour} label={p.name} />
                     <td className="text-right px-3 font-semibold tabular-nums text-slate-900">{num(p.today)}</td>
-                    <td className="text-right px-3 tabular-nums text-slate-500">{p.per_day ? num(p.per_day) : ""}</td>
-                    <td className={`text-right px-3 tabular-nums ${left === 0 ? "text-amber-700 font-medium" : "text-slate-700"}`}>{num(left)}</td>
+                    <td className="px-3"><Pace today={p.today} usual={p.usual_by_now} perDay={p.per_day} /></td>
+                    <td className="text-right px-3 tabular-nums text-slate-700" title={`${num(p.not_started)} not started, ${num(p.in_progress)} opened and not finished`}>
+                      {num(left)}
+                    </td>
+                    <td className={`px-3 whitespace-nowrap ${short ? "text-amber-700 font-semibold" : "text-slate-600"}`}>{workLeft(left, p.per_day)}</td>
                     <td className="pl-3 pr-5 text-slate-500 whitespace-nowrap">{p.last ? ago(p.last, now) : "None today"}</td>
                   </tr>
                 );
               })}
-              <tr className="text-slate-600">
-                <th scope="row" className="text-left font-medium pl-5 pr-3 pt-2">Team</th>
-                {range.map((h) => (
-                  <td key={h} className="px-0.5 pt-2 align-bottom">
-                    <div className="h-8 flex items-end justify-center" title={`Team, ${hourLabel(h)}: ${plural(totals[h] || 0, "image", "images")}`}>
-                      <div className="w-4 rounded-t bg-slate-400" style={{ height: `${((totals[h] || 0) / totalMax) * 100}%` }} />
-                    </div>
+              {people.length > 0 && (
+                <tr className="text-slate-700">
+                  <th scope="row" className="text-left font-medium pl-5 pr-3 pt-1">All annotators</th>
+                  {range.map((h) => (
+                    <td key={h} className="px-0.5 pt-1 text-center text-xs font-semibold tabular-nums">
+                      {totals[h] ? num(totals[h]) : ""}
+                    </td>
+                  ))}
+                  <td className="text-right px-3 pt-1 font-semibold tabular-nums text-slate-900">{num(people.reduce((s, p) => s + p.today, 0))}</td>
+                  <td colSpan={4} />
+                </tr>
+              )}
+              {reviewers.length > 0 && (
+                <tr>
+                  <td colSpan={range.length + 6} className="pl-5 pt-4 pb-1 text-xs font-medium text-slate-500">
+                    Reviewers (images verified)
                   </td>
-                ))}
-                <td className="text-right px-3 pt-2 font-semibold tabular-nums text-slate-900">{num(people.reduce((s, p) => s + p.today, 0))}</td>
-                <td colSpan={3} />
-              </tr>
+                </tr>
+              )}
+              {reviewers.map((p) => (
+                <tr key={`r${p.id}`}>
+                  <th scope="row" className="text-left font-medium text-slate-800 pl-5 pr-3 whitespace-nowrap">{p.name}</th>
+                  <HourCells hours={p.hours} range={range} max={reviewMax} nowHour={nowHour} label={p.name} scale={GREENS} verb="verified" />
+                  <td className="text-right px-3 font-semibold tabular-nums text-slate-900">{num(p.today)}</td>
+                  <td colSpan={3} />
+                  <td className="pl-3 pr-5 text-slate-500 whitespace-nowrap">{ago(p.last, now)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
-      )}
-      {(data.reviewers || []).length > 0 && (
-        <p className="px-5 py-3 border-t border-slate-100 text-sm text-slate-600">
-          Review:{" "}
-          {data.reviewers
-            .map((r) => `${r.name} verified ${num(r.today)} today (last ${ago(r.last, now)})`)
-            .join(", ")}
-          .
-        </p>
       )}
     </section>
   );
@@ -348,7 +426,7 @@ function OpenWork({ data }) {
         <>
           <p className="mt-1 text-sm text-slate-600">
             {plural(open, "image is", "images are")} still to annotate.
-            {pace > 0 && open > 0 && ` At the pace of the last week (about ${num(pace)} a day), that takes about ${plural(Math.ceil(open / pace), "working day", "working days")}.`}
+            {pace > 0 && open > 0 && ` The team did about ${num(pace)} a day last week, so that is about ${plural(Math.ceil(open / pace), "working day", "working days")}.`}
           </p>
           <ul className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-xs text-slate-600">
             {used.map((s) => (
@@ -439,14 +517,18 @@ function History({ data, title }) {
 
 function TeamView({ data, now }) {
   return (
-    <>
-      <Attention items={attentionItems(data, now)} />
-      <Shift data={data} now={now} />
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-5 items-start">
-        <OpenWork data={data} />
-        <History data={data} title="Last 14 days" />
+    // Wide screens: the hour grid and the open work on the left, the decisions and the
+    // history on the right. Narrow screens: one column, with the decisions first.
+    <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_26rem] gap-5 items-start">
+      <div className="contents 2xl:flex 2xl:flex-col 2xl:gap-5 2xl:min-w-0">
+        <div className="order-2 min-w-0"><Shift data={data} now={now} /></div>
+        <div className="order-3 min-w-0"><OpenWork data={data} /></div>
       </div>
-    </>
+      <div className="contents 2xl:flex 2xl:flex-col 2xl:gap-5 2xl:min-w-0">
+        <div className="order-1 min-w-0"><Attention items={attentionItems(data, now)} /></div>
+        <div className="order-4 min-w-0"><History data={data} title="Last 14 days, work of the team" /></div>
+      </div>
+    </div>
   );
 }
 
@@ -565,28 +647,39 @@ export default function Dashboard() {
   const today = data ? data.annotated_per_day[data.annotated_per_day.length - 1] : 0;
   const verifiedToday = data?.verified_per_day ? data.verified_per_day[data.verified_per_day.length - 1] : null;
   const team = data?.scope === "team";
+  const runs = (data?.training || []).filter((r) => r.status !== "failed");
 
   let summary = "";
   if (data && team) {
-    const working = (data.annotators || []).filter((a) => a.today > 0).length;
+    const people = data.annotators || [];
+    const working = people.filter((a) => a.today > 0).length;
+    const usual = people.reduce((sum, a) => sum + (a.usual_by_now || 0), 0);
     summary =
       today + verifiedToday === 0
         ? "No image was annotated or verified yet today."
-        : `${num(today)} annotated and ${num(verifiedToday)} verified so far today. ${plural(working, "annotator has", "annotators have")} finished images today, ${
-            data.active_now
-          } in the last 15 minutes.`;
+        : `${num(today)} annotated and ${num(verifiedToday)} verified so far today${
+            usual > 0 ? `. By this time the team has usually annotated about ${num(usual)}` : ""
+          }. ${working} of ${plural(people.length, "annotator", "annotators")} finished images today, ${data.active_now} in the last 15 minutes.`;
   } else if (data) {
     summary = today === 0 ? "You have not finished an image yet today." : `You finished ${plural(today, "image", "images")} and drew ${plural(data.boxes_today, "box", "boxes")} today.`;
   }
 
   return (
-    <div className="p-6 max-w-[1400px]">
+    <div className="p-6">
       <header className="flex flex-wrap items-start justify-between gap-3 mb-5">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900">
             {new Date(now).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
           </h1>
-          <p className="text-slate-600 mt-1 max-w-[70ch]">{summary || (user?.first_name ? `Hello ${user.first_name}.` : "")}</p>
+          <p className="text-slate-600 mt-1 max-w-[90ch]">{summary || (user?.first_name ? `Hello ${user.first_name}.` : "")}</p>
+          {runs.map((r) => (
+            <p key={r.id} className="text-sm text-slate-600 mt-1">
+              <Link to={`/training/runs/${r.id}`} className={LINK}>
+                Training run {r.number} of {r.job}
+              </Link>{" "}
+              {r.status === "queued" ? "waits for a GPU." : `is at epoch ${r.epoch} of ${r.epochs}.`}
+            </p>
+          ))}
         </div>
         <button
           type="button"

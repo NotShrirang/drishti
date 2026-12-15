@@ -24,8 +24,8 @@ The heading is today's date. The sentence below it sums up the day so far. The p
 
 | Part | What it shows |
 |---|---|
-| **Needs attention** | Things to act on, each with a link: annotators who run out of work, images that wait for review, flagged images, images nobody is assigned to, failed imports, and training runs. |
-| **Today, hour by hour** | One row per annotator and one cell per hour. The number in a cell is the images that person finished in that hour. A darker cell means more images. |
+| **Needs a decision** | Things to act on, each with the numbers and a link. See the list below. |
+| **Today, hour by hour** | One row per annotator and one cell per hour. The number in a cell is the images that person finished in that hour. A darker cell means more images. Reviewers have their own rows in green, for the images they verified. |
 | **Open work** | One bar per project and per batch that still has work. The colours show where the images are: not assigned, assigned, in progress, waiting for review, verified, skipped. |
 | **Last 14 days** | Images annotated and verified per day. |
 
@@ -34,12 +34,25 @@ The columns next to the hours:
 | Column | Meaning |
 |---|---|
 | **Today** | Images finished today. |
-| **Usual day** | The average of the days this person worked in the last week. |
+| **Against usual** | Today compared with what this person has usually done by this time of day. The line in the bar marks the usual amount. "Usual" is the average of the days the person worked in the last week. |
 | **Left** | Assigned images that are not done yet. |
+| **Enough for** | How long the images left last at this person's usual speed. |
 | **Last image** | How long ago this person finished an image. |
 
-- A dot in **Needs attention** is red for a failure, amber for something to act on soon, and grey for information.
-- An annotator is listed there when the images left are less than half of a usual day.
+What **Needs a decision** can list:
+
+| Item | When it shows |
+|---|---|
+| An annotator runs out of images | The images left are enough for less than 2 days. |
+| Review is falling behind | Images wait for more than a day, or far more were annotated than verified today, or the queue is longer than a usual day of review. |
+| Someone has not finished an image today, or is well below the usual pace | Today is under 60% of what the person has usually done by this time. |
+| Flagged images are not fixed | With the names of the people who have them. |
+| Images were opened and not finished | There are more of them than images finished today. |
+| Images are not assigned to anyone | Always, when there are some. |
+| An import or a training run failed | A failed run leaves the list when the job is started again. |
+
+- The line on the left of an item is red for a failure, amber for something to act on, and grey for information.
+- The numbers count the work of people only. Imported data that arrives as annotated or verified is not counted as work of a day.
 - The desktop app can work offline. Images done offline show up when the app syncs, so **Last image** can look old for a person who is working.
 - Projects where every image is verified are not listed under **Open work**. The line at the bottom counts them.
 

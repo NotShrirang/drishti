@@ -66,8 +66,10 @@ def dashboard(request):
 
     if getattr(user, 'role', None) in ADMIN_ROLES:
         out['scope'] = 'team'
-        out['annotated_per_day'] = _per_day(images, 'annotated_at', tz, first_day, DAYS)
-        out['verified_per_day'] = _per_day(images, 'verified_at', tz, first_day, DAYS)
+        # Only the work of people. Imported data arrives as annotated or verified with no
+        # person on it, and would show as a day with 80,000 images.
+        out['annotated_per_day'] = _per_day(images.filter(annotated_by__isnull=False), 'annotated_at', tz, first_day, DAYS)
+        out['verified_per_day'] = _per_day(images.filter(verified_by__isnull=False), 'verified_at', tz, first_day, DAYS)
         # Boxes people drew. Boxes from the model have no created_by.
         out['boxes_today'] = Annotation.objects.filter(created_at__gte=today_start, created_by__isnull=False).count()
 
@@ -157,14 +159,22 @@ def _team_detail(user, tz, now, today_start, first_day):
     # ---- people
     hours = _hours_today(all_images, tz, today_start)
     week_start = today_start - dt.timedelta(days=7)
-    per_day = (
+    per_hour = (
         all_images.filter(annotated_at__gte=week_start, annotated_at__lt=today_start, annotated_by__isnull=False)
-        .annotate(day=TruncDate('annotated_at', tzinfo=tz))
-        .values('annotated_by', 'day').annotate(n=Count('id'))
+        .annotate(day=TruncDate('annotated_at', tzinfo=tz), hour=ExtractHour('annotated_at', tzinfo=tz))
+        .values('annotated_by', 'day', 'hour').annotate(n=Count('id'))
     )
+    # Per person and day of last week: the images of the whole day, and the images done
+    # before the time of day it is now. The second number says how far a person usually is.
+    local_now = now.astimezone(tz)
     week = {}
-    for r in per_day:
-        week.setdefault(r['annotated_by'], []).append(r['n'])
+    for r in per_hour:
+        day = week.setdefault(r['annotated_by'], {}).setdefault(r['day'], [0, 0.0])
+        day[0] += r['n']
+        if r['hour'] < local_now.hour:
+            day[1] += r['n']
+        elif r['hour'] == local_now.hour:
+            day[1] += r['n'] * local_now.minute / 60
     left = {}
     for r in (all_images.filter(assigned_to__isnull=False, status__in=['inferred', 'being_annotated'])
               .values('assigned_to', 'status').annotate(n=Count('id'))):
@@ -173,11 +183,20 @@ def _team_detail(user, tz, now, today_start, first_day):
         r['assigned_to']: r['n'] for r in
         all_images.filter(verification_status='flagged').values('assigned_to').annotate(n=Count('id'))
     }
-    verified = {
-        r['verified_by']: r for r in
-        all_images.filter(verified_at__gte=today_start, verified_by__isnull=False)
-        .values('verified_by').annotate(n=Count('id'), last=Max('verified_at'))
-    }
+    verified = {}
+    for r in (all_images.filter(verified_at__gte=today_start, verified_by__isnull=False)
+              .annotate(hour=ExtractHour('verified_at', tzinfo=tz))
+              .values('verified_by', 'hour').annotate(n=Count('id'), last=Max('verified_at'))):
+        person = verified.setdefault(r['verified_by'], {'n': 0, 'last': r['last'], 'hours': {}})
+        person['n'] += r['n']
+        person['hours'][r['hour']] = r['n']
+        person['last'] = max(person['last'], r['last'])
+    # Images the team verified per day last week, to say how long the review queue takes.
+    review_days = [
+        r['n'] for r in
+        all_images.filter(verified_at__gte=week_start, verified_at__lt=today_start, verified_by__isnull=False)
+        .annotate(day=TruncDate('verified_at', tzinfo=tz)).values('day').annotate(n=Count('id'))
+    ]
 
     ids = (set(hours) | set(left) | set(verified) | set(flagged)) - {None}
     users = {u['id']: u for u in User.objects.filter(id__in=ids).values('id', 'first_name', 'last_name', 'username', 'role')}
@@ -185,7 +204,8 @@ def _team_detail(user, tz, now, today_start, first_day):
     for uid, u in users.items():
         name = _name(u['first_name'], u['last_name'], u['username'])
         if uid in hours or uid in left or uid in flagged:
-            days_worked = week.get(uid, [])
+            days_worked = [d[0] for d in week.get(uid, {}).values()]
+            by_now = [d[1] for d in week.get(uid, {}).values()]
             annotators.append({
                 'id': uid, 'name': name,
                 'hours': hours.get(uid, {}).get('hours', {}),
@@ -196,9 +216,11 @@ def _team_detail(user, tz, now, today_start, first_day):
                 'flagged': flagged.get(uid, 0),
                 # Images on a normal day: the average of the days this person worked last week.
                 'per_day': round(sum(days_worked) / len(days_worked)) if days_worked else 0,
+                'usual_by_now': round(sum(by_now) / len(by_now)) if by_now else 0,
             })
         if uid in verified:
-            reviewers.append({'id': uid, 'name': name, 'today': verified[uid]['n'], 'last': verified[uid]['last']})
+            reviewers.append({'id': uid, 'name': name, 'today': verified[uid]['n'], 'last': verified[uid]['last'],
+                              'hours': verified[uid]['hours']})
     annotators.sort(key=lambda a: (-a['today'], a['name'].lower()))
     reviewers.sort(key=lambda a: -a['today'])
 
@@ -249,6 +271,7 @@ def _team_detail(user, tz, now, today_start, first_day):
     detail = {
         'annotators': annotators,
         'reviewers': reviewers,
+        'verified_usual_day': round(sum(review_days) / len(review_days)) if review_days else 0,
         'projects': open_projects,
         'done': {'projects': len(closed['projects'] - open_ids), 'batches': closed['batches'], 'images': closed['images']},
     }
@@ -263,5 +286,7 @@ def _team_detail(user, tz, now, today_start, first_day):
             {'id': r.id, 'number': r.number, 'job': r.job.name, 'status': r.status,
              'epoch': r.epoch, 'epochs': r.epochs, 'error': (r.error_message or '')[:200]}
             for r in runs
+            # A failed run is old news when the same job was started again after it.
+            if r.status != 'failed' or not TrainingRun.objects.filter(job_id=r.job_id, id__gt=r.id).exists()
         ]
     return detail
