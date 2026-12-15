@@ -197,6 +197,12 @@ export const yoloModelsAPI = {
     api.post(`/yolo-models/${id}/update_class_names/`, { class_names: classNames }),
 };
 
+// Dashboard API. "tz" is this browser's offset from UTC in minutes, so "today" is the user's today.
+export const dashboardAPI = {
+  get: () =>
+    api.get('/dashboard/', { params: { tz: -new Date().getTimezoneOffset(), detail: 'web' } }),
+};
+
 // Analytics API (ML Engineers only)
 export const analyticsAPI = {
   get: (params) => api.get('/analytics/', { params }),

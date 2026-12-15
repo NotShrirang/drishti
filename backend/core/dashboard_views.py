@@ -11,13 +11,13 @@ Annotators get numbers for their own work only.
 """
 import datetime as dt
 
-from django.db.models import Count, Q
-from django.db.models.functions import TruncDate
+from django.db.models import Count, Max, Min, Q
+from django.db.models.functions import ExtractHour, TruncDate
 from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from .models import Annotation, Batch, Image
+from .models import Annotation, Batch, Image, TrainingRun, User
 
 ADMIN_ROLES = {'super_admin', 'ml_engineer', 'data_admin'}
 BUSY = ['pending', 'downloading', 'extracting', 'splitting_frames', 'inferencing', 'processing']
@@ -118,4 +118,150 @@ def dashboard(request):
         out['streak'] = streak
         out['best_day'] = max(days)
 
+    # The web dashboard asks for more. The mobile home screen does not, and stays small.
+    if request.query_params.get('detail') == 'web':
+        if out['scope'] == 'team':
+            out.update(_team_detail(user, tz, now, today_start, first_day))
+        else:
+            out['hours_today'] = _hours_today(images.filter(annotated_by=user), tz, today_start).get(user.id, {}).get('hours', {})
+
     return Response(out)
+
+
+def _hours_today(qs, tz, today_start):
+    """Images done today per person and local hour: {user id: {'hours': {hour: n}, 'last': time}}."""
+    rows = (
+        qs.filter(annotated_at__gte=today_start, annotated_by__isnull=False)
+        .annotate(hour=ExtractHour('annotated_at', tzinfo=tz))
+        .values('annotated_by', 'hour')
+        .annotate(n=Count('id'), last=Max('annotated_at'))
+    )
+    people = {}
+    for r in rows:
+        person = people.setdefault(r['annotated_by'], {'hours': {}, 'last': None})
+        person['hours'][r['hour']] = r['n']
+        if person['last'] is None or r['last'] > person['last']:
+            person['last'] = r['last']
+    return people
+
+
+def _team_detail(user, tz, now, today_start, first_day):
+    """What a lead needs to run the day: who works, who runs out of work, what waits."""
+    live_batches = {
+        b['id']: b for b in Batch.objects.filter(is_deleted=False)
+        .values('id', 'name', 'project_id', 'project__name')
+    }
+    images = Image.objects.filter(is_active=True, batch_id__in=list(live_batches))
+    all_images = Image.objects.filter(is_active=True)  # no join: deleted batches drop out below
+
+    # ---- people
+    hours = _hours_today(all_images, tz, today_start)
+    week_start = today_start - dt.timedelta(days=7)
+    per_day = (
+        all_images.filter(annotated_at__gte=week_start, annotated_at__lt=today_start, annotated_by__isnull=False)
+        .annotate(day=TruncDate('annotated_at', tzinfo=tz))
+        .values('annotated_by', 'day').annotate(n=Count('id'))
+    )
+    week = {}
+    for r in per_day:
+        week.setdefault(r['annotated_by'], []).append(r['n'])
+    left = {}
+    for r in (all_images.filter(assigned_to__isnull=False, status__in=['inferred', 'being_annotated'])
+              .values('assigned_to', 'status').annotate(n=Count('id'))):
+        left.setdefault(r['assigned_to'], {})[r['status']] = r['n']
+    flagged = {
+        r['assigned_to']: r['n'] for r in
+        all_images.filter(verification_status='flagged').values('assigned_to').annotate(n=Count('id'))
+    }
+    verified = {
+        r['verified_by']: r for r in
+        all_images.filter(verified_at__gte=today_start, verified_by__isnull=False)
+        .values('verified_by').annotate(n=Count('id'), last=Max('verified_at'))
+    }
+
+    ids = (set(hours) | set(left) | set(verified) | set(flagged)) - {None}
+    users = {u['id']: u for u in User.objects.filter(id__in=ids).values('id', 'first_name', 'last_name', 'username', 'role')}
+    annotators, reviewers = [], []
+    for uid, u in users.items():
+        name = _name(u['first_name'], u['last_name'], u['username'])
+        if uid in hours or uid in left or uid in flagged:
+            days_worked = week.get(uid, [])
+            annotators.append({
+                'id': uid, 'name': name,
+                'hours': hours.get(uid, {}).get('hours', {}),
+                'today': sum(hours.get(uid, {}).get('hours', {}).values()),
+                'last': hours.get(uid, {}).get('last'),
+                'not_started': left.get(uid, {}).get('inferred', 0),
+                'in_progress': left.get(uid, {}).get('being_annotated', 0),
+                'flagged': flagged.get(uid, 0),
+                # Images on a normal day: the average of the days this person worked last week.
+                'per_day': round(sum(days_worked) / len(days_worked)) if days_worked else 0,
+            })
+        if uid in verified:
+            reviewers.append({'id': uid, 'name': name, 'today': verified[uid]['n'], 'last': verified[uid]['last']})
+    annotators.sort(key=lambda a: (-a['today'], a['name'].lower()))
+    reviewers.sort(key=lambda a: -a['today'])
+
+    # ---- work per project
+    counts = {}
+    for r in all_images.values('batch_id', 'status').annotate(n=Count('batch_id')):
+        if r['batch_id'] in live_batches:
+            counts.setdefault(r['batch_id'], {})[r['status']] = r['n']
+    unassigned = {
+        r['batch_id']: r['n'] for r in
+        all_images.filter(status='inferred', assigned_to__isnull=True).values('batch_id').annotate(n=Count('id'))
+    }
+    oldest = {
+        r['batch_id']: r['oldest'] for r in
+        all_images.filter(status='annotated').values('batch_id').annotate(oldest=Min('annotated_at'))
+    }
+    projects, closed = {}, {'projects': set(), 'batches': 0, 'images': 0}
+    for bid, b in live_batches.items():
+        c = counts.get(bid, {})
+        row = {
+            'id': bid, 'name': b['name'],
+            'unassigned': unassigned.get(bid, 0),
+            'assigned': c.get('inferred', 0) - unassigned.get(bid, 0),
+            'in_progress': c.get('being_annotated', 0),
+            'review': c.get('annotated', 0),
+            'verified': c.get('verified', 0),
+            'skipped': c.get('skipped', 0),
+            'review_oldest': oldest.get(bid),
+        }
+        row['total'] = sum(c.values())
+        if not (row['unassigned'] or row['assigned'] or row['in_progress'] or row['review']):
+            closed['projects'].add(b['project_id'])
+            closed['batches'] += 1
+            closed['images'] += row['total']
+            continue
+        key = b['project_id'] or 0
+        project = projects.setdefault(key, {
+            'id': b['project_id'], 'name': b['project__name'] or 'No project', 'batches': [],
+            'unassigned': 0, 'assigned': 0, 'in_progress': 0, 'review': 0, 'verified': 0, 'skipped': 0, 'total': 0})
+        project['batches'].append(row)
+        for k in ('unassigned', 'assigned', 'in_progress', 'review', 'verified', 'skipped', 'total'):
+            project[k] += row[k]
+    open_projects = sorted(projects.values(), key=lambda p: -(p['unassigned'] + p['assigned'] + p['in_progress'] + p['review']))
+    for p in open_projects:
+        p['batches'].sort(key=lambda b: -(b['unassigned'] + b['assigned'] + b['in_progress'] + b['review']))
+    open_ids = {p['id'] for p in open_projects}
+
+    detail = {
+        'annotators': annotators,
+        'reviewers': reviewers,
+        'projects': open_projects,
+        'done': {'projects': len(closed['projects'] - open_ids), 'batches': closed['batches'], 'images': closed['images']},
+    }
+
+    # ---- training, for the people who can open the Training page
+    if getattr(user, 'role', None) in ('super_admin', 'ml_engineer'):
+        runs = (TrainingRun.objects.filter(
+            Q(status__in=['queued', 'running', 'stopping'])
+            | Q(status='failed', finished_at__gte=now - dt.timedelta(hours=24)))
+            .select_related('job').order_by('-id')[:5])
+        detail['training'] = [
+            {'id': r.id, 'number': r.number, 'job': r.job.name, 'status': r.status,
+             'epoch': r.epoch, 'epochs': r.epochs, 'error': (r.error_message or '')[:200]}
+            for r in runs
+        ]
+    return detail

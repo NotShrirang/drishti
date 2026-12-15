@@ -62,4 +62,4 @@ The review status is separate from the image status.
 
 - **Done** or **Completed** = annotated + verified.
 - **Pending** on batch cards and in My Work = images that are not done yet.
-- **Pending** on the web Dashboard is different. There it means "not verified yet".
+- **Left** on the web Dashboard = assigned images that are not done yet.

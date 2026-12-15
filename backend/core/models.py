@@ -296,6 +296,12 @@ class Image(models.Model):
             models.Index(fields=['status'], name='images_status_idx'),
             # Composite index for active images in batch (used in stats)
             models.Index(fields=['batch', 'is_active', 'status'], name='images_batch_active_status_idx'),
+            # The dashboard counts the work of today and of the last days.
+            models.Index(fields=['annotated_at'], name='images_annotated_at_idx'),
+            models.Index(fields=['verified_at'], name='images_verified_at_idx'),
+            # Only the few flagged images, so counting them does not read the whole table.
+            models.Index(fields=['assigned_to'], name='images_flagged_idx',
+                         condition=models.Q(verification_status='flagged')),
         ]
     
     def __str__(self):
