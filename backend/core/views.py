@@ -2785,47 +2785,49 @@ class BatchViewSet(viewsets.ModelViewSet):
         """Get QA stats breakdown by annotator for this batch"""
         batch = self.get_object()
         
-        # Get all images in this batch that are assigned
-        from django.db.models import Count, Q
-        
-        # Get annotators who have assignments in this batch
-        assigned_images = batch.images.filter(
-            is_active=True,
-            assigned_to__isnull=False
-        ).select_related('assigned_to')
-        
-        # Group by annotator and count QA issues
+        from django.db.models import Count
+
+        # Three grouped queries, whatever the size of the batch. Looping over the images
+        # and their boxes took one query per image (35,000 queries on a large batch).
+        assigned = Image.objects.filter(batch=batch, is_active=True, assigned_to__isnull=False)
+        image_counts = dict(
+            assigned.order_by().values_list('assigned_to').annotate(n=Count('id')))
+        users = User.objects.in_bulk(list(image_counts))
+
+        quality_keys = ('okay', 'blurry', 'pixelated', 'small_object', 'unknown')
         annotator_stats = {}
-        
-        for image in assigned_images:
-            annotator = image.assigned_to
-            if annotator.id not in annotator_stats:
-                annotator_stats[annotator.id] = {
-                    'annotator_id': annotator.id,
-                    'annotator_name': annotator.get_full_name() or annotator.username,
-                    'total_annotations': 0,
-                    'okay': 0,
-                    'blurry': 0,
-                    'pixelated': 0,
-                    'small_object': 0,
-                    'unknown': 0,
-                    'issues': 0,
-                    'images_count': 0
-                }
-            
-            annotator_stats[annotator.id]['images_count'] += 1
-            
-            # Count annotations for this image
-            for annotation in image.annotations.all():
-                annotator_stats[annotator.id]['total_annotations'] += 1
-                status = annotation.quality_status
-                
-                if status in annotator_stats[annotator.id]:
-                    annotator_stats[annotator.id][status] += 1
-                
-                if status in ['blurry', 'pixelated', 'small_object']:
-                    annotator_stats[annotator.id]['issues'] += 1
-        
+        for user_id, images_count in image_counts.items():
+            annotator = users.get(user_id)
+            if annotator is None:
+                continue
+            annotator_stats[user_id] = {
+                'annotator_id': user_id,
+                'annotator_name': annotator.get_full_name() or annotator.username,
+                'total_annotations': 0,
+                'okay': 0,
+                'blurry': 0,
+                'pixelated': 0,
+                'small_object': 0,
+                'unknown': 0,
+                'issues': 0,
+                'images_count': images_count,
+            }
+
+        box_counts = (Annotation.objects
+                      .filter(image__batch=batch, image__is_active=True, image__assigned_to__isnull=False)
+                      .order_by()
+                      .values_list('image__assigned_to', 'quality_status')
+                      .annotate(n=Count('id')))
+        for user_id, status, n in box_counts:
+            stats = annotator_stats.get(user_id)
+            if stats is None:
+                continue
+            stats['total_annotations'] += n
+            if status in quality_keys:
+                stats[status] += n
+            if status in ('blurry', 'pixelated', 'small_object'):
+                stats['issues'] += n
+
         # Calculate error rate for each annotator
         result = []
         for stats in annotator_stats.values():
