@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ChevronRight, Copy, Edit2, Play, Trash2 } from "lucide-react";
 import { trainingAPI } from "../services/api";
 import { apiErrorText } from "../utils/apiError";
+import DataFlow from "../components/training/DataFlow";
 import RunNowDialog from "../components/training/RunNowDialog";
 import {
   BUTTON_DANGER,
@@ -132,6 +133,7 @@ export default function TrainingJob() {
     return value !== undefined && String(value) !== String(spec.default);
   });
   const classChanges = Object.entries(data.class_map || {});
+  const batchRules = Object.entries(data.batch_rules || {});
   const extraText = extraToText(config.extra);
 
   return (
@@ -179,6 +181,8 @@ export default function TrainingJob() {
 
       {!deleting && <ErrorNote className="mb-4">{actionError}</ErrorNote>}
 
+      <DataFlow job={job} options={options} onSaved={setJob} />
+
       <div className="grid grid-cols-1 xl:grid-cols-[22rem_minmax(0,1fr)] gap-5 items-start">
         <div className={`${CARD} p-5`}>
           <h2 className="font-semibold text-slate-800 mb-2">Settings</h2>
@@ -206,6 +210,23 @@ export default function TrainingJob() {
                       {target === null ? `${name} is left out` : `${name} becomes ${target}`}
                     </li>
                   ))}
+                </ul>
+              </Row>
+            )}
+            {batchRules.length > 0 && (
+              <Row label="Batch rules">
+                <ul className="space-y-0.5">
+                  {batchRules.map(([batchId, rule]) => {
+                    const changes = Object.keys(rule.class_map || {}).length;
+                    const parts = [];
+                    if (rule.share < 1) parts.push(`${Math.round(rule.share * 100)}% of its images`);
+                    if (changes) parts.push(`${changes} class ${changes === 1 ? "change" : "changes"}`);
+                    return (
+                      <li key={batchId}>
+                        {batchNames.get(Number(batchId)) || `#${batchId}`}: {parts.join(", ")}
+                      </li>
+                    );
+                  })}
                 </ul>
               </Row>
             )}

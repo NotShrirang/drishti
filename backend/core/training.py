@@ -14,6 +14,9 @@ The "config" of a job or run:
         "class_map": {"car": "vehicle", "truck": "vehicle", "sign": null},
                  # source class name -> name in the model. null drops the class.
                  # A class that is not listed keeps its name.
+        "batch_rules": {"12": {"share": 0.5, "class_map": {"car": "vehicle", "sign": null}}},
+                 # Per batch: "share" is the part of its images to use (0.5 = half, always the
+                 # same half). Its "class_map" wins over the one above for that batch.
         "include_empty": true,           # keep images with no boxes, as background
         "reuse_run": null                # run id: use the data snapshot of that run again
       },
@@ -29,6 +32,7 @@ Files of a run, under settings.TRAINING_DIR/runs/<run id>/:
     train/          what ultralytics writes: weights/best.pt, weights/last.pt, results.csv, plots
 """
 import csv
+import hashlib
 import importlib.util
 import json
 import os
@@ -145,7 +149,7 @@ def default_config():
         'data': {
             'project_ids': [], 'batch_ids': [], 'statuses': ['verified'],
             'split': {'mode': 'ratio', 'val_ratio': 0.1, 'seed': 0},
-            'class_map': {}, 'include_empty': True, 'reuse_run': None,
+            'class_map': {}, 'batch_rules': {}, 'include_empty': True, 'reuse_run': None,
         },
         'model': {'base': 'yolo11m.pt'},
         'params': {p['key']: p['default'] for p in PARAMS},
@@ -241,6 +245,19 @@ def clean_extra(extra):
     return cleaned
 
 
+def _clean_class_map(class_map):
+    class_map = class_map or {}
+    if not isinstance(class_map, dict):
+        raise ConfigError('"class_map" must map class names to new names.')
+    cleaned = {}
+    for source, target in class_map.items():
+        target = None if target is None else str(target).strip()
+        if target == '':
+            raise ConfigError(f'The new name of class "{source}" is empty.')
+        cleaned[str(source)] = target
+    return cleaned
+
+
 def clean_config(config, for_run=False):
     """Check a config and return it in its full, normal shape. Raises ConfigError."""
     if not isinstance(config, dict):
@@ -287,16 +304,30 @@ def clean_config(config, for_run=False):
     else:
         raise ConfigError('The split mode must be "ratio" or "batch".')
 
-    class_map = data_in.get('class_map') or {}
-    if not isinstance(class_map, dict):
-        raise ConfigError('"class_map" must map class names to new names.')
-    cleaned_map = {}
-    for source, target in class_map.items():
-        target = None if target is None else str(target).strip()
-        if target == '':
-            raise ConfigError(f'The new name of class "{source}" is empty.')
-        cleaned_map[str(source)] = target
-    data['class_map'] = cleaned_map
+    data['class_map'] = _clean_class_map(data_in.get('class_map'))
+    rules_in = data_in.get('batch_rules') or {}
+    if not isinstance(rules_in, dict):
+        raise ConfigError('"batch_rules" must map batch ids to their rules.')
+    rules = {}
+    for key, rule in rules_in.items():
+        try:
+            batch_id = int(key)
+        except (TypeError, ValueError):
+            raise ConfigError('"batch_rules" must use batch ids.')
+        if not isinstance(rule, dict):
+            raise ConfigError(f'The rule of batch {batch_id} is not valid.')
+        try:
+            share = float(rule.get('share', 1))
+        except (TypeError, ValueError):
+            raise ConfigError(f'The share of batch {batch_id} must be a number.')
+        if not 0 < share <= 1:
+            raise ConfigError('The share of a batch must be more than 0% and at most 100%. '
+                              'To leave a batch out, remove it from the job.')
+        class_map = _clean_class_map(rule.get('class_map'))
+        # A rule that changes nothing is not stored.
+        if share < 1 or class_map:
+            rules[str(batch_id)] = {'share': round(share, 4), 'class_map': class_map}
+    data['batch_rules'] = rules
     data['include_empty'] = bool(data_in.get('include_empty', True))
 
     model_base = str((config.get('model') or {}).get('base') or '').strip()
@@ -374,18 +405,46 @@ def project_ids_of(data, project_of_batch):
     return sorted(ids)
 
 
-def class_plan(batch_ids, class_map):
+def target_of(data, batch_id, name):
+    """The model class a source class of one batch goes to. None when it is left out.
+
+    The rule of the batch wins, then the class map of the whole job, then the name itself.
+    """
+    rule = (data.get('batch_rules') or {}).get(str(batch_id)) or {}
+    if name in (rule.get('class_map') or {}):
+        return rule['class_map'][name]
+    class_map = data.get('class_map') or {}
+    return class_map[name] if name in class_map else name
+
+
+def share_of(data, batch_id):
+    """The part of a batch's images the job uses, from 0 to 1."""
+    rule = (data.get('batch_rules') or {}).get(str(batch_id)) or {}
+    return float(rule.get('share', 1))
+
+
+def _in_share(data, image_id, share):
+    """True when an image is in the used part of its batch. The same images every time."""
+    if share >= 1:
+        return True
+    seed = (data.get('split') or {}).get('seed', 0)
+    # md5 spreads ids that follow each other evenly, so 50% is close to half of any batch.
+    digest = hashlib.md5(f'share:{seed}:{image_id}'.encode()).digest()
+    return int.from_bytes(digest[:8], 'big') / 2 ** 64 < share
+
+
+def class_plan(batch_ids, data):
     """How the classes of the batches become the classes of the model.
 
-    Classes are joined by name across batches. Returns (names, by_label):
+    Classes are joined by their target name across batches. Returns (names, by_label):
     names is the class list of the model, by_label maps a ClassLabel row id to its index.
-    A class that the map drops is not in by_label.
+    A class that is left out is not in by_label.
     """
     rows = list(ClassLabel.objects.filter(batch_id__in=batch_ids)
-                .order_by('class_id', 'name').values_list('id', 'name'))
+                .order_by('class_id', 'name').values_list('id', 'name', 'batch_id'))
     names, index, by_label = [], {}, {}
-    for label_id, name in rows:
-        target = class_map.get(name, name) if class_map else name
+    for label_id, name, batch_id in rows:
+        target = target_of(data, batch_id, name)
         if target is None:
             continue
         if target not in index:
@@ -398,39 +457,69 @@ def class_plan(batch_ids, class_map):
 def preview_data(data):
     """Counts for the job form: images, and boxes per class, of a data selection."""
     from django.db.models import Count
-    batches = list(selected_batches(data).values('id', 'name', 'project__name'))
+    batches = list(selected_batches(data).order_by('project__name', 'name')
+                   .values('id', 'name', 'project_id', 'project__name'))
     batch_ids = [b['id'] for b in batches]
     images = Image.objects.filter(batch_id__in=batch_ids, is_active=True, status__in=data['statuses'])
-    per_batch = dict(images.values_list('batch_id').annotate(n=Count('id')))
-    total = sum(per_batch.values())
+    per_batch = dict(images.order_by().values_list('batch_id').annotate(n=Count('id')))
+    # With a share below 100% the counts are estimates. The snapshot of a run has the real ones.
+    used = {b: round(n * share_of(data, b)) for b, n in per_batch.items()}
+    total = sum(used.values())
 
     split = data['split']
     if split['mode'] == 'batch':
-        val = sum(n for b, n in per_batch.items() if b in set(split['val_batch_ids']))
+        val = sum(n for b, n in used.items() if b in set(split['val_batch_ids']))
     else:
         val = round(total * split['val_ratio'])
 
     box_rows = (Annotation.objects
                 .filter(image__batch_id__in=batch_ids, image__is_active=True, image__status__in=data['statuses'])
-                .values_list('class_label__name').annotate(n=Count('id')))
-    boxes = {}
-    for name, n in box_rows:
+                .order_by().values_list('image__batch_id', 'class_label__name').annotate(n=Count('id')))
+    boxes, batch_boxes = {}, {}
+    for batch_id, name, n in box_rows:
         boxes[name] = boxes.get(name, 0) + n
+        batch_boxes[(batch_id, name)] = n
     # Every class of the batches is listed, also one with no boxes yet.
-    source_names = []
-    for name in ClassLabel.objects.filter(batch_id__in=batch_ids).order_by('class_id', 'name').values_list('name', flat=True):
+    source_names, batch_classes = [], {}
+    for batch_id, name in (ClassLabel.objects.filter(batch_id__in=batch_ids)
+                           .order_by('class_id', 'name').values_list('batch_id', 'name')):
         if name not in source_names:
             source_names.append(name)
+        if name not in batch_classes.setdefault(batch_id, []):
+            batch_classes[batch_id].append(name)
     class_map = data.get('class_map') or {}
+
+    # The classes of the model, in the order the snapshot gives them.
+    outputs, order = {}, []
+    for name in source_names:
+        for b in batches:
+            if name not in batch_classes.get(b['id'], []):
+                continue
+            target = target_of(data, b['id'], name)
+            if target is None:
+                continue
+            if target not in outputs:
+                outputs[target] = {'name': target, 'boxes': 0, 'sources': 0}
+                order.append(target)
+            outputs[target]['boxes'] += round(batch_boxes.get((b['id'], name), 0) * share_of(data, b['id']))
+            outputs[target]['sources'] += 1
     return {
         'batches': [{'id': b['id'], 'name': b['name'], 'project': b['project__name'],
-                     'images': per_batch.get(b['id'], 0)} for b in batches],
+                     'project_id': b['project_id'],
+                     'images': per_batch.get(b['id'], 0),
+                     'share': share_of(data, b['id']),
+                     'used_images': used.get(b['id'], 0),
+                     'classes': [{'name': name, 'boxes': batch_boxes.get((b['id'], name), 0),
+                                  'target': target_of(data, b['id'], name)}
+                                 for name in batch_classes.get(b['id'], [])]}
+                    for b in batches],
         'images': total,
         'train_images': total - val,
         'val_images': val,
         'classes': [{'name': name, 'boxes': boxes.get(name, 0),
                      'target': class_map.get(name, name) if name in class_map else name}
                     for name in source_names],
+        'outputs': [outputs[name] for name in order],
     }
 
 
@@ -480,10 +569,15 @@ def build_snapshot(run, log=print):
     batch_ids = list(selected_batches(data).values_list('id', flat=True))
     if not batch_ids:
         raise ConfigError('None of the picked projects or batches exist any more.')
-    names, by_label = class_plan(batch_ids, data.get('class_map') or {})
+    names, by_label = class_plan(batch_ids, data)
     if not names:
         raise ConfigError('No class is left after the class changes.')
     log(f'Snapshot of {len(batch_ids)} batches. Classes: {", ".join(names)}')
+    shares = {b: share_of(data, b) for b in batch_ids}
+    for batch_id, share in shares.items():
+        if share < 1:
+            log(f'  Batch {batch_id}: using {share * 100:g}% of its images.')
+    sampled_out = 0
 
     split = data['split']
     val_batches = set(split.get('val_batch_ids') or [])
@@ -536,6 +630,9 @@ def build_snapshot(run, log=print):
 
     chunk, done = [], 0
     for row in images.iterator(chunk_size=5000):
+        if not _in_share(data, row[0], shares.get(row[1], 1)):
+            sampled_out += 1
+            continue
         chunk.append(row)
         if len(chunk) == 5000:
             flush(chunk)
@@ -562,7 +659,7 @@ def build_snapshot(run, log=print):
         'classes': [{'name': name, 'train_boxes': boxes[name]['train'], 'val_boxes': boxes[name]['val']}
                     for name in names],
         'batches': len(batch_ids),
-        'missing_files': missing, 'skipped_empty': skipped_empty,
+        'missing_files': missing, 'skipped_empty': skipped_empty, 'sampled_out': sampled_out,
         'clipped_boxes': clipped, 'dropped_boxes': dropped_boxes,
         'created_at': timezone.now().isoformat(), 'reused_from': None,
     }

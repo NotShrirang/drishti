@@ -157,6 +157,37 @@ When a run starts, it first freezes its data. This is the **Snapshot data** step
 - `train/weights/last.pt` is the model of the last epoch.
 - `train.log` is the full log.
 
+## The data flow of a job
+
+The job page starts with a picture of the job. It reads from left to right, and you can change it there.
+
+| Part | What it shows |
+| --- | --- |
+| **Batches going in** (left) | Every batch of the job, with its classes and the number of boxes |
+| **Model** (middle) | The start model, the number of images going in and the number of classes coming out |
+| **Classes of the model** (right) | The class list the model will have, with the class id of each |
+
+A coloured line runs from each used class, through the model, to its class on the right. Move the mouse over a class to see only its lines.
+
+**What you can change**
+
+| To do this | Do this |
+| --- | --- |
+| Leave a class of one batch out | Untick it |
+| Use only a part of a batch | Move the slider of the batch, for example to 50% |
+| Join classes | Give them the same class of the model: pick it in the list next to the class, or drag the class onto it |
+| Make a new class with your own name | Pick **New class…** in the list next to a class and type the name |
+| Rename a class of the model | Click its name on the right. The name of another class joins the two |
+| Change the start model | Pick it in the **Model** box |
+| Change a class in every batch at the same time | Tick **Change a class in all batches at once** first |
+
+Click **Save** when you are done. **Run now** always uses the saved version.
+
+- A batch at 50% always uses the same half of its images, so two runs get the same data.
+- With a share below 100%, the image and box counts here are estimates. The data snapshot of a run shows the real numbers.
+- A job with more than three batches shows them closed. Click a batch to open its class list.
+- The class changes of the edit form apply to all batches. A choice made here for one batch wins over them.
+
 ## Compare runs
 
 Runs belong to the project their images come from. The **Runs** tab lists them per project, and the **Compare** tab puts the runs of one project next to each other.

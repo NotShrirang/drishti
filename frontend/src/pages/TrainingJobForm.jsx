@@ -58,6 +58,8 @@ function formFromConfig(config, job) {
     splitSeed: String(split.seed ?? 0),
     valBatchIds: split.val_batch_ids || [],
     includeEmpty: data.include_empty !== false,
+    // Set in the data flow of the job page. The form only carries them along.
+    batchRules: data.batch_rules || {},
     classEdits,
     base: config.model?.base || "yolo11m.pt",
     gpuCount: job?.gpu_count || 1,
@@ -77,6 +79,7 @@ function dataForPreview(form) {
         ? { mode: "batch", val_batch_ids: form.valBatchIds }
         : { mode: "ratio", val_ratio: form.valRatio, seed: form.splitSeed },
     include_empty: form.includeEmpty,
+    batch_rules: form.batchRules || {},
   };
 }
 
