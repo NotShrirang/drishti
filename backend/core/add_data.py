@@ -382,6 +382,48 @@ def move_images(image_ids, target):
     return {'moved': len(move_ids), 'skipped': skipped, 'missing': len(ids) - len(rows)}
 
 
+def move_to_new_batch(image_ids, name, user):
+    """Create a batch and move the images into it. Returns (batch, result of move_images).
+
+    The new batch is in the project of the images' batch, and starts with the full class
+    list of that batch (same numbers, names and colors), so annotators can go on there.
+    Nothing is created when no image can move. Raises ValueError with a text for the user.
+    """
+    name = str(name or '').strip()
+    if not name:
+        raise ValueError('Give the new batch a name.')
+    if len(name) > 255:
+        raise ValueError('The batch name is too long (255 characters at most).')
+    first = None
+    for value in image_ids or []:
+        try:
+            first = Image.objects.select_related('batch').filter(pk=int(value), is_active=True).first()
+        except (TypeError, ValueError):
+            first = None
+        if first:
+            break
+    if first is None:
+        raise ValueError('No images were selected.')
+    source = first.batch
+    if Batch.objects.filter(project_id=source.project_id, is_deleted=False, name__iexact=name).exists():
+        raise ValueError('This project already has a batch with this name. Choose another name.')
+
+    with transaction.atomic():
+        batch = Batch.objects.create(
+            name=name, project_id=source.project_id, gdrive_link='', gdrive_id='', local_path='',
+            batch_type=source.batch_type, status='ready', downloaded_by=user,
+            progress_message=f'Made from images of "{source.name}"',
+        )
+        ClassLabel.objects.bulk_create([
+            ClassLabel(batch=batch, class_id=label.class_id, name=label.name, color=label.color, count=0)
+            for label in ClassLabel.objects.filter(batch=source).order_by('class_id')
+        ])
+        result = move_images(image_ids, batch)
+        if not result['moved']:
+            raise ValueError('None of the selected images could be moved.')  # also undoes the new batch
+    return batch, result
+
+
 def files_used_by_other_batches(batch):
     """True when images of another batch have their files in this batch's folders.
 

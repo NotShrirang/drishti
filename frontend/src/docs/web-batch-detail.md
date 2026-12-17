@@ -67,8 +67,10 @@ Changing a filter clears the selection.
 **Move images to another batch**
 
 1. Select the images and click **Move**.
-2. Pick the batch in the list. Batches of this project come first. You can search by batch or project name.
-3. Click **Move to ...**. A message at the bottom tells how many images moved, with a link to the other batch.
+2. Choose where they go:
+   - **Existing batch**: pick the batch in the list. Batches of this project come first. You can search by batch or project name.
+   - **New batch**: type a name. The batch is made in the same project, with the class list of this batch. The name must not be used by another batch of the project.
+3. Click **Move to ...** or **Create batch and move**. A message at the bottom tells how many images moved, with a link to the other batch.
 
 What moves with an image:
 

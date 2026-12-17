@@ -3694,6 +3694,17 @@ class ImageViewSet(viewsets.ModelViewSet):
         """
         if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
             return Response({'error': 'Only admins can move images'}, status=status.HTTP_403_FORBIDDEN)
+        # {"new_batch_name": "..."} in place of target_batch_id: a new batch is made in the
+        # same project, with the class list of the images' batch, and the images move there.
+        if request.data.get('new_batch_name') is not None:
+            try:
+                target, result = add_data.move_to_new_batch(
+                    request.data.get('image_ids'), request.data.get('new_batch_name'), request.user)
+            except ValueError as e:
+                return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logger.info('%s moved %s images to the new batch %s', request.user.username, result['moved'], target.id)
+            return Response({**result, 'created': True, 'target': {'id': target.id, 'name': target.name}},
+                            status=status.HTTP_201_CREATED)
         try:
             target = Batch.objects.get(pk=int(request.data.get('target_batch_id')), is_deleted=False)
         except (Batch.DoesNotExist, TypeError, ValueError):

@@ -8,6 +8,8 @@ export default function MoveImagesModal({ batch, imageIds, onClose, onMoved }) {
   const [targets, setTargets] = useState(null); // null while loading
   const [query, setQuery] = useState("");
   const [targetId, setTargetId] = useState(null);
+  const [mode, setMode] = useState("existing"); // "existing" batch, or a "new" one
+  const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const count = imageIds.length;
@@ -45,7 +47,11 @@ export default function MoveImagesModal({ batch, imageIds, onClose, onMoved }) {
     setBusy(true);
     setError("");
     try {
-      const res = await imagesAPI.bulkMove({ image_ids: imageIds, target_batch_id: targetId });
+      const res = await imagesAPI.bulkMove(
+        mode === "new"
+          ? { image_ids: imageIds, new_batch_name: newName.trim() }
+          : { image_ids: imageIds, target_batch_id: targetId },
+      );
       onMoved(res.data);
     } catch (err) {
       setError(err.response?.data?.error || "Could not move the images. Try again.");
@@ -79,6 +85,60 @@ export default function MoveImagesModal({ batch, imageIds, onClose, onMoved }) {
         </div>
 
         <div className="p-6 space-y-4 overflow-y-auto">
+          <div role="tablist" aria-label="Where to move" className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+            {[
+              ["existing", "Existing batch"],
+              ["new", "New batch"],
+            ].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={mode === value}
+                disabled={busy}
+                onClick={() => {
+                  setMode(value);
+                  setError("");
+                }}
+                className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                  mode === value ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {mode === "new" && (
+            <div>
+              <label htmlFor="move-new-name" className="block text-sm font-medium text-slate-700 mb-1.5">
+                Name of the new batch
+              </label>
+              <input
+                id="move-new-name"
+                type="text"
+                autoFocus
+                maxLength={255}
+                value={newName}
+                onChange={(e) => {
+                  setNewName(e.target.value);
+                  setError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && newName.trim() && !busy) move();
+                }}
+                placeholder={`e.g., ${batch.name} part 2`}
+                className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              />
+              <p className="text-xs text-slate-500 mt-1.5">
+                The batch is made in the project{batch.project_name ? ` "${batch.project_name}"` : " of this batch"}, with
+                the class list of this batch.
+              </p>
+            </div>
+          )}
+
+          {mode === "existing" && (
+          <>
           <div>
             <label htmlFor="move-search" className="block text-sm font-medium text-slate-700 mb-1.5">
               Move to batch
@@ -142,11 +202,17 @@ export default function MoveImagesModal({ batch, imageIds, onClose, onMoved }) {
               ))
             )}
           </div>
+          </>
+          )}
 
           <ul className="text-xs text-slate-600 space-y-1 list-disc pl-5">
             <li>Boxes, status and the assigned annotator move with each image.</li>
-            <li>Classes are matched by name. A class the other batch does not have is added there.</li>
-            <li>An image whose file name is already in the other batch is skipped and stays here.</li>
+            {mode === "existing" && (
+              <>
+                <li>Classes are matched by name. A class the other batch does not have is added there.</li>
+                <li>An image whose file name is already in the other batch is skipped and stays here.</li>
+              </>
+            )}
           </ul>
 
           {error && <p className="text-sm text-red-600">{error}</p>}
@@ -162,11 +228,13 @@ export default function MoveImagesModal({ batch, imageIds, onClose, onMoved }) {
           </button>
           <button
             onClick={move}
-            disabled={busy || !target}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
+            disabled={busy || (mode === "new" ? !newName.trim() : !target)}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50 max-w-[70%]"
           >
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
-            {target ? `Move to ${target.name}` : "Move images"}
+            {busy ? <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" /> : <ArrowRight className="w-4 h-4 flex-shrink-0" />}
+            <span className="truncate">
+              {mode === "new" ? "Create batch and move" : target ? `Move to ${target.name}` : "Move images"}
+            </span>
           </button>
         </div>
       </div>

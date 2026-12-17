@@ -2618,6 +2618,7 @@ export default function BatchDetail() {
         >
           <span>
             Moved {moveNote.moved.toLocaleString()} image{moveNote.moved === 1 ? "" : "s"} to{" "}
+            {moveNote.created ? "the new batch " : ""}
             <Link to={`/batches/${moveNote.target.id}`} className="underline font-medium">
               {moveNote.target.name}
             </Link>
