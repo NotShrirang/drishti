@@ -100,6 +100,7 @@ export default function StreamImportProgress({
   onComplete,
   onClose,
   onViewPartial,
+  hidePartial = false,
 }) {
   const isComplete = status === "ready" || status === "in_progress";
   const isFailed = status === "failed";
@@ -299,7 +300,7 @@ export default function StreamImportProgress({
               className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2.5 rounded-lg transition-colors"
             >
               <CheckCircle className="w-5 h-5" />
-              <span>View Batch & Start Annotating</span>
+              <span>{hidePartial ? "Done" : "View Batch & Start Annotating"}</span>
             </button>
           ) : isFailed ? (
             <button
@@ -315,7 +316,7 @@ export default function StreamImportProgress({
                 You can close this. The import keeps running on the server.
               </p>
               <div className="flex items-center gap-3 shrink-0">
-                {p.images_ready > 0 && (
+                {p.images_ready > 0 && !hidePartial && (
                   <button
                     onClick={onViewPartial}
                     className="text-sm text-orange-600 hover:text-orange-700 font-medium flex items-center gap-1"

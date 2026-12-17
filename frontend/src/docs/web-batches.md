@@ -123,6 +123,40 @@ After you create a batch, a window shows the steps.
 - When it ends, click **View Batch & Start Annotating**.
 - If it fails, the window shows the error text.
 
+## Upload a big file
+
+**Direct Upload** takes a file of any size up to **60 GB**.
+
+- The web app sends the file in pieces of 32 MB. A bar shows how much is sent, the speed and the time left.
+- If the connection drops for a short time, the upload waits and continues where it stopped. You do not start again.
+- **Keep the window open until the upload ends.** If you close the tab, the upload stops and you must start it again.
+- **Cancel upload** stops it and removes the part that is already on the server.
+- The server needs free disk space of about two times the file size. If there is not enough, you get an error before the upload starts.
+
+After the upload, the import runs on the server. From then on you can close the window.
+
+## Add data to a batch
+
+You can add more images or videos to a batch that already exists.
+
+1. Open the batch and click **Add data**. Or, in the batch list, move the mouse over the batch card and click the small **+** next to its name.
+2. The same window as **New Batch** opens, with the same three tabs and sources.
+3. Choose the source and click **Add to Batch**.
+4. The progress window shows the same steps as for a new batch. At the end it tells you how many images were added.
+
+What happens to the batch:
+
+| Topic | Rule |
+|---|---|
+| New images | They arrive **unassigned** and **not started**. Assign them like any other image. |
+| Work already done | It is not changed. Assignments, boxes and review results stay. |
+| Same file name | An image whose file name is already in the batch is **skipped**. Untick **Skip images whose file name is already in this batch** to add it anyway. |
+| Classes | A class is matched by its name. A class the batch does not have is added to the class list. |
+| Completed batch | It goes back to **In Progress**, because the new images are not done. |
+
+- You can close the progress window. The batch page then shows a blue line **Adding data** with **View progress** until it ends.
+- If it fails, the batch is not changed and the batch page shows the error in a red line.
+
 ## What to do next
 
 1. Open the batch and check the classes: [Classes and assigning work](/docs/web-assign).

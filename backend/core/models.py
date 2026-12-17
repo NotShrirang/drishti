@@ -150,6 +150,16 @@ class Batch(models.Model):
     # Soft delete flag
     is_deleted = models.BooleanField(default=False)
 
+    # "Add data to a batch": the new data is imported into a hidden batch (is_deleted=True)
+    # that points to the real batch here. When the import is ready, its images move into
+    # the real batch and append_done becomes True. See core/add_data.py.
+    append_to = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True, related_name='additions'
+    )
+    append_done = models.BooleanField(default=False)
+    # Leave out images whose file name is already in the real batch.
+    append_skip_duplicates = models.BooleanField(default=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

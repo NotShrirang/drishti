@@ -108,6 +108,11 @@ export const batchesAPI = {
   getImages: (id, params) => api.get(`/batches/${id}/images/`, { params }),
   getStats: (id) => api.get(`/batches/${id}/stats/`),
   getDownloadStatus: (id) => api.get(`/batches/${id}/download_status/`),
+  // "Add data to a batch": the import runs as a job of the batch. Same answer shape as
+  // getDownloadStatus. The create calls above start one when the body has "append_to".
+  getAddDataStatus: (id, jobId) =>
+    api.get(`/batches/${id}/add_data_status/`, { params: { job: jobId } }),
+  getAddDataJobs: (id) => api.get(`/batches/${id}/add_data_jobs/`),
   // Annotation quality validation
   validateAnnotations: (id, params = {}) =>
     api.post(`/batches/${id}/validate_annotations/`, params),

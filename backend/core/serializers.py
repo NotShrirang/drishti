@@ -456,7 +456,8 @@ class VideoBatchCreateSerializer(serializers.Serializer):
 class BatchUploadSerializer(serializers.Serializer):
     """Serializer for creating a batch from uploaded zip file"""
     name = serializers.CharField(max_length=255)
-    file = serializers.FileField()
+    # Not needed when the file was uploaded in pieces before ("upload_id" in the request).
+    file = serializers.FileField(required=False)
     class_labels = serializers.ListField(
         child=serializers.DictField(),
         required=False,
@@ -467,7 +468,8 @@ class BatchUploadSerializer(serializers.Serializer):
 class VideoBatchUploadSerializer(serializers.Serializer):
     """Serializer for creating a batch from uploaded video/zip file"""
     name = serializers.CharField(max_length=255)
-    file = serializers.FileField()
+    # Not needed when the file was uploaded in pieces before ("upload_id" in the request).
+    file = serializers.FileField(required=False)
     yolo_model_id = serializers.IntegerField()
     extract_every_n_frames = serializers.IntegerField(default=20, min_value=1, max_value=1000)
     class_labels = serializers.ListField(

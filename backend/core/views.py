@@ -44,6 +44,7 @@ from .classification import (
     safe_folder_name, set_image_class,
 )
 from .r2_import import run_r2_import
+from . import add_data, uploads
 import time
 import json
 import logging
@@ -487,7 +488,8 @@ class BatchViewSet(viewsets.ModelViewSet):
             )
         
         # Create batch record
-        batch = Batch.objects.create(
+        batch = add_data.new_batch(
+            request,
             project=project_from_request(request),
             name=data['name'],
             gdrive_link=gdrive_link,
@@ -499,7 +501,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         )
         
         # Start background download
-        class_labels = data.get('class_labels', [])
+        class_labels = add_data.labels_for(batch, data.get('class_labels', []))
         thread = threading.Thread(
             target=self._process_batch_async,
             args=(batch.id, gdrive_id, class_labels)
@@ -560,7 +562,10 @@ class BatchViewSet(viewsets.ModelViewSet):
         included), then download, split into frames and run the YOLO model in the background.
         Body: endpoint, access_key_id, secret_access_key, bucket, prefixes [str], name,
               yolo_model_id, extract_every_n_frames.
+              "append_to": <batch id> adds the frames to that batch (see core/add_data.py).
         """
+        # Checked first, so a wrong batch is refused before the bucket keys are used.
+        add_data.target_of(request)
         source, error = self._r2_source_from(request)
         if error:
             return error
@@ -595,7 +600,8 @@ class BatchViewSet(viewsets.ModelViewSet):
             return Response({'error': 'No video files in the chosen folders'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Only the name, model and frame step are stored. Nothing about the bucket.
-        batch = Batch.objects.create(
+        batch = add_data.new_batch(
+            request,
             project=project_from_request(request),
             name=name,
             gdrive_link='',
@@ -648,7 +654,8 @@ class BatchViewSet(viewsets.ModelViewSet):
             )
         
         # Create batch record
-        batch = Batch.objects.create(
+        batch = add_data.new_batch(
+            request,
             project=project_from_request(request),
             name=data['name'],
             gdrive_link=gdrive_link,
@@ -663,7 +670,7 @@ class BatchViewSet(viewsets.ModelViewSet):
         )
         
         # Start background processing
-        class_labels = data.get('class_labels', [])
+        class_labels = add_data.labels_for(batch, data.get('class_labels', []))
         thread = threading.Thread(
             target=self._process_video_batch_async,
             args=(batch.id, gdrive_id, yolo_model.id, class_labels)
@@ -950,10 +957,20 @@ class BatchViewSet(viewsets.ModelViewSet):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         
         data = serializer.validated_data
-        uploaded_file = data['file']
-        
+        add_data.target_of(request)  # refuses a wrong "append_to" before the file is used
+        # The file comes in the request ("file"), or it was uploaded in pieces before
+        # ("upload_id", see core/uploads.py). Big files only work the second way.
+        uploaded_file = data.get('file')
+        upload_id = request.data.get('upload_id')
+        if not uploaded_file:
+            try:
+                uploads.check(upload_id, request.user)
+            except uploads.UploadError as e:
+                return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
         # Create batch record
-        batch = Batch.objects.create(
+        batch = add_data.new_batch(
+            request,
             project=project_from_request(request),
             name=data['name'],
             gdrive_link='', # Not applicable
@@ -963,24 +980,27 @@ class BatchViewSet(viewsets.ModelViewSet):
             status='pending',
             progress_message='Initializing upload...'
         )
-        
+
         # Save file to media/batches/{id}/downloaded_file.zip
         batch_dir = os.path.join(settings.MEDIA_ROOT, 'batches', str(batch.id))
         os.makedirs(batch_dir, exist_ok=True)
         file_path = os.path.join(batch_dir, 'downloaded_file.zip')
-        
+
         try:
-            with open(file_path, 'wb+') as destination:
-                for chunk in uploaded_file.chunks():
-                    destination.write(chunk)
-            
+            if uploaded_file:
+                with open(file_path, 'wb+') as destination:
+                    for chunk in uploaded_file.chunks():
+                        destination.write(chunk)
+            else:
+                uploads.take(upload_id, request.user, file_path)
+
             batch.local_path = file_path # Point to the zip file for now
             batch.status = 'downloading' # Use downloading state to indicate file is ready to be processed
             batch.progress_message = 'File uploaded successfully'
             batch.save()
             
             # Start background processing
-            class_labels = data.get('class_labels', [])
+            class_labels = add_data.labels_for(batch, data.get('class_labels', []))
             thread = threading.Thread(
                 target=self._process_batch_from_file_async,
                 args=(batch.id, file_path, class_labels)
@@ -1018,8 +1038,18 @@ class BatchViewSet(viewsets.ModelViewSet):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         
         data = serializer.validated_data
-        uploaded_file = data['file']
-        
+        add_data.target_of(request)  # refuses a wrong "append_to" before the file is used
+        # "file" in the request, or "upload_id" of a file uploaded in pieces before.
+        uploaded_file = data.get('file')
+        upload_id = request.data.get('upload_id')
+        if uploaded_file:
+            upload_name = uploaded_file.name
+        else:
+            try:
+                upload_name = uploads.check(upload_id, request.user)['filename']
+            except uploads.UploadError as e:
+                return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
         # Validate YOLO model exists
         try:
             yolo_model = YOLOModel.objects.get(id=data['yolo_model_id'], is_active=True)
@@ -1030,7 +1060,8 @@ class BatchViewSet(viewsets.ModelViewSet):
             )
         
         # Create batch record
-        batch = Batch.objects.create(
+        batch = add_data.new_batch(
+            request,
             project=project_from_request(request),
             name=data['name'],
             gdrive_link='', # Not applicable
@@ -1049,21 +1080,26 @@ class BatchViewSet(viewsets.ModelViewSet):
         os.makedirs(batch_dir, exist_ok=True)
         
         # Determine extension
-        ext = os.path.splitext(uploaded_file.name)[1]
+        ext = os.path.splitext(upload_name)[1]
+        if not re.fullmatch(r'\.[A-Za-z0-9]{1,8}', ext):
+            ext = ''
         file_path = os.path.join(batch_dir, f'uploaded_file{ext}')
-        
+
         try:
-            with open(file_path, 'wb+') as destination:
-                for chunk in uploaded_file.chunks():
-                    destination.write(chunk)
-            
+            if uploaded_file:
+                with open(file_path, 'wb+') as destination:
+                    for chunk in uploaded_file.chunks():
+                        destination.write(chunk)
+            else:
+                uploads.take(upload_id, request.user, file_path)
+
             batch.local_path = file_path 
             batch.status = 'downloading'
             batch.progress_message = 'File uploaded successfully'
             batch.save()
             
             # Start background processing
-            class_labels = data.get('class_labels', [])
+            class_labels = add_data.labels_for(batch, data.get('class_labels', []))
             thread = threading.Thread(
                 target=self._process_video_batch_from_file_async,
                 args=(batch.id, file_path, yolo_model.id, class_labels)
@@ -1136,7 +1172,8 @@ class BatchViewSet(viewsets.ModelViewSet):
                 try:
                     with zipfile.ZipFile(file_path, 'r') as zip_ref:
                         zip_ref.extractall(staging_dir)
-                    # Delete the zip to save space? Maybe keep it for now.
+                    # The zip can be tens of GB and is not needed any more.
+                    os.remove(file_path)
                 except zipfile.BadZipFile:
                     raise Exception("Invalid zip file")
             else:
@@ -1366,7 +1403,12 @@ class BatchViewSet(viewsets.ModelViewSet):
                     zip_ref.extractall(download_dir)
             except zipfile.BadZipFile:
                 raise Exception("Invalid zip file")
-            
+            # The zip can be tens of GB and is not needed any more.
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
+
             # Update status to processing
             batch.status = 'processing'
             batch.progress_message = 'Processing images and annotations...'
@@ -1828,12 +1870,24 @@ class BatchViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['get'])
     def download_status(self, request, pk=None):
         """Get download/processing status for polling with detailed progress"""
-        batch = self.get_object()
-        
+        return Response(self._status_payload(self.get_object()))
+
+    @action(detail=True, methods=['get'])
+    def add_data_status(self, request, pk=None):
+        """Progress of one "add data" job of this batch: ?job=<id>. Same shape as download_status."""
+        job = add_data.job_of(self.get_object(), request.query_params.get('job'))
+        return Response(add_data.status_of(job, self._status_payload(job)))
+
+    @action(detail=True, methods=['get'])
+    def add_data_jobs(self, request, pk=None):
+        """The "add data" jobs of this batch that still run, or that failed in the last day."""
+        return Response(add_data.open_jobs(self.get_object()))
+
+    def _status_payload(self, batch):
         # Get processing progress or empty dict
         progress = batch.processing_progress or {}
-        
-        return Response({
+
+        return {
             'id': batch.id,
             'name': batch.name,
             'status': batch.status,
@@ -1861,7 +1915,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                 'started_at': progress.get('started_at'),
                 'elapsed_seconds': progress.get('elapsed_seconds'),
             }
-        })
+        }
 
     @action(detail=True, methods=['post'])
     def download_to_server(self, request, pk=None):

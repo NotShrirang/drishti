@@ -1,0 +1,289 @@
+"""Add new data to a batch that already exists.
+
+The import code (zip, Google Drive, videos, R2) builds a whole batch. To reuse all of it
+without changes, new data for a batch goes this way:
+
+1. The request has "append_to": <batch id>. new_batch() then creates a hidden batch
+   (is_deleted=True) that points to the real one. We call it the "job".
+2. The normal import fills the job, with the same progress messages as a new batch.
+3. A watcher thread waits until the job is ready, then merge() moves its images and boxes
+   into the real batch. The job stays as an empty hidden row.
+
+The image files stay in the job's own folder (media/batches/<job id>/). Images store their
+full path, so nothing else has to know about it.
+
+Rules of the merge:
+- An image whose file name is already in the batch is left out (it can be switched off).
+- Classes are matched by name. A class with a default name ("Class_3") is matched by its
+  number. A class the batch does not have is added.
+- New images arrive unassigned and not started. Work that is already done is not touched.
+"""
+import datetime
+import logging
+import os
+import re
+import shutil
+import threading
+import time
+
+from django.conf import settings
+from django.db import close_old_connections, transaction
+from django.db.models import Count, F, Q
+from django.utils import timezone
+from rest_framework.exceptions import NotFound, PermissionDenied
+
+from .models import Annotation, Batch, ClassLabel, Image
+
+logger = logging.getLogger(__name__)
+
+ADMIN_ROLES = ['data_admin', 'ml_engineer', 'super_admin']
+WATCH_EVERY_SECONDS = 2
+DEFAULT_NAME = re.compile(r'^class_(\d+)$', re.IGNORECASE)
+
+
+def _flag(value, default=True):
+    if value is None or value == '':
+        return default
+    return str(value).lower() in ('1', 'true', 'yes', 'on')
+
+
+def target_of(request):
+    """The batch named by "append_to" in the request, or None for a normal new batch."""
+    value = request.data.get('append_to')
+    if value in (None, ''):
+        return None
+    if getattr(request.user, 'role', None) not in ADMIN_ROLES:
+        raise PermissionDenied('Only admins can add data to a batch.')
+    try:
+        return Batch.objects.get(pk=int(value), is_deleted=False, append_to__isnull=True)
+    except (TypeError, ValueError, Batch.DoesNotExist):
+        raise NotFound('The batch to add data to was not found.')
+
+
+def new_batch(request, **fields):
+    """Batch.objects.create() for the import endpoints.
+
+    Without "append_to" in the request it creates a normal batch. With it, it creates the
+    hidden job batch and starts the watcher that merges it when the import is ready.
+    """
+    target = target_of(request)
+    if target is None:
+        return Batch.objects.create(**fields)
+    fields.update(
+        name=target.name,
+        project=target.project,
+        is_deleted=True,
+        append_to=target,
+        append_skip_duplicates=_flag(request.data.get('skip_duplicates')),
+    )
+    job = Batch.objects.create(**fields)
+    thread = threading.Thread(target=_watch, args=(job.id,))
+    thread.daemon = True
+    thread.start()
+    return job
+
+
+def labels_for(batch, provided_labels):
+    """The class list for the import. A job uses the names and colors of the real batch."""
+    if not batch.append_to_id:
+        return provided_labels
+    return [
+        {'class_id': label.class_id, 'name': label.name, 'color': label.color}
+        for label in ClassLabel.objects.filter(batch_id=batch.append_to_id)
+    ]
+
+
+def _watch(job_id):
+    """Wait for the import of a job, then merge it. Runs in its own thread."""
+    try:
+        while True:
+            time.sleep(WATCH_EVERY_SECONDS)
+            close_old_connections()
+            job = Batch.objects.filter(pk=job_id).values('status', 'append_done').first()
+            if job is None or job['append_done']:
+                return
+            if job['status'] == 'ready':
+                # Let the import thread finish its last writes to the job row first.
+                time.sleep(WATCH_EVERY_SECONDS)
+                close_old_connections()
+                merge(job_id)
+                return
+            if job['status'] == 'failed':
+                _discard(job_id)
+                return
+    except Exception:
+        logger.exception('Add data: the watcher of job %s stopped', job_id)
+    finally:
+        close_old_connections()
+
+
+def _folder(job_id):
+    return os.path.join(str(settings.MEDIA_ROOT), 'batches', str(int(job_id)))
+
+
+def _remove_files(paths):
+    for path in paths:
+        if not path:
+            continue
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _discard(job_id):
+    """A failed import: remove what it created, so it does not fill the disk."""
+    job = Batch.objects.filter(pk=job_id, append_to__isnull=False, append_done=False).first()
+    if job is None:
+        return
+    Image.objects.filter(batch=job).delete()
+    shutil.rmtree(_folder(job.id), ignore_errors=True)
+
+
+def _match_classes(job, target):
+    """{job class label id: class label of the real batch}. Creates missing classes."""
+    by_name = {}
+    by_id = {}
+    for label in ClassLabel.objects.filter(batch=target):
+        by_name.setdefault(label.name.strip().lower(), label)
+        by_id[label.class_id] = label
+
+    result = {}
+    for label in ClassLabel.objects.filter(batch=job):
+        name = label.name.strip()
+        match = by_name.get(name.lower())
+        if match is None and DEFAULT_NAME.match(name):
+            match = by_id.get(label.class_id)
+        if match is None:
+            class_id = label.class_id
+            if class_id in by_id:
+                # The number is taken by a class with another name: use the next free one.
+                class_id = max(by_id) + 1
+            match = ClassLabel.objects.create(
+                batch=target, class_id=class_id, name=label.name, color=label.color, count=0
+            )
+            by_id[class_id] = match
+            by_name[name.lower()] = match
+        result[label.id] = match
+    return result
+
+
+def merge(job_id):
+    """Move the images of a ready job into its real batch. Safe to call more than once."""
+    leftovers = []
+    with transaction.atomic():
+        job = Batch.objects.select_for_update().filter(pk=job_id).first()
+        if job is None or job.append_done or not job.append_to_id or job.status != 'ready':
+            return
+        target = Batch.objects.select_for_update().get(pk=job.append_to_id)
+
+        skipped = 0
+        if job.append_skip_duplicates:
+            have = set(
+                Image.objects.filter(batch=target, is_active=True).values_list('filename', flat=True)
+            )
+            duplicate_ids = []
+            for image_id, filename, file_path, annotation_path in Image.objects.filter(
+                batch=job
+            ).values_list('id', 'filename', 'file_path', 'annotation_path'):
+                if filename in have:
+                    duplicate_ids.append(image_id)
+                    leftovers.extend([file_path, annotation_path])
+            skipped = len(duplicate_ids)
+            for start in range(0, skipped, 2000):
+                Image.objects.filter(id__in=duplicate_ids[start:start + 2000]).delete()
+
+        classes = _match_classes(job, target)
+        boxes = dict(
+            Annotation.objects.filter(image__batch=job)
+            .values_list('class_label_id').annotate(n=Count('id'))
+        )
+        for old_id, new_label in classes.items():
+            Annotation.objects.filter(image__batch=job, class_label_id=old_id).update(class_label=new_label)
+            # A classification image has its class on the image itself.
+            Image.objects.filter(batch=job, class_label_id=old_id).update(class_label=new_label)
+            if boxes.get(old_id):
+                ClassLabel.objects.filter(pk=new_label.pk).update(count=F('count') + boxes[old_id])
+
+        added = Image.objects.filter(batch=job).update(batch=target)
+
+        stats = Image.objects.filter(batch=target, is_active=True).aggregate(
+            total=Count('id'),
+            annotated=Count('id', filter=Q(status__in=Image.DONE_STATUSES)),
+            verified=Count('id', filter=Q(status='verified')),
+        )
+        target.total_images = stats['total']
+        target.annotated_images = stats['annotated']
+        target.verified_images = stats['verified']
+        target.total_videos = target.total_videos + job.total_videos
+        target.processed_videos = target.processed_videos + job.processed_videos
+        if added and target.status == 'completed':
+            # New images are not done yet, so the batch is open again.
+            target.status = 'in_progress'
+        target.save(update_fields=[
+            'total_images', 'annotated_images', 'verified_images', 'total_videos',
+            'processed_videos', 'status', 'updated_at',
+        ])
+
+        message = f"Added {added} image{'' if added == 1 else 's'}"
+        if skipped:
+            message += f", skipped {skipped} already in the batch"
+        job.append_done = True
+        job.total_images = added
+        job.progress_message = message
+        job.processing_progress = {
+            **(job.processing_progress or {}), 'added': added, 'skipped': skipped,
+            'merged_at': timezone.now().isoformat(),
+        }
+        job.save(update_fields=[
+            'append_done', 'total_images', 'progress_message', 'processing_progress', 'updated_at',
+        ])
+    # The files of the left out duplicates, only after the database change is final.
+    _remove_files(leftovers)
+
+
+def job_of(target, job_id):
+    """The job `job_id` of the batch `target`."""
+    try:
+        return Batch.objects.get(pk=int(job_id), append_to=target)
+    except (TypeError, ValueError, Batch.DoesNotExist):
+        raise NotFound('This add-data job was not found.')
+
+
+def status_of(job, payload):
+    """The status of a job, in the shape of the batch download_status answer.
+
+    `payload` is that answer for the job batch. A job is only "ready" after the merge.
+    The call also does the merge when the watcher thread is gone (a server restart).
+    """
+    if job.status == 'ready' and not job.append_done:
+        # The watcher merges a few seconds after the import. Only step in when it did not.
+        if job.updated_at < timezone.now() - datetime.timedelta(seconds=15):
+            merge(job.id)
+            job.refresh_from_db()
+            payload['progress_message'] = job.progress_message
+            payload['total_images'] = job.total_images
+        if not job.append_done:
+            payload['status'] = 'processing'
+            payload['progress_message'] = 'Adding the images to the batch...'
+    payload['append_to'] = job.append_to_id
+    payload['added'] = (job.processing_progress or {}).get('added')
+    payload['skipped'] = (job.processing_progress or {}).get('skipped')
+    return payload
+
+
+def open_jobs(target):
+    """Jobs of a batch that still run or that failed in the last day. For the batch page."""
+    since = timezone.now() - datetime.timedelta(days=1)
+    rows = Batch.objects.filter(append_to=target, append_done=False).filter(
+        ~Q(status='failed') | Q(updated_at__gte=since)
+    ).order_by('-id')[:5]
+    return [
+        {
+            'id': job.id, 'name': target.name, 'status': job.status,
+            'batch_type': job.batch_type, 'gdrive_link': job.gdrive_link,
+            'progress_message': job.progress_message, 'error_message': job.error_message,
+            'total_videos': job.total_videos, 'add_to': target.id,
+        }
+        for job in rows
+    ]

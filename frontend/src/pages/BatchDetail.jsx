@@ -51,7 +51,9 @@ import {
   Download,
   FolderDown,
   SkipForward,
+  Plus,
 } from "lucide-react";
+import { CreateBatchModal, DownloadProgressModal } from "./Batches";
 
 export default function BatchDetail() {
   const { id } = useParams();
@@ -65,6 +67,12 @@ export default function BatchDetail() {
   const [activeTab, setActiveTab] = useState("images"); // "stats", "images", or "issues"
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [showLabelsModal, setShowLabelsModal] = useState(false);
+  // Add data to this batch: the window, the job whose progress is open, and the jobs
+  // that still run or failed (shown as a strip under the header).
+  const [showAddData, setShowAddData] = useState(false);
+  const [addJob, setAddJob] = useState(null);
+  const [addJobs, setAddJobs] = useState([]);
+  const [hiddenAddJobs, setHiddenAddJobs] = useState([]); // failed jobs the admin closed
   const [showReallocationModal, setShowReallocationModal] = useState(false);
   const [showReassignModal, setShowReassignModal] = useState(false);
   const [showStats, setShowStats] = useState(false);
@@ -172,6 +180,38 @@ export default function BatchDetail() {
     loadBatchData();
     loadAnnotators();
   }, [id]);
+
+  const loadAddJobs = useCallback(async () => {
+    if (!hasAdminAccess()) return [];
+    try {
+      const response = await batchesAPI.getAddDataJobs(id);
+      setAddJobs(response.data);
+      return response.data;
+    } catch (error) {
+      return [];
+    }
+  }, [id]);
+
+  // While an add job runs, look again every 5 seconds. When the last one ends, reload
+  // the batch so the new images show up.
+  useEffect(() => {
+    let timer = null;
+    let stopped = false;
+    let wasRunning = false;
+    const tick = async () => {
+      const jobs = await loadAddJobs();
+      if (stopped) return;
+      const running = jobs.some((job) => job.status !== "failed");
+      if (wasRunning && !running) loadBatchData();
+      wasRunning = running;
+      if (running) timer = setTimeout(tick, 5000);
+    };
+    tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [id, addJob, loadAddJobs]);
 
   const loadAnnotators = async () => {
     try {
@@ -807,7 +847,7 @@ export default function BatchDetail() {
             </div>
 
             {/* Desktop Actions */}
-            <div className="hidden md:flex items-center gap-3">
+            <div className="hidden md:flex flex-wrap justify-end items-center gap-3">
               <Link
                 to={`/annotate/${batch.id}`}
                 className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg font-medium shadow-sm transition-all hover:shadow-md"
@@ -839,6 +879,14 @@ export default function BatchDetail() {
                   >
                     <Tag className="w-4 h-4" />
                     Labels
+                  </button>
+                  <button
+                    onClick={() => setShowAddData(true)}
+                    className="flex items-center gap-2 whitespace-nowrap bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg font-medium transition-colors"
+                    title="Add more images or videos to this batch"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add data
                   </button>
                 </>
               )}
@@ -919,6 +967,13 @@ export default function BatchDetail() {
                     <Tag className="w-5 h-5 mb-0.5" />
                     Labels
                   </button>
+                  <button
+                    onClick={() => setShowAddData(true)}
+                    className="flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-700 px-2 py-3 rounded-xl text-xs font-medium"
+                  >
+                    <Plus className="w-5 h-5 mb-0.5" />
+                    Add data
+                  </button>
                 </>
               )}
 
@@ -965,6 +1020,48 @@ export default function BatchDetail() {
           </div>
         </div>
       </div>
+
+      {/* Add data jobs that still run, or that failed */}
+      {addJobs.filter((job) => !hiddenAddJobs.includes(job.id)).map((job) => (
+        <div
+          key={job.id}
+          className={`mb-4 px-4 py-3 rounded-xl border flex items-center justify-between gap-3 ${
+            job.status === "failed"
+              ? "bg-red-50 border-red-200 text-red-800"
+              : "bg-blue-50 border-blue-200 text-blue-800"
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {job.status === "failed" ? (
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+            ) : (
+              <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
+            )}
+            <span className="text-sm truncate">
+              {job.status === "failed"
+                ? `Adding data failed: ${job.error_message || "unknown error"}`
+                : `Adding data: ${job.progress_message || "working..."}`}
+            </span>
+          </div>
+          {job.status !== "failed" ? (
+            <button
+              onClick={() => setAddJob(job)}
+              className="text-sm font-medium underline flex-shrink-0"
+            >
+              View progress
+            </button>
+          ) : (
+            <button
+              onClick={() => setHiddenAddJobs((ids) => [...ids, job.id])}
+              className="p-1 rounded hover:bg-red-100 flex-shrink-0"
+              title="Hide this message"
+              aria-label="Hide this message"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      ))}
 
       {/* Background Validation Progress */}
       {isValidatingBackground && (
@@ -2482,6 +2579,31 @@ export default function BatchDetail() {
             setShowReassignModal(false);
             loadBatchData();
           }}
+        />
+      )}
+
+      {/* Add data: the same window as "New batch", then the same progress window */}
+      {showAddData && (
+        <CreateBatchModal
+          projectId={batch.project}
+          projectName={batch.project_name}
+          taskType={batch.task_type}
+          addTo={{ id: batch.id, name: batch.name }}
+          onClose={() => setShowAddData(false)}
+          onSuccess={(job) => {
+            setShowAddData(false);
+            setAddJob(job);
+          }}
+        />
+      )}
+      {addJob && (
+        <DownloadProgressModal
+          batch={addJob}
+          onComplete={() => {
+            setAddJob(null);
+            loadBatchData();
+          }}
+          onClose={() => setAddJob(null)}
         />
       )}
 

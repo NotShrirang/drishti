@@ -2,6 +2,12 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
 import { batchesAPI, projectsAPI, yoloModelsAPI } from "../services/api";
+import {
+  uploadInPieces,
+  isCancel as isUploadCancel,
+  formatBytes as formatUploadSize,
+  formatDuration,
+} from "../services/upload";
 import { ProjectFormModal } from "./Projects";
 import { apiErrorText } from "../utils/apiError";
 import { AuthImage } from "../hooks/useAuthImage.jsx";
@@ -47,6 +53,7 @@ export default function Batches() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditProject, setShowEditProject] = useState(false);
   const [movingBatch, setMovingBatch] = useState(null);
+  const [addingTo, setAddingTo] = useState(null); // the batch that gets new data
   const [downloadingBatch, setDownloadingBatch] = useState(null);
   const [editingBatchId, setEditingBatchId] = useState(null);
   const [editingBatchName, setEditingBatchName] = useState("");
@@ -313,6 +320,19 @@ export default function Batches() {
                             <FolderInput className="w-3.5 h-3.5" />
                           </button>
                         )}
+                        {canEdit && ["ready", "in_progress", "completed"].includes(batch.status) && (
+                          <button
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setAddingTo(batch);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 text-slate-400 hover:text-blue-600 rounded transition-all"
+                            title="Add data to this batch"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     )}
                     <p className="text-xs text-slate-500">
@@ -431,6 +451,21 @@ export default function Batches() {
           taskType={project.task_type}
           onClose={() => setShowCreateModal(false)}
           onSuccess={handleBatchCreated}
+        />
+      )}
+
+      {/* Add data to an existing batch: the same window as "New batch" */}
+      {addingTo && (
+        <CreateBatchModal
+          projectId={project.id}
+          projectName={project.name}
+          taskType={project.task_type}
+          addTo={addingTo}
+          onClose={() => setAddingTo(null)}
+          onSuccess={(job) => {
+            setAddingTo(null);
+            setDownloadingBatch(job);
+          }}
         />
       )}
 
@@ -568,8 +603,11 @@ export function MoveBatchModal({ batch, onClose, onMoved }) {
   );
 }
 
-function DownloadProgressModal({ batch, onComplete, onClose }) {
+// `batch` is a new batch, or an "add data" job of a batch. A job has `add_to` (the id of
+// the batch that gets the data) and its progress comes from that batch's add_data_status.
+export function DownloadProgressModal({ batch, onComplete, onClose }) {
   const navigate = useNavigate();
+  const isAddJob = Boolean(batch.add_to);
   const [status, setStatus] = useState(batch.status);
   const [progressMessage, setProgressMessage] = useState(
     batch.progress_message || "Starting...",
@@ -587,7 +625,9 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
     // Start polling for status - poll faster for real-time updates
     const pollStatus = async () => {
       try {
-        const response = await batchesAPI.getDownloadStatus(batch.id);
+        const response = isAddJob
+          ? await batchesAPI.getAddDataStatus(batch.add_to, batch.id)
+          : await batchesAPI.getDownloadStatus(batch.id);
         const data = response.data;
 
         setStatus(data.status);
@@ -601,7 +641,8 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
         if (data.status === "ready" || data.status === "in_progress") {
           // Processing complete
           clearInterval(pollRef.current);
-          setTimeout(onComplete, 1500);
+          // An add job stays open, so the admin can read how many images were added.
+          if (!isAddJob) setTimeout(onComplete, 1500);
         } else if (data.status === "failed") {
           // Processing failed
           clearInterval(pollRef.current);
@@ -737,6 +778,8 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
         onComplete={onComplete}
         onClose={onClose}
         onViewPartial={handleViewPartialResults}
+        // The frames of an add job reach the batch only at the end.
+        hidePartial={isAddJob}
       />
     );
   }
@@ -757,6 +800,11 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
           }`}
         >
           <h2 className="text-xl font-semibold text-center">{batch.name}</h2>
+          {isAddJob && (
+            <p className="text-sm text-center text-white/80 mt-1">
+              Adding data to this batch
+            </p>
+          )}
           {isVideoProcessing && (
             <p className="text-sm text-center text-white/80 mt-1">
               <Video className="w-4 h-4 inline mr-1" />
@@ -984,7 +1032,7 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
               className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2.5 rounded-lg transition-colors"
             >
               <CheckCircle className="w-5 h-5" />
-              <span>View Batch & Start Annotating</span>
+              <span>{isAddJob ? "Done" : "View Batch & Start Annotating"}</span>
             </button>
           ) : isFailed ? (
             <button
@@ -1001,7 +1049,7 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
                   ? "Processing video data..."
                   : "Processing..."}
               </p>
-              {progress.images_ready > 0 && (
+              {progress.images_ready > 0 && !isAddJob && (
                 <button
                   onClick={handleViewPartialResults}
                   className="text-sm text-violet-600 hover:text-violet-700 font-medium"
@@ -1017,10 +1065,23 @@ function DownloadProgressModal({ batch, onComplete, onClose }) {
   );
 }
 
-function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess }) {
+// The same window creates a new batch, or adds data to an existing one when `addTo`
+// ({ id, name }) is given. Adding data uses the same sources and the same import steps.
+export function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess, addTo = null }) {
   // A classification project takes image batches only. The video and R2 tabs run a
   // detection model on video frames, so they are hidden there.
   const isClassification = taskType === "classification";
+  // Add data: leave out images whose file name is already in the batch.
+  const [skipDuplicates, setSkipDuplicates] = useState(true);
+  // Progress of a file upload: { sent, total, bytesPerSecond, retrying }.
+  const [upload, setUpload] = useState(null);
+  const uploadAbort = useRef(null);
+
+  // Closing the window stops a running upload and removes its part on the server.
+  const close = () => {
+    uploadAbort.current?.abort();
+    onClose();
+  };
   const [activeTab, setActiveTab] = useState("annotated"); // 'annotated' or 'videos'
   const [uploadType, setUploadType] = useState("gdrive"); // 'gdrive' or 'file'
   const [name, setName] = useState("");
@@ -1176,40 +1237,58 @@ function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess
     setError("");
     setIsLoading(true);
 
+    // Add data: the server imports into a job of the batch. It answers with the job, and
+    // the progress window needs the batch's name and id to follow it.
+    const batchName = addTo ? addTo.name : name;
+    const appendFields = addTo
+      ? { append_to: addTo.id, skip_duplicates: skipDuplicates }
+      : {};
+    const started = (data) =>
+      onSuccess(addTo ? { ...data, name: addTo.name, add_to: addTo.id } : data);
+
     try {
       let response;
 
+      if (usesModel && !selectedModel) {
+        setError("Please select a YOLO model");
+        setIsLoading(false);
+        return;
+      }
+
       if (activeTab === "r2") {
-        if (!selectedModel) {
-          setError("Please select a YOLO model");
-          setIsLoading(false);
-          return;
-        }
         response = await batchesAPI.importR2Start({
           ...r2Creds,
           prefixes: r2Selected,
-          name,
+          name: batchName,
           project: projectId,
           yolo_model_id: parseInt(selectedModel),
           extract_every_n_frames: extractEveryNFrames,
+          ...appendFields,
         });
-        onSuccess(response.data);
+        started(response.data);
         return;
       }
 
       if (uploadType === "file") {
+        // The file goes up in pieces first (any size up to 60 GB). The batch call then
+        // only names the finished upload.
+        uploadAbort.current = new AbortController();
+        setUpload({ sent: 0, total: selectedFile.size, bytesPerSecond: 0 });
+        const uploadId = await uploadInPieces(selectedFile, {
+          onProgress: setUpload,
+          signal: uploadAbort.current.signal,
+        });
+
         const formData = new FormData();
-        formData.append("name", name);
+        formData.append("name", batchName);
         formData.append("project", projectId);
-        formData.append("file", selectedFile);
+        formData.append("upload_id", uploadId);
         formData.append("class_labels", JSON.stringify(classLabels));
+        Object.entries(appendFields).forEach(([key, value]) =>
+          formData.append(key, value),
+        );
 
         if (activeTab === "videos") {
-          if (!selectedModel) {
-            setError("Please select a YOLO model");
-            setIsLoading(false);
-            return;
-          }
           formData.append("yolo_model_id", selectedModel);
           formData.append("extract_every_n_frames", extractEveryNFrames);
           response = await batchesAPI.createFromVideoFile(formData);
@@ -1219,35 +1298,42 @@ function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess
       } else {
         if (activeTab === "videos") {
           // Video batch creation
-          if (!selectedModel) {
-            setError("Please select a YOLO model");
-            setIsLoading(false);
-            return;
-          }
-
           response = await batchesAPI.createFromVideos({
-            name,
+            name: batchName,
             project: projectId,
             gdrive_link: gdriveLink,
             yolo_model_id: parseInt(selectedModel),
             extract_every_n_frames: extractEveryNFrames,
             class_labels: classLabels,
+            ...appendFields,
           });
         } else {
           // Annotated frames batch creation
           response = await batchesAPI.create({
-            name,
+            name: batchName,
             project: projectId,
             gdrive_link: gdriveLink,
             class_labels: classLabels,
+            ...appendFields,
           });
         }
       }
 
-      onSuccess(response.data);
+      started(response.data);
     } catch (err) {
-      setError(err.response?.data?.error || "Failed to create batch");
+      setUpload(null);
       setIsLoading(false);
+      if (isUploadCancel(err)) return;
+      const data = err.response?.data;
+      setError(
+        data?.error ||
+          data?.detail ||
+          (err.response
+            ? addTo
+              ? "Failed to add the data"
+              : "Failed to create batch"
+            : "The upload stopped: the server could not be reached. Check the connection and try again."),
+      );
     }
   };
 
@@ -1256,13 +1342,15 @@ function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess
       <div className="bg-white text-slate-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col">
         <div className="p-6 border-b border-slate-200 flex items-center justify-between">
           <div className="min-w-0">
-            <h2 className="text-xl font-semibold">Create New Batch</h2>
+            <h2 className="text-xl font-semibold">
+              {addTo ? "Add Data to Batch" : "Create New Batch"}
+            </h2>
             <p className="text-sm text-slate-500 truncate">
-              In project: {projectName}
+              {addTo ? `Batch: ${addTo.name}` : `In project: ${projectName}`}
             </p>
           </div>
           <button
-            onClick={onClose}
+            onClick={close}
             className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
@@ -1369,6 +1457,26 @@ function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess
           </div>
           )}
 
+          {addTo ? (
+            <div className="p-3 rounded-lg border border-slate-200 bg-slate-50 text-sm text-slate-700 space-y-2">
+              <p>
+                The new images are added to <span className="font-medium">{addTo.name}</span>.
+                They arrive unassigned and not started. Work that is already done is not
+                changed.
+                {!isClassification &&
+                  " A class the batch does not have yet is added to its class list."}
+              </p>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={skipDuplicates}
+                  onChange={(e) => setSkipDuplicates(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 text-blue-600 focus:ring-blue-500 rounded"
+                />
+                <span>Skip images whose file name is already in this batch</span>
+              </label>
+            </div>
+          ) : (
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1.5">
               Batch Name
@@ -1386,6 +1494,7 @@ function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess
               required
             />
           </div>
+          )}
 
           {activeTab === "r2" && (
             <R2ImportFields
@@ -1480,7 +1589,44 @@ function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess
                   {activeTab === "videos"
                     ? "Upload a .zip file containing videos or a single video file"
                     : "Upload a .zip file containing images and .txt annotation files"}
+                  . Any size up to 60 GB.
                 </p>
+                {selectedFile && !upload && (
+                  <p className="text-xs text-slate-600 mt-1">
+                    {selectedFile.name}: {formatUploadSize(selectedFile.size)}
+                    {selectedFile.size > 60 * 1024 ** 3 && (
+                      <span className="text-red-600"> (too big, the limit is 60 GB)</span>
+                    )}
+                  </p>
+                )}
+                {upload && (
+                  <div className="mt-3" role="status" aria-live="polite">
+                    <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-blue-600 transition-all duration-300"
+                        style={{
+                          width: `${Math.min(100, (upload.sent / upload.total) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1.5">
+                      {upload.retrying
+                        ? "Connection lost. Trying again..."
+                        : `Uploaded ${formatUploadSize(upload.sent)} of ${formatUploadSize(upload.total)} (${Math.floor((upload.sent / upload.total) * 100)}%)`}
+                      {!upload.retrying && upload.bytesPerSecond > 0 && (
+                        <>
+                          {" at "}
+                          {formatUploadSize(upload.bytesPerSecond)}/s
+                          {upload.sent < upload.total &&
+                            `, ${formatDuration((upload.total - upload.sent) / upload.bytesPerSecond)} left`}
+                        </>
+                      )}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Keep this window open until the upload ends.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1562,8 +1708,9 @@ function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess
             </>
           )}
 
-          {/* Class Labels - Only for annotated frames tab OR optionally for videos */}
-          {activeTab === "annotated" && (
+          {/* Class Labels - Only for annotated frames tab OR optionally for videos.
+              Not when adding data: the batch has its class list already. */}
+          {activeTab === "annotated" && !addTo && (
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-2">
                 Class Labels (Optional)
@@ -1770,10 +1917,10 @@ function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess
           <div className="flex gap-3 pt-4">
             <button
               type="button"
-              onClick={onClose}
+              onClick={close}
               className="flex-1 px-4 py-2.5 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
             >
-              Cancel
+              {upload ? "Cancel upload" : "Cancel"}
             </button>
             <button
               type="submit"
@@ -1793,7 +1940,18 @@ function CreateBatchModal({ projectId, projectName, taskType, onClose, onSuccess
               {isLoading ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Creating...</span>
+                  <span>
+                    {upload && upload.sent < upload.total
+                      ? "Uploading..."
+                      : addTo
+                        ? "Adding..."
+                        : "Creating..."}
+                  </span>
+                </>
+              ) : addTo ? (
+                <>
+                  <Plus className="w-5 h-5" />
+                  <span>Add to Batch</span>
                 </>
               ) : activeTab === "r2" ? (
                 <>

@@ -11,6 +11,7 @@ Open a project on the **Projects** page, then click a batch to open it. The link
 | **Assign** | Gives images to annotators. See [Assigning work](/docs/web-assign). | Admins |
 | **Reassign** | Moves images from one annotator to others. | Admins |
 | **Labels** | Edits the classes of the batch. | Admins |
+| **Add data** | Adds more images or videos to this batch. See [Add data to a batch](/docs/web-batches). | Admins |
 | **Validate** | Runs the quality check. See [Review](/docs/web-review). | Admins |
 | **Download** | Exports the batch. See [Export](/docs/web-export). | Admins |
 | Green tick (**Mark Completed**) | Sets the batch status to Completed. | Admins |

@@ -1,6 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from . import views, desktop_views, dashboard_views, downtime_views, project_views, training_views
+from . import views, desktop_views, dashboard_views, downtime_views, project_views, training_views, uploads
 
 router = DefaultRouter()
 router.register(r'users', views.UserViewSet)
@@ -19,6 +19,9 @@ urlpatterns = [
     path('auth/update-password/', views.UpdatePasswordView.as_view(), name='update-password'),
     path('analytics/', views.AnalyticsView.as_view(), name='analytics'),
     path('dashboard/', dashboard_views.dashboard, name='dashboard'),
+    # Upload of one big file in pieces (up to 60 GB). See uploads.py.
+    path('uploads/', uploads.start, name='upload-start'),
+    path('uploads/<str:upload_id>/', uploads.detail, name='upload-detail'),
     # Auto update for the desktop annotator app. Public, see desktop_views.py.
     path('desktop/latest/', desktop_views.desktop_latest, name='desktop-latest'),
     path('desktop/files/<str:name>', desktop_views.desktop_file, name='desktop-file'),
