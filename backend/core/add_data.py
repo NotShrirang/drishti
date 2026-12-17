@@ -176,6 +176,11 @@ def _discard(job_id):
 
 def _match_classes(job, target):
     """{job class label id: class label of the real batch}. Creates missing classes."""
+    return _match_labels(ClassLabel.objects.filter(batch=job), target)
+
+
+def _match_labels(labels, target):
+    """{id of a label in `labels`: class label of `target`}. Creates missing classes."""
     by_name = {}
     by_id = {}
     for label in ClassLabel.objects.filter(batch=target):
@@ -183,7 +188,7 @@ def _match_classes(job, target):
         by_id[label.class_id] = label
 
     result = {}
-    for label in ClassLabel.objects.filter(batch=job):
+    for label in labels.order_by('batch_id', 'class_id'):
         name = label.name.strip()
         match = by_name.get(name.lower())
         if match is None and DEFAULT_NAME.match(name):
@@ -274,6 +279,123 @@ def merge(job_id):
         ])
     # The files of the left out duplicates, only after the database change is final.
     _remove_files(leftovers)
+
+
+IMPORTING = ('pending', 'downloading', 'extracting', 'splitting_frames', 'inferencing', 'processing', 'failed')
+MOVE_CHUNK = 2000
+
+
+def _recount(batch):
+    """Set the image counts of a batch from its active images."""
+    stats = Image.objects.filter(batch=batch, is_active=True).aggregate(
+        total=Count('id'),
+        annotated=Count('id', filter=Q(status__in=Image.DONE_STATUSES)),
+        verified=Count('id', filter=Q(status='verified')),
+    )
+    batch.total_images = stats['total']
+    batch.annotated_images = stats['annotated']
+    batch.verified_images = stats['verified']
+
+
+def move_images(image_ids, target):
+    """Move images into the batch `target`. Returns {'moved', 'skipped', 'missing'}.
+
+    - Boxes, status, the assigned annotator and review marks move with the image.
+    - Classes are matched by name. A class the target does not have is created there.
+    - An image whose file name is already in the target is skipped and stays where it is.
+    - Image files are not moved on disk. They stay in the folder of their first batch
+      (see files_used_by_other_batches, which protects that folder).
+    Raises ValueError with a text for the user when the move is not possible.
+    """
+    ids = []
+    for value in image_ids or []:
+        try:
+            ids.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        raise ValueError('No images were selected.')
+    chunks = lambda items: [items[i:i + MOVE_CHUNK] for i in range(0, len(items), MOVE_CHUNK)]
+
+    with transaction.atomic():
+        target = Batch.objects.select_for_update().select_related('project').get(pk=target.pk)
+        if target.is_deleted or target.append_to_id:
+            raise ValueError('This batch can not take images.')
+        if target.status in IMPORTING:
+            raise ValueError('This batch is still importing, or its import failed. Choose another one.')
+
+        rows = []
+        for part in chunks(ids):
+            rows += Image.objects.filter(id__in=part, is_active=True).exclude(batch=target).values_list(
+                'id', 'filename', 'batch_id')
+        source_ids = sorted({batch_id for _, _, batch_id in rows})
+        sources = list(Batch.objects.select_for_update().select_related('project').filter(pk__in=source_ids))
+        if any(source.task_type != target.task_type for source in sources):
+            raise ValueError('Images can only move between batches of the same kind '
+                             '(box batches or classification batches).')
+
+        have = set(Image.objects.filter(batch=target, is_active=True).values_list('filename', flat=True))
+        move_ids, skipped = [], 0
+        for image_id, filename, _ in rows:
+            if filename in have:
+                skipped += 1
+                continue
+            have.add(filename)
+            move_ids.append(image_id)
+
+        # The classes these images use, and how many boxes each has.
+        boxes, used = {}, set()
+        for part in chunks(move_ids):
+            for label_id, n in Annotation.objects.filter(image_id__in=part).values_list(
+                    'class_label_id').annotate(n=Count('id')):
+                boxes[label_id] = boxes.get(label_id, 0) + n
+            used.update(Image.objects.filter(id__in=part, class_label__isnull=False).values_list(
+                'class_label_id', flat=True))
+        used.update(boxes)
+        classes = _match_labels(ClassLabel.objects.filter(id__in=used), target) if used else {}
+
+        for old_id, new_label in classes.items():
+            for part in chunks(move_ids):
+                Annotation.objects.filter(image_id__in=part, class_label_id=old_id).update(class_label=new_label)
+                # A classification image has its class on the image itself.
+                Image.objects.filter(id__in=part, class_label_id=old_id).update(class_label=new_label)
+            if boxes.get(old_id):
+                ClassLabel.objects.filter(pk=new_label.pk).update(count=F('count') + boxes[old_id])
+                old = ClassLabel.objects.get(pk=old_id)
+                old.count = max(0, old.count - boxes[old_id])
+                old.save(update_fields=['count'])
+
+        open_moved = 0
+        for part in chunks(move_ids):
+            open_moved += Image.objects.filter(id__in=part).exclude(status__in=Image.DONE_STATUSES).count()
+            Image.objects.filter(id__in=part).update(batch=target)
+
+        _recount(target)
+        if open_moved and target.status == 'completed':
+            target.status = 'in_progress'  # unfinished images arrived, so the batch is open again
+        target.save(update_fields=['total_images', 'annotated_images', 'verified_images', 'status', 'updated_at'])
+        for source in sources:
+            _recount(source)
+            source.save(update_fields=['total_images', 'annotated_images', 'verified_images', 'updated_at'])
+
+    return {'moved': len(move_ids), 'skipped': skipped, 'missing': len(ids) - len(rows)}
+
+
+def files_used_by_other_batches(batch):
+    """True when images of another batch have their files in this batch's folders.
+
+    Moved images (and added data) keep their files where the first import put them. The
+    folder of a batch must not be removed while another batch still shows files from it.
+    """
+    folders = [os.path.join(str(settings.MEDIA_ROOT), 'batches', str(batch.id))]
+    if batch.local_path:
+        folders.append(batch.local_path)
+    for folder in folders:
+        prefix = folder.rstrip(os.sep) + os.sep
+        if Image.objects.exclude(batch=batch).filter(file_path__startswith=prefix).exists():
+            return True
+    return False
 
 
 def job_of(target, job_id):

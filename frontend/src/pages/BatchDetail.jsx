@@ -52,7 +52,9 @@ import {
   FolderDown,
   SkipForward,
   Plus,
+  FolderInput,
 } from "lucide-react";
+import MoveImagesModal from "../components/MoveImagesModal";
 import { CreateBatchModal, DownloadProgressModal } from "./Batches";
 
 export default function BatchDetail() {
@@ -89,6 +91,8 @@ export default function BatchDetail() {
   const [annotators, setAnnotators] = useState([]); // list of annotators
   const [selectedImages, setSelectedImages] = useState([]); // array of selected image IDs
   const [isDeletingImages, setIsDeletingImages] = useState(false);
+  const [showMove, setShowMove] = useState(false); // the "move to another batch" window
+  const [moveNote, setMoveNote] = useState(null); // result of the last move
   const [showAssignSelectedDropdown, setShowAssignSelectedDropdown] =
     useState(false);
   const [isAssigningSelected, setIsAssigningSelected] = useState(false);
@@ -2357,6 +2361,15 @@ export default function BatchDetail() {
                   )}
 
                   {/* Delete Selected Button */}
+                  {hasAdminAccess() && (
+                    <button
+                      onClick={() => setShowMove(true)}
+                      className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg font-medium transition-colors whitespace-nowrap"
+                    >
+                      <FolderInput className="w-4 h-4" />
+                      Move ({selectedImages.length})
+                    </button>
+                  )}
                   <button
                     onClick={handleDeleteSelectedImages}
                     disabled={isDeletingImages}
@@ -2580,6 +2593,48 @@ export default function BatchDetail() {
             loadBatchData();
           }}
         />
+      )}
+
+      {/* Move the selected images to another batch */}
+      {showMove && (
+        <MoveImagesModal
+          batch={batch}
+          imageIds={selectedImages}
+          onClose={() => setShowMove(false)}
+          onMoved={(result) => {
+            setShowMove(false);
+            setSelectedImages([]);
+            setMoveNote(result);
+            // Skipped images stay here, so load the page again instead of guessing.
+            loadBatchData();
+            loadImagesInternal(1, true);
+          }}
+        />
+      )}
+      {moveNote && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-3 bg-slate-900 text-white text-sm rounded-xl shadow-lg max-w-[90vw]"
+        >
+          <span>
+            Moved {moveNote.moved.toLocaleString()} image{moveNote.moved === 1 ? "" : "s"} to{" "}
+            <Link to={`/batches/${moveNote.target.id}`} className="underline font-medium">
+              {moveNote.target.name}
+            </Link>
+            .
+            {moveNote.skipped > 0 &&
+              ` ${moveNote.skipped.toLocaleString()} stayed here, because the other batch already has ${
+                moveNote.skipped === 1 ? "an image" : "images"
+              } with the same file name.`}
+          </span>
+          <button
+            onClick={() => setMoveNote(null)}
+            className="p-1 hover:bg-white/10 rounded"
+            aria-label="Close this message"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       )}
 
       {/* Add data: the same window as "New batch", then the same progress window */}

@@ -1976,6 +1976,28 @@ class BatchViewSet(viewsets.ModelViewSet):
         """The "add data" jobs of this batch that still run, or that failed in the last day."""
         return Response(add_data.open_jobs(self.get_object()))
 
+    @action(detail=True, methods=['get'])
+    def move_targets(self, request, pk=None):
+        """The batches that images of this batch can move to: a short list for the picker.
+
+        Same kind of project (boxes or classification), not this batch, not importing.
+        """
+        batch = self.get_object()
+        classification = batch.task_type == 'classification'
+        others = Batch.objects.filter(is_deleted=False, append_to__isnull=True).exclude(pk=batch.pk).exclude(
+            status__in=add_data.IMPORTING)
+        if classification:
+            others = others.filter(project__task_type='classification')
+        else:
+            others = others.exclude(project__task_type='classification')
+        return Response([
+            {'id': b['id'], 'name': b['name'], 'project': b['project_id'],
+             'project_name': b['project__name'] or '', 'total_images': b['total_images'],
+             'same_project': b['project_id'] == batch.project_id}
+            for b in others.order_by('project__name', 'name').values(
+                'id', 'name', 'project_id', 'project__name', 'total_images')
+        ])
+
     def _status_payload(self, batch):
         # Get processing progress or empty dict
         progress = batch.processing_progress or {}
@@ -3662,6 +3684,29 @@ class ImageViewSet(viewsets.ModelViewSet):
         })
     
     @action(detail=False, methods=['post'])
+    def bulk_move(self, request):
+        """Move images to another batch. Admins only.
+
+        Body: {"image_ids": [..], "target_batch_id": n}
+        Answer: {"moved": n, "skipped": n, "missing": n, "target": {"id", "name"}}
+        Boxes, status and the assigned annotator move with each image. An image whose file
+        name is already in the target batch is skipped. See add_data.move_images.
+        """
+        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
+            return Response({'error': 'Only admins can move images'}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            target = Batch.objects.get(pk=int(request.data.get('target_batch_id')), is_deleted=False)
+        except (Batch.DoesNotExist, TypeError, ValueError):
+            return Response({'error': 'Choose the batch to move the images to'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            result = add_data.move_images(request.data.get('image_ids'), target)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        logger.info('%s moved %s images to batch %s (%s skipped)',
+                    request.user.username, result['moved'], target.id, result['skipped'])
+        return Response({**result, 'target': {'id': target.id, 'name': target.name}})
+
+    @action(detail=False, methods=['post'])
     def bulk_delete(self, request):
         """Soft delete multiple images by marking them as inactive"""
         image_ids = request.data.get('image_ids', [])
@@ -3824,7 +3869,11 @@ class ImageViewSet(viewsets.ModelViewSet):
         for batch_id in affected_batch_ids:
             try:
                 batch = Batch.objects.get(id=batch_id)
-                if batch.images.count() == 0:
+                if batch.images.count() == 0 and add_data.files_used_by_other_batches(batch):
+                    # Images that were moved to another batch still have their files in this
+                    # batch's folder. Remove the empty batch, keep the folder.
+                    batch.delete()
+                elif batch.images.count() == 0:
                     # No images left at all — hard delete the batch
                     if batch.local_path and os.path.exists(batch.local_path):
                         try:

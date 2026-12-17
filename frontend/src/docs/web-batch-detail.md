@@ -59,9 +59,30 @@ Click a tile to open it in the annotate screen. The filters go with it. So **Nex
 1. Tick the checkbox on tiles, or click **Select All**. Select All takes every image that matches the filters, also the ones that are not loaded yet.
 2. Then use one of these:
    - **Assign Selected** (admins): pick an annotator. All selected images go to that person.
+   - **Move** (admins): moves the selected images to another batch. See below.
    - **Delete**: moves the selected images to Trash, after a confirm.
 
 Changing a filter clears the selection.
+
+**Move images to another batch**
+
+1. Select the images and click **Move**.
+2. Pick the batch in the list. Batches of this project come first. You can search by batch or project name.
+3. Click **Move to ...**. A message at the bottom tells how many images moved, with a link to the other batch.
+
+What moves with an image:
+
+- Its boxes, its status (not started, annotated, verified and so on), and review marks.
+- The assigned annotator. The image stays in that person's work, now in the other batch.
+
+Rules:
+
+- **Classes are matched by name.** If the other batch has no class with that name, the class is added there.
+- **Same file name:** if the other batch already has an image with that file name, the image is skipped and stays where it is.
+- **Same kind only:** box batches and classification batches can not be mixed.
+- A batch that is still importing is not in the list.
+- If the other batch was **completed** and it gets unfinished images, it goes back to **in progress**.
+- There is no undo button. To undo, open the other batch, select the images and move them back.
 
 ### Stats
 

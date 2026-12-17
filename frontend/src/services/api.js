@@ -90,6 +90,8 @@ export const batchesAPI = {
   // params: { project: id } gives the batches of one project.
   getAll: (params) => api.get('/batches/', { params }),
   getById: (id) => api.get(`/batches/${id}/`),
+  // The batches that images of this batch can be moved to.
+  getMoveTargets: (id) => api.get(`/batches/${id}/move_targets/`),
   create: (data) => api.post('/batches/', data),
   update: (id, data) => api.patch(`/batches/${id}/`, data),
   createFromVideos: (data) => api.post('/batches/create_from_videos/', data),
@@ -163,6 +165,8 @@ export const imagesAPI = {
   rectify: (id) => api.post(`/images/${id}/rectify/`),
   delete: (id) => api.delete(`/images/${id}/`),
   bulkDelete: (data) => api.post('/images/bulk_delete/', data),
+  // { image_ids, target_batch_id }: moves the images, with their boxes, to another batch.
+  bulkMove: (data) => api.post('/images/bulk_move/', data),
   getMyWork: () => api.get('/images/my_work/'),
   getTrash: (params) => api.get('/images/trash/', { params }),
   restore: (data) => api.post('/images/restore/', data),
