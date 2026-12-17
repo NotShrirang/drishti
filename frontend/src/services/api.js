@@ -69,6 +69,10 @@ export const usersAPI = {
   create: (data) => api.post('/users/', data),
   update: (id, data) => api.patch(`/users/${id}/`, data),
   delete: (id) => api.delete(`/users/${id}/`),
+  // Soft delete. The check tells how many unfinished images the user still holds.
+  deactivateCheck: (id) => api.get(`/users/${id}/deactivate/`),
+  deactivate: (id, releaseImages = true) =>
+    api.post(`/users/${id}/deactivate/`, { release_images: releaseImages }),
   getAnnotators: () => api.get('/users/annotators/'),
 };
 

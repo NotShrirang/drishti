@@ -108,8 +108,132 @@ export async function uploadInPieces(file, { onProgress, signal } = {}) {
   }
 }
 
+/**
+ * Upload several files, three at a time, and return their upload ids in the same order
+ * (for "upload_ids" of a batch endpoint).
+ * onProgress({ sent, total, bytesPerSecond, retrying, filesDone, filesTotal }).
+ * If one file fails or the upload is cancelled, the files already on the server are removed.
+ */
+export async function uploadFiles(files, { onProgress, signal } = {}) {
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  const sentOf = files.map(() => 0);
+  const retryingOf = files.map(() => false);
+  const ids = files.map(() => null);
+  let filesDone = 0;
+  let next = 0;
+  // Stops the other files when one fails. Follows the caller's signal too.
+  const stop = new AbortController();
+  signal?.addEventListener("abort", () => stop.abort());
+
+  const samples = [{ at: Date.now(), sent: 0 }];
+  let lastReport = 0;
+  const report = (force = false) => {
+    const at = Date.now();
+    if (!force && at - lastReport < 200) return;
+    lastReport = at;
+    const sent = sentOf.reduce((sum, n) => sum + n, 0);
+    samples.push({ at, sent });
+    while (samples.length > 2 && at - samples[0].at > 8000) samples.shift();
+    const seconds = (at - samples[0].at) / 1000;
+    onProgress?.({
+      sent,
+      total,
+      bytesPerSecond: seconds > 0.5 ? (sent - samples[0].sent) / seconds : 0,
+      retrying: retryingOf.some(Boolean),
+      filesDone,
+      filesTotal: files.length,
+    });
+  };
+
+  const worker = async () => {
+    while (next < files.length && !stop.signal.aborted) {
+      const index = next++;
+      ids[index] = await uploadInPieces(files[index], {
+        signal: stop.signal,
+        onProgress: (p) => {
+          sentOf[index] = p.sent;
+          retryingOf[index] = Boolean(p.retrying);
+          report();
+        },
+      });
+      sentOf[index] = files[index].size;
+      retryingOf[index] = false;
+      filesDone += 1;
+      report(true);
+    }
+  };
+
+  report(true);
+  const results = await Promise.allSettled(
+    Array.from({ length: Math.min(3, files.length) }, async () => {
+      try {
+        await worker();
+      } catch (error) {
+        stop.abort();
+        throw error;
+      }
+    }),
+  );
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) {
+    // uploadInPieces removed the file it was sending. Remove the finished ones too.
+    ids.filter(Boolean).forEach((id) => api.delete(`/uploads/${id}/`).catch(() => {}));
+    // Report the real error, not the "cancelled" of the files that were stopped after it.
+    const real = results.find((r) => r.status === "rejected" && !isCancel(r.reason));
+    throw (signal?.aborted ? failed : real || failed).reason;
+  }
+  return ids;
+}
+
+/** Remove uploads that will not be used (the batch call after them failed). */
+export function discardUploads(ids) {
+  (ids || []).filter(Boolean).forEach((id) => api.delete(`/uploads/${id}/`).catch(() => {}));
+}
+
+// File types the import understands, per tab of the batch window.
+const IMAGE_TYPES = ["jpg", "jpeg", "png", "bmp", "webp"];
+const VIDEO_TYPES = ["mp4", "avi", "mov", "mkv", "flv", "wmv", "webm"];
+export const ACCEPTED_TYPES = {
+  annotated: ["zip", ...IMAGE_TYPES, "txt"],
+  videos: ["zip", ...VIDEO_TYPES],
+};
+export const extensionOf = (name) => (name.includes(".") ? name.split(".").pop().toLowerCase() : "");
+export const isVideoFile = (file) => VIDEO_TYPES.includes(extensionOf(file.name));
+
+/**
+ * The files of a drop. A dropped folder gives all the files inside it (sub-folders too).
+ * Stops at `limit` files.
+ */
+export async function filesFromDrop(dataTransfer, limit = 5000) {
+  const entries = Array.from(dataTransfer.items || [])
+    .map((item) => (item.webkitGetAsEntry ? item.webkitGetAsEntry() : null))
+    .filter(Boolean);
+  // No folder support in this browser, or nothing but plain files.
+  if (!entries.length || entries.every((entry) => entry.isFile)) {
+    return Array.from(dataTransfer.files || []).slice(0, limit);
+  }
+  const files = [];
+  const walk = async (entry) => {
+    if (files.length >= limit) return;
+    if (entry.isFile) {
+      files.push(await new Promise((resolve, reject) => entry.file(resolve, reject)));
+      return;
+    }
+    const reader = entry.createReader();
+    // readEntries gives the content in parts. An empty part means the end.
+    for (;;) {
+      const part = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!part.length) break;
+      for (const child of part) await walk(child);
+    }
+  };
+  for (const entry of entries) await walk(entry);
+  return files;
+}
+
 export function formatBytes(bytes) {
   if (!bytes || bytes < 0) return "0 MB";
+  if (bytes < 0.1 * MB) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   if (bytes >= 1024 * MB) return `${(bytes / (1024 * MB)).toFixed(bytes >= 10240 * MB ? 1 : 2)} GB`;
   return `${(bytes / MB).toFixed(bytes >= 100 * MB ? 0 : 1)} MB`;
 }

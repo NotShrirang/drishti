@@ -254,13 +254,88 @@ class UserViewSet(viewsets.ModelViewSet):
             return UserCreateSerializer
         return UserSerializer
     
+    ADMIN_ROLES = ['ml_engineer', 'data_admin', 'super_admin']
+
     def get_queryset(self):
-        queryset = User.objects.all()
+        # Deactivated users are hidden from the whole API. Their past work stays.
+        queryset = User.objects.filter(is_active=True)
         role = self.request.query_params.get('role')
         if role:
             queryset = queryset.filter(role=role)
         return queryset
-    
+
+    def _may_manage(self, request, target):
+        """None when the request user may change `target`, or the 403 answer.
+
+        Admins manage annotators. Only a super admin manages other admins.
+        """
+        role = getattr(request.user, 'role', None)
+        if role not in self.ADMIN_ROLES:
+            return Response({'error': 'Only admins can change users'}, status=status.HTTP_403_FORBIDDEN)
+        if role != 'super_admin' and target.role != 'data_annotator' and target.pk != request.user.pk:
+            return Response(
+                {'error': 'Only a Super Admin can change another admin'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        return None
+
+    def update(self, request, *args, **kwargs):
+        target = self.get_object()
+        denied = self._may_manage(request, target)
+        if denied:
+            return denied
+        # Only a super admin can give or take an admin role.
+        new_role = request.data.get('role')
+        if new_role and new_role != target.role and request.user.role != 'super_admin':
+            return Response({'error': 'Only a Super Admin can change roles'}, status=status.HTTP_403_FORBIDDEN)
+        # The mobile app sends is_active with its edit form. False means deactivate.
+        # True changes nothing: a deactivated user is not reachable here at all.
+        if request.data.get('is_active') in (False, 'false'):
+            return self.deactivate(request, pk=kwargs.get('pk'))
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        """DELETE never removes a user and their work. It deactivates, like the action below."""
+        return self.deactivate(request, *args, **kwargs)
+
+    @action(detail=True, methods=['get', 'post'])
+    def deactivate(self, request, pk=None):
+        """Deactivate a user (soft delete).
+
+        GET  tells what would happen: {"open_images": n}.
+        POST does it. Body: {"release_images": true} also unassigns the user's images that
+             are not done, so they can go to someone else. Done work is never touched.
+
+        The user can not sign in any more, a token they still hold stops working, and they
+        disappear from every list. Only the Django admin panel (/admin/) can make the user
+        active again.
+        """
+        target = self.get_object()
+        denied = self._may_manage(request, target)
+        if denied:
+            return denied
+        if target.pk == request.user.pk:
+            return Response({'error': 'You can not deactivate your own account'}, status=status.HTTP_400_BAD_REQUEST)
+
+        open_images = Image.objects.filter(
+            assigned_to=target, is_active=True, batch__is_deleted=False,
+            status__in=['inferred', 'being_annotated'],
+        )
+        if request.method == 'GET':
+            return Response({'id': target.id, 'username': target.username, 'open_images': open_images.count()})
+
+        released = 0
+        with transaction.atomic():
+            if request.data.get('release_images', True) not in (False, 'false', '0', 0):
+                released = open_images.update(assigned_to=None, assigned_at=None, status='inferred')
+            target.is_active = False
+            target.save(update_fields=['is_active'])
+        logger.info(
+            'User %s (id %s) was deactivated by %s. Images unassigned: %s',
+            target.username, target.id, request.user.username, released,
+        )
+        return Response({'id': target.id, 'username': target.username, 'released_images': released})
+
     def create(self, request):
         """Create new user - ML Engineers, Data Admins, and Super Admins only"""
         if not request.user.is_authenticated:
@@ -284,7 +359,7 @@ class UserViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def annotators(self, request):
         """Get all data annotators with their stats and performance metrics"""
-        annotators = User.objects.filter(role='data_annotator')
+        annotators = User.objects.filter(role='data_annotator', is_active=True)
         stats = []
         
         for annotator in annotators:
@@ -343,38 +418,6 @@ class UserViewSet(viewsets.ModelViewSet):
             })
         
         return Response(stats)
-    
-    def update(self, request, *args, **kwargs):
-        """Update user - ML Engineers and Data Admins only"""
-        if not request.user.is_authenticated:
-            return Response(
-                {'error': 'Authentication required'},
-                status=status.HTTP_401_UNAUTHORIZED
-            )
-        
-        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
-            return Response(
-                {'error': 'Only ML Engineers, Data Admins, and Super Admins can update users'},
-                status=status.HTTP_403_FORBIDDEN
-            )
-        
-        return super().update(request, *args, **kwargs)
-    
-    def partial_update(self, request, *args, **kwargs):
-        """Partial update user - ML Engineers and Data Admins only"""
-        if not request.user.is_authenticated:
-            return Response(
-                {'error': 'Authentication required'},
-                status=status.HTTP_401_UNAUTHORIZED
-            )
-        
-        if getattr(request.user, 'role', None) not in ['ml_engineer', 'data_admin', 'super_admin']:
-            return Response(
-                {'error': 'Only ML Engineers, Data Admins, and Super Admins can update users'},
-                status=status.HTTP_403_FORBIDDEN
-            )
-        
-        return super().partial_update(request, *args, **kwargs)
 
 
 # ============== Batches ==============
@@ -960,13 +1003,16 @@ class BatchViewSet(viewsets.ModelViewSet):
         add_data.target_of(request)  # refuses a wrong "append_to" before the file is used
         # The file comes in the request ("file"), or it was uploaded in pieces before
         # ("upload_id", see core/uploads.py). Big files only work the second way.
+        # "upload_ids" is a list: several zips, loose images and label files in one batch.
         uploaded_file = data.get('file')
-        upload_id = request.data.get('upload_id')
+        upload_ids = uploads.ids_from(request)
+        one_zip = False
         if not uploaded_file:
             try:
-                uploads.check(upload_id, request.user)
+                metas = uploads.check_all(upload_ids, request.user)
             except uploads.UploadError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            one_zip = len(metas) == 1 and metas[0]['filename'].lower().endswith('.zip')
 
         # Create batch record
         batch = add_data.new_batch(
@@ -991,8 +1037,13 @@ class BatchViewSet(viewsets.ModelViewSet):
                 with open(file_path, 'wb+') as destination:
                     for chunk in uploaded_file.chunks():
                         destination.write(chunk)
+            elif one_zip:
+                uploads.take(upload_ids[0], request.user, file_path)
             else:
-                uploads.take(upload_id, request.user, file_path)
+                # Several files, or loose images: they go into a folder under their own
+                # names. The import unpacks the zips among them.
+                file_path = os.path.join(batch_dir, 'files')
+                uploads.take_many(upload_ids, request.user, file_path)
 
             batch.local_path = file_path # Point to the zip file for now
             batch.status = 'downloading' # Use downloading state to indicate file is ready to be processed
@@ -1040,13 +1091,14 @@ class BatchViewSet(viewsets.ModelViewSet):
         data = serializer.validated_data
         add_data.target_of(request)  # refuses a wrong "append_to" before the file is used
         # "file" in the request, or "upload_id" of a file uploaded in pieces before.
+        # "upload_ids" is a list: several videos and zips of videos in one batch.
         uploaded_file = data.get('file')
-        upload_id = request.data.get('upload_id')
+        upload_ids = uploads.ids_from(request)
         if uploaded_file:
             upload_name = uploaded_file.name
         else:
             try:
-                upload_name = uploads.check(upload_id, request.user)['filename']
+                upload_name = uploads.check_all(upload_ids, request.user)[0]['filename']
             except uploads.UploadError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1090,10 +1142,14 @@ class BatchViewSet(viewsets.ModelViewSet):
                 with open(file_path, 'wb+') as destination:
                     for chunk in uploaded_file.chunks():
                         destination.write(chunk)
+            elif len(upload_ids) == 1:
+                uploads.take(upload_ids[0], request.user, file_path)
             else:
-                uploads.take(upload_id, request.user, file_path)
+                # Several files go into a folder under their own names.
+                file_path = os.path.join(batch_dir, 'uploaded')
+                uploads.take_many(upload_ids, request.user, file_path)
 
-            batch.local_path = file_path 
+            batch.local_path = file_path
             batch.status = 'downloading'
             batch.progress_message = 'File uploaded successfully'
             batch.save()
@@ -1162,8 +1218,26 @@ class BatchViewSet(viewsets.ModelViewSet):
             os.makedirs(frames_dir, exist_ok=True)
             os.makedirs(output_dir, exist_ok=True)
 
+            # Several uploaded files: a folder of videos and zips of videos.
+            if os.path.isdir(file_path):
+                batch.status = 'extracting'
+                batch.progress_message = 'Preparing the uploaded files...'
+                update_progress(stage='extracting')
+                batch.save()
+                for name in sorted(os.listdir(file_path)):
+                    path = os.path.join(file_path, name)
+                    if name.lower().endswith('.zip'):
+                        try:
+                            with zipfile.ZipFile(path, 'r') as zip_ref:
+                                # Its own folder, so two zips can hold files with the same name.
+                                zip_ref.extractall(os.path.join(staging_dir, os.path.splitext(name)[0]))
+                        except zipfile.BadZipFile:
+                            raise Exception(f"Invalid zip file: {name}")
+                        os.remove(path)
+                    else:
+                        shutil.move(path, os.path.join(staging_dir, name))
             # Check if zip or video file
-            if file_path.lower().endswith('.zip'):
+            elif file_path.lower().endswith('.zip'):
                 batch.status = 'extracting'
                 batch.progress_message = 'Extracting zip file...'
                 update_progress(stage='extracting') # Map to extracting or keep downloading?
@@ -1395,19 +1469,33 @@ class BatchViewSet(viewsets.ModelViewSet):
             batch.progress_message = 'Extracting zip file...'
             batch.save()
             
-            download_dir = os.path.dirname(file_path)
-            
-            # Extract zip
-            try:
-                with zipfile.ZipFile(file_path, 'r') as zip_ref:
-                    zip_ref.extractall(download_dir)
-            except zipfile.BadZipFile:
-                raise Exception("Invalid zip file")
-            # The zip can be tens of GB and is not needed any more.
-            try:
-                os.remove(file_path)
-            except OSError:
-                pass
+            if os.path.isdir(file_path):
+                # Several uploaded files: loose images and label files stay where they are.
+                # Each zip among them is unpacked into a folder with its own name, so two
+                # zips can hold files with the same name.
+                download_dir = file_path
+                to_extract = [
+                    (os.path.join(file_path, name), os.path.join(file_path, os.path.splitext(name)[0]))
+                    for name in sorted(os.listdir(file_path)) if name.lower().endswith('.zip')
+                ]
+            else:
+                download_dir = os.path.dirname(file_path)
+                to_extract = [(file_path, download_dir)]
+
+            for zip_path, target_dir in to_extract:
+                try:
+                    with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+                        zip_ref.extractall(target_dir)
+                except zipfile.BadZipFile:
+                    raise Exception(
+                        "Invalid zip file" if len(to_extract) == 1
+                        else f"Invalid zip file: {os.path.basename(zip_path)}"
+                    )
+                # The zip can be tens of GB and is not needed any more.
+                try:
+                    os.remove(zip_path)
+                except OSError:
+                    pass
 
             # Update status to processing
             batch.status = 'processing'
@@ -3775,7 +3863,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
         
         try:
             batch = Batch.objects.get(id=data['batch_id'])
-            annotator = User.objects.get(id=data['annotator_id'], role='data_annotator')
+            annotator = User.objects.get(id=data['annotator_id'], role='data_annotator', is_active=True)
         except (Batch.DoesNotExist, User.DoesNotExist) as e:
             return Response(
                 {'error': str(e)},
@@ -3962,7 +4050,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
                 continue
                 
             try:
-                annotator = User.objects.get(id=annotator_id, role='data_annotator')
+                annotator = User.objects.get(id=annotator_id, role='data_annotator', is_active=True)
             except User.DoesNotExist:
                 continue
             
@@ -4011,7 +4099,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
         try:
             batch = Batch.objects.get(id=data['batch_id'])
             from_annotator = User.objects.get(id=data['from_annotator_id'])
-            to_annotator = User.objects.get(id=data['to_annotator_id'], role='data_annotator')
+            to_annotator = User.objects.get(id=data['to_annotator_id'], role='data_annotator', is_active=True)
         except (Batch.DoesNotExist, User.DoesNotExist) as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
@@ -4104,7 +4192,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
         if mode == 'single':
             # Reassign all to single annotator
             try:
-                to_annotator = User.objects.get(id=data['to_annotator_id'], role='data_annotator')
+                to_annotator = User.objects.get(id=data['to_annotator_id'], role='data_annotator', is_active=True)
             except User.DoesNotExist:
                 return Response({'error': 'Target annotator not found'}, status=status.HTTP_400_BAD_REQUEST)
             
@@ -4138,7 +4226,8 @@ class AssignmentViewSet(viewsets.ModelViewSet):
             annotator_ids = [ta['annotator_id'] for ta in target_annotators]
             valid_annotators = list(User.objects.filter(
                 id__in=annotator_ids,
-                role='data_annotator'
+                role='data_annotator',
+                is_active=True
             ))
             
             if len(valid_annotators) < 2:
@@ -4173,7 +4262,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
                     percentage = ta.get('percentage', 0)
                     
                     try:
-                        annotator = User.objects.get(id=annotator_id, role='data_annotator')
+                        annotator = User.objects.get(id=annotator_id, role='data_annotator', is_active=True)
                     except User.DoesNotExist:
                         continue
                     

@@ -71,4 +71,33 @@ The tabs **All**, **SUPER ADMIN**, **ML ENGINEER**, **DATA ADMIN** and **DATA AN
 | **QA Validated** | Boxes of the user that the quality check has looked at. |
 | **QA Issues** | Boxes that the quality check marked. |
 | **Error Rate** | QA issues as a percent of QA validated. |
-| **Status** | Active or Inactive. |
+| **Status** | Active. Deactivated users are not listed. |
+
+## Deactivate a user
+
+Use this when someone leaves the team. The account is switched off, not deleted.
+
+1. Click **Deactivate** in the user's row.
+2. If the user still has unfinished images, the window shows how many. Keep the box ticked to unassign them, so you can give them to someone else.
+3. Click **Deactivate user**.
+
+What happens:
+
+- The user is signed out at once on the web, desktop and Android apps, and can not sign in again.
+- The user leaves the Users page and every list for assigning work.
+- Finished work, boxes and stats of the user stay as they are.
+
+Who can do it:
+
+| You are | You can deactivate |
+|---|---|
+| Super Admin | Anyone except yourself |
+| ML Engineer, Data Admin | Data annotators |
+
+**You can not undo this in the app.** Only the admin panel can bring a user back:
+
+1. Open `/admin/` on the server and sign in. You need an account with staff access.
+2. Go to **Users** and set the filter **Active** to **No**.
+3. Tick the user, choose the action **Reactivate selected users** and click **Go**.
+
+The user can sign in again with the old password. Images that were unassigned do not come back by themselves. Assign them again.

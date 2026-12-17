@@ -49,9 +49,9 @@ Only the project changes. The images, boxes and assignments stay as they are.
 
 ## Before you start
 
-1. **Images must come as a zip file or a Google Drive link.** You cannot upload loose image files or a folder from your PC.
+1. **Data comes from your PC or from a Google Drive link.** From your PC you can upload loose images, label files, videos, zips, or a whole folder.
 2. **Image types**: .jpg, .jpeg, .png, .bmp, .webp.
-3. **Upload size**: one upload can be up to 500 MB. Through a public internet address the limit can be lower, about 100 MB. The page does not check the size before it uploads. For bigger data, use a Google Drive link, or ask the person who runs the server to import the file on the server.
+3. **Upload size**: each file can be up to 60 GB. See [Upload files from your PC](#upload-files-from-your-pc).
 4. **Google Drive items must be shared as "Anyone with the link".**
 5. **Video batches need a model.** Upload one on the **Models** page first. See [Models](/docs/web-models).
 
@@ -66,7 +66,7 @@ Use this for images. They may already have YOLO label files, or have no labels a
 1. Type the **Batch Name**.
 2. Choose the **Source Type**:
    - **Google Drive Link**: a link to a folder or a zip file.
-   - **Direct Upload**: pick a `.zip` file from your PC.
+   - **Direct Upload**: drop or pick images, label files and zips from your PC. See [Upload files from your PC](#upload-files-from-your-pc).
 3. Optional: fill in **Class Labels**. There are three ways:
    - **Manual**: type each name and pick a colour.
    - **Upload**: pick a `classes.txt` file.
@@ -89,7 +89,7 @@ Use this for videos. The server cuts them into frames, and a model draws the fir
 1. Type the **Batch Name**.
 2. Choose the source:
    - **Google Drive Link**: a folder, a zip file or one video.
-   - **Direct Upload**: a `.zip`, `.mp4`, `.avi`, `.mov`, `.mkv` or `.webm` file.
+   - **Direct Upload**: drop or pick one or more videos, or zips of videos.
 3. Pick the **YOLO Model for Inference**. Only active models are listed. If the list is empty, click **Go to Models** and upload one.
 4. Set **Extract Every N Frames**. The default is 20. For a 30 fps video, 30 means one frame per second. A smaller number gives more frames.
 5. Click **Process Videos**.
@@ -123,11 +123,25 @@ After you create a batch, a window shows the steps.
 - When it ends, click **View Batch & Start Annotating**.
 - If it fails, the window shows the error text.
 
-## Upload a big file
+## Upload files from your PC
 
-**Direct Upload** takes a file of any size up to **60 GB**.
+With **Direct Upload** you can drop files on the window, or click the drop area to choose them. You can drop many files at once, and you can drop a folder.
 
-- The web app sends the file in pieces of 32 MB. A bar shows how much is sent, the speed and the time left.
+| Tab | Files it takes |
+|---|---|
+| Annotated Frames | Images (`.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp`), their `.txt` label files, and zips of both |
+| Raw Videos | Videos (`.mp4`, `.avi`, `.mov`, `.mkv`, `.flv`, `.wmv`, `.webm`) and zips of videos |
+
+- A label file belongs to the image with the same name: `road_01.txt` goes with `road_01.jpg`.
+- Files of another type are left out, and the window tells you how many.
+- If you drop only videos on the **Annotated Frames** tab, the window moves to **Raw Videos** by itself.
+- Images and videos cannot go into one upload. Use the tab for each.
+- The limit is 5,000 files in one upload. For more, put them in a zip. A zip is also faster for thousands of small files.
+- Each file can be up to **60 GB**.
+
+How the upload works:
+
+- The web app sends each file in pieces of 32 MB, three files at a time. A bar shows how much is sent, the speed and the time left.
 - If the connection drops for a short time, the upload waits and continues where it stopped. You do not start again.
 - **Keep the window open until the upload ends.** If you close the tab, the upload stops and you must start it again.
 - **Cancel upload** stops it and removes the part that is already on the server.

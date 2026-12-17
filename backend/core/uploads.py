@@ -14,6 +14,8 @@ A piece may not leave a hole: its offset can not be past the bytes received so f
 
 When the file is complete, a batch endpoint takes it with take(): for example
 POST /api/batches/create_from_file/ with "upload_id" in place of "file".
+Several files (images, label files, videos, zips) go the same way, one upload each, and the
+batch endpoint gets "upload_ids": a list. It takes them with take_many().
 
 The files are in MEDIA_ROOT/uploads/<id>/. That is the same disk as the batches, so take()
 is a rename and does not copy the file.
@@ -34,9 +36,11 @@ ADMIN_ROLES = ['data_admin', 'ml_engineer', 'super_admin']
 MAX_SIZE = 60 * 1024 ** 3          # 60 GB
 PIECE_SIZE = 32 * 1024 ** 2        # the size the web app starts with
 MAX_PIECE = 512 * 1024 ** 2
+MAX_FILES = 5000                   # files in one batch request. More than that: use a zip.
 STALE_SECONDS = 3 * 24 * 3600      # an upload nobody finished or took
 READ_BLOCK = 1024 * 1024
 ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
+_last_cleanup = 0.0
 
 
 class UploadError(Exception):
@@ -80,6 +84,12 @@ def _meta(upload_id, user):
 
 def _remove_stale():
     """Remove uploads that were started long ago and never used."""
+    # At most every 10 minutes per server process: a batch of 1,000 loose images starts
+    # 1,000 uploads, and each of them should not read the whole folder.
+    global _last_cleanup
+    if time.time() - _last_cleanup < 600:
+        return
+    _last_cleanup = time.time()
     root = _root()
     try:
         names = os.listdir(root)
@@ -119,6 +129,56 @@ def take(upload_id, user, destination):
         shutil.move(meta['data'], destination)
     shutil.rmtree(meta['folder'], ignore_errors=True)
     return meta
+
+
+def ids_from(request):
+    """The upload ids of a batch request: "upload_ids" (a list, or a JSON list in a form
+    field) and the older single "upload_id"."""
+    value = request.data.get('upload_ids')
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            value = [value]
+    ids = [str(v) for v in value] if isinstance(value, (list, tuple)) else []
+    single = request.data.get('upload_id')
+    if single and str(single) not in ids:
+        ids.append(str(single))
+    return ids
+
+
+def check_all(upload_ids, user):
+    """The details of several complete uploads, in the same order. Raises UploadError."""
+    if not upload_ids:
+        raise UploadError('No file was uploaded.')
+    if len(upload_ids) > MAX_FILES:
+        raise UploadError(f'Too many files: the limit is {MAX_FILES}. Put them in a zip.')
+    return [check(upload_id, user) for upload_id in upload_ids]
+
+
+def take_many(upload_ids, user, folder):
+    """Move complete uploads into `folder`, each under its own file name.
+
+    Nothing moves unless every upload is complete. Two files with the same name both stay:
+    the second one gets "_2" before its extension. Returns the new paths.
+    """
+    metas = check_all(upload_ids, user)
+    os.makedirs(folder, exist_ok=True)
+    used = set()
+    paths = []
+    for upload_id, meta in zip(upload_ids, metas):
+        # The name came from the browser. Keep only harmless characters.
+        name = re.sub(r'[^\w.\-() ]', '_', meta['filename']).lstrip('.') or 'file'
+        stem, ext = os.path.splitext(name)
+        number = 1
+        while name.lower() in used:
+            number += 1
+            name = f'{stem}_{number}{ext}'
+        used.add(name.lower())
+        path = os.path.join(folder, name)
+        take(upload_id, user, path)
+        paths.append(path)
+    return paths
 
 
 def _forbidden(request):

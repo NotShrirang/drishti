@@ -13,7 +13,9 @@ class UserSerializer(serializers.ModelSerializer):
                   'total_annotations', 'created_at', 'is_active',
                   'qa_annotations_validated', 'qa_issues_found', 'qa_blurry_count',
                   'qa_pixelated_count', 'qa_small_object_count', 'qa_error_rate']
-        read_only_fields = ['id', 'created_at', 'total_annotations', 
+        # is_active is read only: the API can deactivate a user (see UserViewSet.deactivate)
+        # but only the Django admin panel can make a user active again.
+        read_only_fields = ['id', 'created_at', 'total_annotations', 'is_active',
                            'qa_annotations_validated', 'qa_issues_found', 'qa_blurry_count',
                            'qa_pixelated_count', 'qa_small_object_count', 'qa_error_rate']
 

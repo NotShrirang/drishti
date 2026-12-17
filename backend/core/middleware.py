@@ -62,6 +62,13 @@ class JWTAuthenticationMiddleware:
         try:
             payload = jwt.decode(token, settings.SECRET_KEY, algorithms=['HS256'])
             user = User.objects.get(id=payload['user_id'])
+            # A deactivated user may still hold a token (it lives 7 days). It stops
+            # working at once.
+            if not user.is_active:
+                return JsonResponse(
+                    {'error': 'This account is deactivated. Ask an admin.'},
+                    status=401
+                )
             request.user = user
             request._force_auth_user = user  # For DRF compatibility
         except jwt.ExpiredSignatureError:

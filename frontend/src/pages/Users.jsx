@@ -21,14 +21,16 @@ import {
   Server,
   PencilLine,
   ShieldAlert,
+  UserX,
   AlertTriangle,
   Edit2,
   Save,
 } from "lucide-react";
 
 export default function Users() {
-  const { isMLEngineer, isSuperAdmin, hasAdminAccess, isDataAdmin } =
+  const { isMLEngineer, isSuperAdmin, hasAdminAccess, isDataAdmin, user: currentUser } =
     useAuthStore();
+  const [deactivating, setDeactivating] = useState(null); // the user in the confirm window
   const [users, setUsers] = useState([]);
   const [annotatorStats, setAnnotatorStats] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -100,6 +102,13 @@ export default function Users() {
     activeTab === "all" ? users : users.filter((u) => u.role === activeTab);
 
   const canEdit = isMLEngineer() || isDataAdmin();
+
+  // Same rule as the server: admins deactivate annotators, only a super admin
+  // deactivates another admin, and nobody deactivates their own account.
+  const canDeactivate = (user) =>
+    hasAdminAccess() &&
+    user.id !== currentUser?.id &&
+    (isSuperAdmin() || user.role === "data_annotator");
 
   const handleStartEdit = (user) => {
     if (!canEdit) return;
@@ -634,6 +643,16 @@ export default function Users() {
                 </div>
               </div>
 
+              {canDeactivate(user) && (
+                <button
+                  onClick={() => setDeactivating(user)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-red-600 bg-red-50 rounded-lg"
+                >
+                  <UserX className="w-4 h-4" />
+                  Deactivate
+                </button>
+              )}
+
               {/* QA Stats Row */}
               {user.qa_annotations_validated > 0 && (
                 <div className="flex items-center gap-3 mt-2 pt-2 border-t border-slate-100">
@@ -704,6 +723,7 @@ export default function Users() {
                 <th className="text-left px-4 py-3 text-sm font-medium text-slate-600">
                   Status
                 </th>
+                {hasAdminAccess() && <th className="px-4 py-3" aria-label="Actions" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -836,6 +856,19 @@ export default function Users() {
                       {user.is_active ? "Active" : "Inactive"}
                     </span>
                   </td>
+                  {hasAdminAccess() && (
+                    <td className="px-4 py-3 text-right">
+                      {canDeactivate(user) && (
+                        <button
+                          onClick={() => setDeactivating(user)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg whitespace-nowrap"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          Deactivate
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -853,6 +886,108 @@ export default function Users() {
           }}
         />
       )}
+      {deactivating && (
+        <DeactivateUserModal
+          user={deactivating}
+          onClose={() => setDeactivating(null)}
+          onDone={() => {
+            setDeactivating(null);
+            loadUsers();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// Confirm window for a soft delete. It says what happens and asks what to do with
+// the images the user has not finished.
+function DeactivateUserModal({ user, onClose, onDone }) {
+  const [openImages, setOpenImages] = useState(null);
+  const [release, setRelease] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    usersAPI
+      .deactivateCheck(user.id)
+      .then((res) => setOpenImages(res.data.open_images))
+      .catch((err) => setError(err.response?.data?.error || "Could not check this user."));
+  }, [user.id]);
+
+  const confirm = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await usersAPI.deactivate(user.id, release);
+      onDone();
+    } catch (err) {
+      setError(err.response?.data?.error || "Could not deactivate the user. Try again.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="deactivate-title"
+        className="bg-white text-slate-900 rounded-2xl shadow-2xl w-full max-w-md p-6"
+      >
+        <h2 id="deactivate-title" className="text-lg font-semibold">
+          Deactivate {user.username}?
+        </h2>
+        <ul className="mt-3 space-y-1.5 text-sm text-slate-600 list-disc pl-5">
+          <li>They are signed out and can not sign in again.</li>
+          <li>They leave the Users page and the assignment lists.</li>
+          <li>Their finished work, boxes and stats stay as they are.</li>
+          <li>
+            You can not undo this here. Only the admin panel (<code>/admin/</code>) can
+            reactivate a user.
+          </li>
+        </ul>
+
+        {openImages > 0 && (
+          <label className="mt-4 flex items-start gap-2.5 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={release}
+              onChange={(e) => setRelease(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              Unassign their {openImages.toLocaleString()} unfinished image
+              {openImages === 1 ? "" : "s"}, so you can give them to someone else.
+              {!release && (
+                <span className="block text-amber-700 mt-1">
+                  If you leave this off, these images stay assigned to a user who can not work on them.
+                </span>
+              )}
+            </span>
+          </label>
+        )}
+
+        {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            onClick={onClose}
+            disabled={busy}
+            className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={confirm}
+            disabled={busy || openImages === null}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-50"
+          >
+            {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+            Deactivate user
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -3,7 +3,12 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
 import { batchesAPI, projectsAPI, yoloModelsAPI } from "../services/api";
 import {
-  uploadInPieces,
+  uploadFiles,
+  discardUploads,
+  filesFromDrop,
+  ACCEPTED_TYPES,
+  extensionOf,
+  isVideoFile,
   isCancel as isUploadCancel,
   formatBytes as formatUploadSize,
   formatDuration,
@@ -1086,7 +1091,9 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
   const [uploadType, setUploadType] = useState("gdrive"); // 'gdrive' or 'file'
   const [name, setName] = useState("");
   const [gdriveLink, setGdriveLink] = useState("");
-  const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedFiles, setSelectedFiles] = useState([]);
+  const [dropNote, setDropNote] = useState(""); // why some dropped files were left out
+  const [dragOver, setDragOver] = useState(false);
   const [classLabels, setClassLabels] = useState([]);
   const [newLabel, setNewLabel] = useState({
     class_id: "",
@@ -1126,6 +1133,58 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
       : "";
     autoName.current = next;
     setName(next);
+  };
+
+  // The chosen files belong to one tab (images or videos), so a tab change clears them.
+  const switchTab = (tab) => {
+    if (upload) return;
+    setActiveTab(tab);
+    setSelectedFiles([]);
+    setDropNote("");
+  };
+
+  // Files from the picker or from a drop. Keeps the types this tab can import.
+  const addFiles = (list) => {
+    if (upload || list.length === 0) return;
+    let tab = activeTab === "r2" ? "annotated" : activeTab;
+    // Only videos were dropped on the image tab: they belong to Raw Videos.
+    if (tab === "annotated" && !isClassification && list.every(isVideoFile)) tab = "videos";
+    const moved = tab !== activeTab;
+    if (moved) setActiveTab(tab);
+    setUploadType("file");
+
+    const allowed = ACCEPTED_TYPES[tab];
+    const good = list.filter((file) => file.size > 0 && allowed.includes(extensionOf(file.name)));
+    const leftOut = list.length - good.length;
+    setDropNote(
+      leftOut
+        ? `${leftOut} file${leftOut === 1 ? " was" : "s were"} left out. This tab takes: ${allowed
+            .map((ext) => `.${ext}`)
+            .join(", ")}.${
+            tab === "annotated" && list.some(isVideoFile) ? " Videos go in the Raw Videos tab." : ""
+          }`
+        : "",
+    );
+    const key = (file) => `${file.webkitRelativePath || file.name}:${file.size}`;
+    setSelectedFiles((previous) => {
+      const base = moved ? [] : previous;
+      const seen = new Set(base.map(key));
+      return [...base, ...good.filter((file) => !seen.has(key(file)))].slice(0, 5000);
+    });
+    // A new batch with no name yet gets the name of the first file.
+    if (!addTo && good.length && !name) {
+      setName(good[0].name.replace(/\.[^.]+$/, ""));
+    }
+  };
+
+  const handleDrop = async (e) => {
+    e.preventDefault();
+    setDragOver(false);
+    try {
+      addFiles(await filesFromDrop(e.dataTransfer));
+    } catch (dropError) {
+      setDropNote("These files could not be read. Try the file picker.");
+    }
   };
 
   const defaultColors = [
@@ -1246,6 +1305,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
     const started = (data) =>
       onSuccess(addTo ? { ...data, name: addTo.name, add_to: addTo.id } : data);
 
+    let uploadedIds = null;
     try {
       let response;
 
@@ -1272,9 +1332,23 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
       if (uploadType === "file") {
         // The file goes up in pieces first (any size up to 60 GB). The batch call then
         // only names the finished upload.
+        if (selectedFiles.length === 0) {
+          setError("Choose at least one file.");
+          setIsLoading(false);
+          return;
+        }
+        if (selectedFiles.some((file) => file.size > 60 * 1024 ** 3)) {
+          setError("One of the files is over 60 GB. Remove it or split it.");
+          setIsLoading(false);
+          return;
+        }
         uploadAbort.current = new AbortController();
-        setUpload({ sent: 0, total: selectedFile.size, bytesPerSecond: 0 });
-        const uploadId = await uploadInPieces(selectedFile, {
+        setUpload({
+          sent: 0,
+          total: selectedFiles.reduce((sum, file) => sum + file.size, 0),
+          bytesPerSecond: 0,
+        });
+        uploadedIds = await uploadFiles(selectedFiles, {
           onProgress: setUpload,
           signal: uploadAbort.current.signal,
         });
@@ -1282,7 +1356,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
         const formData = new FormData();
         formData.append("name", batchName);
         formData.append("project", projectId);
-        formData.append("upload_id", uploadId);
+        formData.append("upload_ids", JSON.stringify(uploadedIds));
         formData.append("class_labels", JSON.stringify(classLabels));
         Object.entries(appendFields).forEach(([key, value]) =>
           formData.append(key, value),
@@ -1323,6 +1397,8 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
     } catch (err) {
       setUpload(null);
       setIsLoading(false);
+      // The files went up but the batch call failed: do not leave them on the server.
+      discardUploads(uploadedIds);
       if (isUploadCancel(err)) return;
       const data = err.response?.data;
       setError(
@@ -1339,7 +1415,21 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white text-slate-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col">
+      <div
+        className={`bg-white text-slate-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col ${
+          dragOver ? "ring-4 ring-blue-400" : ""
+        }`}
+        // Files can be dropped anywhere on the window. It switches to Direct Upload.
+        onDragOver={(e) => {
+          if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return;
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setDragOver(false);
+        }}
+        onDrop={handleDrop}
+      >
         <div className="p-6 border-b border-slate-200 flex items-center justify-between">
           <div className="min-w-0">
             <h2 className="text-xl font-semibold">
@@ -1368,7 +1458,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
           <div className="flex">
             <button
               type="button"
-              onClick={() => setActiveTab("annotated")}
+              onClick={() => switchTab("annotated")}
               className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors ${
                 activeTab === "annotated"
                   ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/50"
@@ -1380,7 +1470,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("videos")}
+              onClick={() => switchTab("videos")}
               className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors ${
                 activeTab === "videos"
                   ? "text-violet-600 border-b-2 border-violet-600 bg-violet-50/50"
@@ -1392,7 +1482,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("r2")}
+              onClick={() => switchTab("r2")}
               className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors ${
                 activeTab === "r2"
                   ? "text-orange-600 border-b-2 border-orange-600 bg-orange-50/50"
@@ -1566,38 +1656,101 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
             ) : (
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                  Upload File
+                  Upload Files
                 </label>
-                <div className="relative">
+                {/* Drop area. A click opens the file picker. Files can also be dropped
+                    anywhere on this window. */}
+                <label
+                  className={`flex flex-col items-center justify-center gap-1 w-full px-4 py-6 border-2 border-dashed rounded-lg cursor-pointer text-center transition-colors focus-within:ring-2 ${
+                    dragOver
+                      ? activeTab === "videos"
+                        ? "border-violet-500 bg-violet-50"
+                        : "border-blue-500 bg-blue-50"
+                      : "border-slate-300 bg-slate-50 hover:bg-slate-100"
+                  } ${
+                    activeTab === "videos" ? "focus-within:ring-violet-500" : "focus-within:ring-blue-500"
+                  } ${upload ? "pointer-events-none opacity-60" : ""}`}
+                >
+                  <Upload className="w-7 h-7 text-slate-400" />
+                  <span className="text-sm text-slate-700">
+                    Drop files or a folder here, or <span className="font-medium underline">choose files</span>
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {activeTab === "videos"
+                      ? "Videos (.mp4, .avi, .mov, .mkv, .webm) and zips of videos"
+                      : isClassification
+                        ? "Images (.jpg, .png, .bmp, .webp) and zips of images"
+                        : "Images (.jpg, .png, .bmp, .webp), their .txt label files, and zips of both"}
+                    . Many files at once are fine. Up to 60 GB per file.
+                  </span>
                   <input
                     type="file"
-                    onChange={(e) => setSelectedFile(e.target.files?.[0])}
-                    className={`w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 bg-white ${
-                      activeTab === "videos"
-                        ? "focus:ring-violet-500 focus:border-violet-500"
-                        : "focus:ring-blue-500 focus:border-blue-500"
-                    }`}
-                    accept={
-                      activeTab === "videos"
-                        ? ".zip,.mp4,.avi,.mov,.mkv,.webm"
-                        : ".zip"
-                    }
-                    required={activeTab !== "r2" && uploadType === "file"}
+                    multiple
+                    disabled={Boolean(upload)}
+                    onChange={(e) => {
+                      addFiles(Array.from(e.target.files || []));
+                      e.target.value = ""; // the same file can be picked again after a remove
+                    }}
+                    className="sr-only"
+                    accept={(ACCEPTED_TYPES[activeTab] || []).map((ext) => `.${ext}`).join(",")}
                   />
-                </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  {activeTab === "videos"
-                    ? "Upload a .zip file containing videos or a single video file"
-                    : "Upload a .zip file containing images and .txt annotation files"}
-                  . Any size up to 60 GB.
-                </p>
-                {selectedFile && !upload && (
-                  <p className="text-xs text-slate-600 mt-1">
-                    {selectedFile.name}: {formatUploadSize(selectedFile.size)}
-                    {selectedFile.size > 60 * 1024 ** 3 && (
-                      <span className="text-red-600"> (too big, the limit is 60 GB)</span>
-                    )}
-                  </p>
+                </label>
+                {dropNote && (
+                  <p className="text-xs text-amber-700 mt-1.5">{dropNote}</p>
+                )}
+                {selectedFiles.length > 0 && (
+                  <div className="mt-2 border border-slate-200 rounded-lg overflow-hidden">
+                    <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+                      <span>
+                        {selectedFiles.length} file{selectedFiles.length === 1 ? "" : "s"},{" "}
+                        {formatUploadSize(selectedFiles.reduce((sum, f) => sum + f.size, 0))}
+                      </span>
+                      {!upload && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedFiles([])}
+                          className="text-red-600 hover:text-red-700 font-medium"
+                        >
+                          Remove all
+                        </button>
+                      )}
+                    </div>
+                    <ul className="max-h-32 overflow-y-auto divide-y divide-slate-100">
+                      {selectedFiles.slice(0, 50).map((file, index) => (
+                        <li
+                          key={`${file.name}-${file.size}-${index}`}
+                          className="flex items-center gap-2 px-3 py-1.5 text-xs"
+                        >
+                          <span className="flex-1 truncate text-slate-700">{file.name}</span>
+                          <span
+                            className={`flex-shrink-0 ${
+                              file.size > 60 * 1024 ** 3 ? "text-red-600" : "text-slate-500"
+                            }`}
+                          >
+                            {formatUploadSize(file.size)}
+                            {file.size > 60 * 1024 ** 3 && " (over 60 GB)"}
+                          </span>
+                          {!upload && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedFiles((files) => files.filter((_, i) => i !== index))
+                              }
+                              className="p-0.5 text-slate-400 hover:text-red-600 rounded flex-shrink-0"
+                              aria-label={`Remove ${file.name}`}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                      {selectedFiles.length > 50 && (
+                        <li className="px-3 py-1.5 text-xs text-slate-500">
+                          and {selectedFiles.length - 50} more
+                        </li>
+                      )}
+                    </ul>
+                  </div>
                 )}
                 {upload && (
                   <div className="mt-3" role="status" aria-live="polite">
@@ -1612,7 +1765,11 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
                     <p className="text-xs text-slate-600 mt-1.5">
                       {upload.retrying
                         ? "Connection lost. Trying again..."
-                        : `Uploaded ${formatUploadSize(upload.sent)} of ${formatUploadSize(upload.total)} (${Math.floor((upload.sent / upload.total) * 100)}%)`}
+                        : `Uploaded ${formatUploadSize(upload.sent)} of ${formatUploadSize(upload.total)} (${Math.floor((upload.sent / upload.total) * 100)}%)${
+                            upload.filesTotal > 1
+                              ? `, file ${Math.min(upload.filesDone + 1, upload.filesTotal)} of ${upload.filesTotal}`
+                              : ""
+                          }`}
                       {!upload.retrying && upload.bytesPerSecond > 0 && (
                         <>
                           {" at "}

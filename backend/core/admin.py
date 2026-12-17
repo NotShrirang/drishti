@@ -13,6 +13,15 @@ class ScheduledDowntimeAdmin(admin.ModelAdmin):
 class CustomUserAdmin(UserAdmin):
     list_display = ['username', 'email', 'role', 'total_annotations', 'is_active']
     list_filter = ['role', 'is_active']
+    # The web app can deactivate a user but not bring one back. This panel is the only
+    # place for that: tick the users and choose the action, or tick "Active" on the user.
+    actions = ['reactivate_users']
+
+    @admin.action(description='Reactivate selected users')
+    def reactivate_users(self, request, queryset):
+        count = queryset.filter(is_active=False).update(is_active=True)
+        self.message_user(request, f'{count} user(s) reactivated.')
+
     fieldsets = UserAdmin.fieldsets + (
         ('Drishti', {'fields': ('role', 'total_annotations')}),
     )
