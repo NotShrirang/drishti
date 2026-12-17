@@ -187,7 +187,7 @@ export default function StreamImportProgress({
             />
             <StageCard
               icon={Brain}
-              title="Model"
+              title={p.no_model ? "Model (off)" : "Model"}
               active={running && (p.inference_fps > 0 || (byState.finishing || 0) > 0)}
               done={isComplete}
               color={{ text: "text-amber-600", bar: "bg-amber-500" }}

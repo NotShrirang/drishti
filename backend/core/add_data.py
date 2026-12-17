@@ -93,6 +93,40 @@ def labels_for(batch, provided_labels):
     ]
 
 
+NO_MODEL = ('', None, 'none', 'null', 'off')
+
+
+def model_for(value):
+    """The model for a video import: (model, None), or (None, error text).
+
+    An empty value means inference is switched off. The answer is then (None, None):
+    frames come in with no boxes, as "not started" images.
+    """
+    from .models import YOLOModel
+    if value in NO_MODEL:
+        return None, None
+    try:
+        return YOLOModel.objects.get(id=int(value), is_active=True), None
+    except (YOLOModel.DoesNotExist, TypeError, ValueError):
+        return None, 'Selected YOLO model not found or not active'
+
+
+def labels_without_model(batch, class_labels):
+    """With inference off no model brings its class names, so the given list is used."""
+    for position, label in enumerate(class_labels or []):
+        try:
+            class_id = int(label.get('class_id', position))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        name = str(label.get('name') or '').strip()
+        if not name:
+            continue
+        ClassLabel.objects.get_or_create(
+            batch=batch, class_id=class_id,
+            defaults={'name': name, 'color': label.get('color') or '#4169E1', 'count': 0},
+        )
+
+
 def _watch(job_id):
     """Wait for the import of a job, then merge it. Runs in its own thread."""
     try:

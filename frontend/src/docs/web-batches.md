@@ -53,7 +53,7 @@ Only the project changes. The images, boxes and assignments stay as they are.
 2. **Image types**: .jpg, .jpeg, .png, .bmp, .webp.
 3. **Upload size**: each file can be up to 60 GB. See [Upload files from your PC](#upload-files-from-your-pc).
 4. **Google Drive items must be shared as "Anyone with the link".**
-5. **Video batches need a model.** Upload one on the **Models** page first. See [Models](/docs/web-models).
+5. **Video batches can use a model.** Upload one on the **Models** page first. See [Models](/docs/web-models). You can also switch the model off, see below.
 
 ## Create a batch
 
@@ -90,7 +90,9 @@ Use this for videos. The server cuts them into frames, and a model draws the fir
 2. Choose the source:
    - **Google Drive Link**: a folder, a zip file or one video.
    - **Direct Upload**: drop or pick one or more videos, or zips of videos.
-3. Pick the **YOLO Model for Inference**. Only active models are listed. If the list is empty, click **Go to Models** and upload one.
+3. Leave **Run a model on the frames** on and pick the **YOLO Model for Inference**. Only active models are listed. If the list is empty, click **Go to Models** and upload one.
+   - **To import with no model, switch Run a model on the frames off.** Frames then come in with no boxes, as not started images, and annotators draw every box. The import is faster and needs no model. For a new batch you can fill in **Class Labels** in the same window, or add them later.
+   - The switch is the same in **Add data**, and in the **Cloudflare R2** tab.
 4. Set **Extract Every N Frames**. The default is 20. For a 30 fps video, 30 means one frame per second. A smaller number gives more frames.
 5. Click **Process Videos**.
 

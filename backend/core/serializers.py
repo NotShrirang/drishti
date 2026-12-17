@@ -446,7 +446,8 @@ class VideoBatchCreateSerializer(serializers.Serializer):
     """Serializer for creating a batch from raw videos"""
     name = serializers.CharField(max_length=255)
     gdrive_link = serializers.URLField()
-    yolo_model_id = serializers.IntegerField()
+    # Empty or missing: inference is switched off, frames come in with no boxes.
+    yolo_model_id = serializers.IntegerField(required=False, allow_null=True)
     extract_every_n_frames = serializers.IntegerField(default=20, min_value=1, max_value=1000)
     class_labels = serializers.ListField(
         child=serializers.DictField(),
@@ -472,7 +473,8 @@ class VideoBatchUploadSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     # Not needed when the file was uploaded in pieces before ("upload_id" in the request).
     file = serializers.FileField(required=False)
-    yolo_model_id = serializers.IntegerField()
+    # Empty or missing: inference is switched off, frames come in with no boxes.
+    yolo_model_id = serializers.IntegerField(required=False, allow_null=True)
     extract_every_n_frames = serializers.IntegerField(default=20, min_value=1, max_value=1000)
     class_labels = serializers.ListField(
         child=serializers.DictField(),

@@ -626,11 +626,11 @@ class BatchViewSet(viewsets.ModelViewSet):
         if not name:
             source.forget()
             return Response({'error': 'Give the batch a name'}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            yolo_model = YOLOModel.objects.get(id=int(d.get('yolo_model_id')), is_active=True)
-        except (YOLOModel.DoesNotExist, TypeError, ValueError):
+        # No yolo_model_id: inference is off, frames come in with no boxes.
+        yolo_model, model_error = add_data.model_for(d.get('yolo_model_id'))
+        if model_error:
             source.forget()
-            return Response({'error': 'Selected YOLO model not found or not active'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': model_error}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             videos = source.list_videos([str(p) for p in prefixes])
@@ -662,7 +662,12 @@ class BatchViewSet(viewsets.ModelViewSet):
         )
         # The import thread owns the R2Source (and so the keys) from here. It forgets it as soon
         # as the last download ends. Download, split, model and save all run at the same time.
-        thread = threading.Thread(target=run_r2_import, args=(batch.id, source, videos, yolo_model.id))
+        if yolo_model is None:
+            add_data.labels_without_model(batch, add_data.labels_for(batch, d.get('class_labels') or []))
+        thread = threading.Thread(
+            target=run_r2_import,
+            args=(batch.id, source, videos, yolo_model.id if yolo_model else None),
+        )
         thread.daemon = True
         thread.start()
         return Response(BatchDetailSerializer(batch).data, status=status.HTTP_201_CREATED)
@@ -687,14 +692,10 @@ class BatchViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        # Validate YOLO model exists
-        try:
-            yolo_model = YOLOModel.objects.get(id=data['yolo_model_id'], is_active=True)
-        except YOLOModel.DoesNotExist:
-            return Response(
-                {'error': 'Selected YOLO model not found or not active'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        # No yolo_model_id: inference is off, frames come in with no boxes.
+        yolo_model, model_error = add_data.model_for(data.get('yolo_model_id'))
+        if model_error:
+            return Response({'error': model_error}, status=status.HTTP_400_BAD_REQUEST)
         
         # Create batch record
         batch = add_data.new_batch(
@@ -714,9 +715,11 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         # Start background processing
         class_labels = add_data.labels_for(batch, data.get('class_labels', []))
+        if yolo_model is None:
+            add_data.labels_without_model(batch, class_labels)
         thread = threading.Thread(
             target=self._process_video_batch_async,
-            args=(batch.id, gdrive_id, yolo_model.id, class_labels)
+            args=(batch.id, gdrive_id, yolo_model.id if yolo_model else None, class_labels)
         )
         thread.daemon = True
         thread.start()
@@ -730,7 +733,8 @@ class BatchViewSet(viewsets.ModelViewSet):
         """Process video batch with real-time progress tracking and incremental image saving"""
         try:
             batch = Batch.objects.get(id=batch_id)
-            yolo_model = YOLOModel.objects.get(id=yolo_model_id)
+            # No model id: inference is switched off. Frames are saved with no boxes.
+            yolo_model = YOLOModel.objects.get(id=yolo_model_id) if yolo_model_id else None
             start_time = time.time()
             
             # Initialize progress tracking
@@ -742,6 +746,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                 'total_frames_extracted': 0,
                 'current_frame': 0,
                 'total_frames_to_extract': 0,
+                'no_model': yolo_model is None,  # inference switched off: frames get no boxes
                 'inference_done': 0,
                 'inference_total': 0,
                 'images_ready': 0,
@@ -845,7 +850,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             
             # Create class labels from model's class names if available
             class_label_map = {}
-            if yolo_model.class_names:
+            if yolo_model and yolo_model.class_names:
                 for class_id, class_name in enumerate(yolo_model.class_names):
                     label, created = ClassLabel.objects.get_or_create(
                         batch=batch,
@@ -860,7 +865,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             
             # Step 4: Run YOLO inference with incremental image saving
             batch.status = 'inferencing'
-            batch.progress_message = 'Running YOLO inference...'
+            batch.progress_message = 'Running YOLO inference...' if yolo_model else 'Saving frames (inference is off)...'
             batch.local_path = output_dir
             update_progress(stage='inferencing', inference_done=0)
             
@@ -869,7 +874,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             
             # Progress callback for inference
             def inference_progress_callback(current_idx, total, filename):
-                batch.progress_message = f'Inference: {filename} ({current_idx}/{total})'
+                batch.progress_message = f'{"Inference" if yolo_model else "Saving"}: {filename} ({current_idx}/{total})'
                 update_progress(
                     inference_done=current_idx,
                     current_file=filename
@@ -936,7 +941,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             
             # Run inference with callbacks
             inference_results = run_yolo_inference_batch(
-                model_path=yolo_model.file_path,
+                model_path=yolo_model.file_path if yolo_model else None,
                 images_dir=frames_dir,
                 output_dir=output_dir,
                 conf_threshold=0.25,
@@ -1102,14 +1107,10 @@ class BatchViewSet(viewsets.ModelViewSet):
             except uploads.UploadError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate YOLO model exists
-        try:
-            yolo_model = YOLOModel.objects.get(id=data['yolo_model_id'], is_active=True)
-        except YOLOModel.DoesNotExist:
-            return Response(
-                {'error': 'Selected YOLO model not found or not active'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        # No yolo_model_id: inference is off, frames come in with no boxes.
+        yolo_model, model_error = add_data.model_for(data.get('yolo_model_id'))
+        if model_error:
+            return Response({'error': model_error}, status=status.HTTP_400_BAD_REQUEST)
         
         # Create batch record
         batch = add_data.new_batch(
@@ -1156,9 +1157,11 @@ class BatchViewSet(viewsets.ModelViewSet):
             
             # Start background processing
             class_labels = add_data.labels_for(batch, data.get('class_labels', []))
+            if yolo_model is None:
+                add_data.labels_without_model(batch, class_labels)
             thread = threading.Thread(
                 target=self._process_video_batch_from_file_async,
-                args=(batch.id, file_path, yolo_model.id, class_labels)
+                args=(batch.id, file_path, yolo_model.id if yolo_model else None, class_labels)
             )
             thread.daemon = True
             thread.start()
@@ -1182,7 +1185,8 @@ class BatchViewSet(viewsets.ModelViewSet):
         
         try:
             batch = Batch.objects.get(id=batch_id)
-            yolo_model = YOLOModel.objects.get(id=yolo_model_id)
+            # No model id: inference is switched off. Frames are saved with no boxes.
+            yolo_model = YOLOModel.objects.get(id=yolo_model_id) if yolo_model_id else None
             start_time = time.time()
             
             # Initialize progress tracking
@@ -1194,6 +1198,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                 'total_frames_extracted': 0,
                 'current_frame': 0,
                 'total_frames_to_extract': 0,
+                'no_model': yolo_model is None,  # inference switched off: frames get no boxes
                 'inference_done': 0,
                 'inference_total': 0,
                 'images_ready': 0,
@@ -1333,7 +1338,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             ]
             
             class_label_map = {}
-            if yolo_model.class_names:
+            if yolo_model and yolo_model.class_names:
                 for class_id, class_name in enumerate(yolo_model.class_names):
                     label, created = ClassLabel.objects.get_or_create(
                         batch=batch,
@@ -1348,7 +1353,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             
             # Step 4: Run YOLO inference
             batch.status = 'inferencing'
-            batch.progress_message = 'Running YOLO inference...'
+            batch.progress_message = 'Running YOLO inference...' if yolo_model else 'Saving frames (inference is off)...'
             batch.local_path = output_dir
             update_progress(stage='inferencing', inference_done=0)
             
@@ -1356,7 +1361,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             total_detections = 0
             
             def inference_progress_callback(current_idx, total, filename):
-                batch.progress_message = f'Inference: {filename} ({current_idx}/{total})'
+                batch.progress_message = f'{"Inference" if yolo_model else "Saving"}: {filename} ({current_idx}/{total})'
                 update_progress(
                     inference_done=current_idx,
                     current_file=filename
@@ -1415,7 +1420,7 @@ class BatchViewSet(viewsets.ModelViewSet):
                 )
             
             inference_results = run_yolo_inference_batch(
-                model_path=yolo_model.file_path,
+                model_path=yolo_model.file_path if yolo_model else None,
                 images_dir=frames_dir,
                 output_dir=output_dir,
                 conf_threshold=0.25,

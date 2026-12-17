@@ -285,13 +285,16 @@ def run_yolo_inference_batch(
     """
     os.makedirs(output_dir, exist_ok=True)
 
-    # Load the model once (.pt or .onnx) on the GPU when there is one
-    model, device, _ = load_yolo(model_path)
-    print(f"Using device for YOLO inference: {device}")
+    if model_path:
+        # Load the model once (.pt or .onnx) on the GPU when there is one
+        model, device, _ = load_yolo(model_path)
+        print(f"Using device for YOLO inference: {device}")
+        # Get class names from model
+        class_names = model.names if hasattr(model, 'names') else {}
+    else:
+        # No model: inference is switched off. Every image is saved with no boxes.
+        model, device, class_names = None, None, {}
 
-    # Get class names from model
-    class_names = model.names if hasattr(model, 'names') else {}
-    
     # Get all image files
     image_extensions = {'.jpg', '.jpeg', '.png', '.bmp', '.webp'}
     image_files = []
@@ -311,10 +314,10 @@ def run_yolo_inference_batch(
             progress_callback(idx + 1, len(image_files), filename)
         
         # Run inference with explicit device
-        results = model(image_path, conf=conf_threshold, verbose=False, device=device)
-        
+        results = model(image_path, conf=conf_threshold, verbose=False, device=device) if model else []
+
         name_without_ext = os.path.splitext(filename)[0]
-        
+
         # Copy image to output directory
         output_image_path = os.path.join(output_dir, filename)
         if image_path != output_image_path:

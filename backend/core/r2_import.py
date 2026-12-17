@@ -60,6 +60,7 @@ class Tracker:
     ACTIVE = ('downloading', 'splitting', 'finishing')
 
     def __init__(self, videos):
+        self.no_model = False  # True: frames are saved with no boxes (inference switched off)
         self.lock = threading.Lock()
         self.started = time.time()
         self.started_at = timezone.now().isoformat()
@@ -186,6 +187,7 @@ class Tracker:
 
             return {
                 'pipeline': 'stream',
+                'no_model': self.no_model,
                 'stage': self._stage(),
                 'started_at': self.started_at,
                 'elapsed_seconds': round(now - self.started, 1),
@@ -265,7 +267,8 @@ def resume_r2_import(batch_id):
         raise ValueError('This batch was not made by the Cloudflare R2 import.')
     if old.get('videos_hidden'):
         raise ValueError('The saved progress does not list every video, so it cannot be resumed safely.')
-    if not batch.yolo_model_id:
+    # No model is fine only when the import was started with inference switched off.
+    if not batch.yolo_model_id and not old.get('no_model'):
         raise ValueError('The batch has no model.')
 
     videos = [((f"{v['folder']}/{v['name']}" if v.get('folder') else v['name']), v.get('size') or 0) for v in listed]
@@ -322,7 +325,8 @@ def _run(batch_id, source, videos, yolo_model_id, tracker=None, local=None, uplo
     downloaded), and [upload] is False (images stay on local disk).
     """
     batch = Batch.objects.get(id=batch_id)
-    yolo_model = YOLOModel.objects.get(id=yolo_model_id)
+    # No model id: inference is switched off. Frames are saved with no boxes.
+    yolo_model = YOLOModel.objects.get(id=yolo_model_id) if yolo_model_id else None
     every = max(1, batch.extract_every_n_frames)
 
     base_dir = os.path.join(str(settings.MEDIA_ROOT), 'batches', str(batch_id))
@@ -334,6 +338,7 @@ def _run(batch_id, source, videos, yolo_model_id, tracker=None, local=None, uplo
     batch.save(update_fields=['local_path'])
 
     tracker = tracker or Tracker(videos)
+    tracker.no_model = yolo_model is None
     starts = {i: start for i, (_, start) in (local or {}).items()}
     stop = threading.Event()
     fatal = []  # first fatal error message
@@ -485,10 +490,14 @@ def _run(batch_id, source, videos, yolo_model_id, tracker=None, local=None, uplo
     def infer_main():
         try:
             # .pt or .onnx. An ONNX file with a fixed batch size only takes that many frames a call.
-            model, device, max_batch = load_yolo(yolo_model.file_path)
-            names = model.names if hasattr(model, 'names') else {}
-            logger.info(f'R2 import batch {batch_id}: model loaded on {device}'
-                        f'{f", {max_batch} frame(s) per call" if max_batch else ""}')
+            if yolo_model is None:
+                model, device, max_batch, names = None, None, None, {}
+                logger.info(f'R2 import batch {batch_id}: inference is off, frames are saved with no boxes')
+            else:
+                model, device, max_batch = load_yolo(yolo_model.file_path)
+                names = model.names if hasattr(model, 'names') else {}
+                logger.info(f'R2 import batch {batch_id}: model loaded on {device}'
+                            f'{f", {max_batch} frame(s) per call" if max_batch else ""}')
 
             ended = 0
             while ended < SPLITTERS:
@@ -517,12 +526,15 @@ def _run(batch_id, source, videos, yolo_model_id, tracker=None, local=None, uplo
 
                 step = max_batch or len(group)
                 results = []
-                for k in range(0, len(group), step):
-                    results += model([g[3] for g in group[k:k + step]], conf=CONF_THRESHOLD, verbose=False, device=device)
+                if model is None:
+                    results = [None] * len(group)
+                else:
+                    for k in range(0, len(group), step):
+                        results += model([g[3] for g in group[k:k + step]], conf=CONF_THRESHOLD, verbose=False, device=device)
                 per_video = {}
                 for (i, fpath, filename, frame), res in zip(group, results):
                     dets = []
-                    if res.boxes is not None:
+                    if res is not None and res.boxes is not None:
                         for box in res.boxes:
                             x, y, w, h = box.xywhn[0].tolist()
                             dets.append({'class_id': int(box.cls[0]), 'x_center': x, 'y_center': y, 'width': w, 'height': h})
@@ -599,7 +611,7 @@ def _run(batch_id, source, videos, yolo_model_id, tracker=None, local=None, uplo
 
     def saver_main():
         labels = {}
-        for class_id, class_name in enumerate(yolo_model.class_names or []):
+        for class_id, class_name in enumerate((yolo_model.class_names if yolo_model else None) or []):
             labels[class_id], _ = ClassLabel.objects.get_or_create(
                 batch_id=batch_id, class_id=class_id,
                 defaults={'name': class_name, 'color': LABEL_COLORS[class_id % len(LABEL_COLORS)], 'count': 0})

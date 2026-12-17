@@ -694,7 +694,7 @@ export function DownloadProgressModal({ batch, onComplete, onClose }) {
       case "inferencing":
         return {
           icon: Brain,
-          text: "Running YOLO inference",
+          text: progress.no_model ? "Saving frames (inference is off)" : "Running YOLO inference",
           color: "text-orange-600",
         };
       case "processing":
@@ -735,7 +735,7 @@ export function DownloadProgressModal({ batch, onComplete, onClose }) {
     ? [
         batch.gdrive_link ? "Download" : "Upload",
         "Split",
-        "Inference",
+        progress.no_model ? "Save" : "Inference",
         "Finalize",
         "Done",
       ]
@@ -903,7 +903,7 @@ export function DownloadProgressModal({ batch, onComplete, onClose }) {
                 <div className="bg-orange-50 rounded-lg p-3">
                   <div className="flex justify-between text-sm mb-2">
                     <span className="font-medium text-orange-700">
-                      🧠 YOLO Inference
+                      {progress.no_model ? "Saving frames, no model" : "🧠 YOLO Inference"}
                     </span>
                     <span className="text-orange-600 font-mono">
                       {progress.inference_done || 0} /{" "}
@@ -918,7 +918,9 @@ export function DownloadProgressModal({ batch, onComplete, onClose }) {
                   </div>
                   <div className="flex justify-between text-xs text-orange-600 mt-1">
                     <span>
-                      {progress.total_detections || 0} detections found
+                      {progress.no_model
+                        ? "Inference is off"
+                        : `${progress.total_detections || 0} detections found`}
                     </span>
                     <span>{getInferenceProgress()}%</span>
                   </div>
@@ -1122,6 +1124,10 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
   const [r2Selected, setR2Selected] = useState([]);
   const autoName = useRef("");
   const usesModel = activeTab === "videos" || activeTab === "r2";
+  // Inference can be switched off: frames then come in with no boxes.
+  const [runInference, setRunInference] = useState(true);
+  const needsModel = usesModel && runInference;
+  const modelId = needsModel && selectedModel ? parseInt(selectedModel) : null;
 
   // Picking folders fills in the batch name, unless the user typed their own.
   const chooseR2Folders = (prefixes) => {
@@ -1309,7 +1315,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
     try {
       let response;
 
-      if (usesModel && !selectedModel) {
+      if (needsModel && !selectedModel) {
         setError("Please select a YOLO model");
         setIsLoading(false);
         return;
@@ -1321,8 +1327,9 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
           prefixes: r2Selected,
           name: batchName,
           project: projectId,
-          yolo_model_id: parseInt(selectedModel),
+          yolo_model_id: modelId,
           extract_every_n_frames: extractEveryNFrames,
+          class_labels: modelId ? [] : classLabels,
           ...appendFields,
         });
         started(response.data);
@@ -1363,7 +1370,8 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
         );
 
         if (activeTab === "videos") {
-          formData.append("yolo_model_id", selectedModel);
+          // Left out when inference is off: the server then saves frames with no boxes.
+          if (modelId) formData.append("yolo_model_id", modelId);
           formData.append("extract_every_n_frames", extractEveryNFrames);
           response = await batchesAPI.createFromVideoFile(formData);
         } else {
@@ -1376,7 +1384,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
             name: batchName,
             project: projectId,
             gdrive_link: gdriveLink,
-            yolo_model_id: parseInt(selectedModel),
+            yolo_model_id: modelId,
             extract_every_n_frames: extractEveryNFrames,
             class_labels: classLabels,
             ...appendFields,
@@ -1528,8 +1536,9 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
               {activeTab === "videos" ? (
                 <>
                   <Video className="w-4 h-4 inline mr-1" />
-                  Upload raw video files. We'll extract frames, run YOLO
-                  inference, and create annotations automatically.
+                  {runInference
+                    ? "Upload raw video files. We'll extract frames, run YOLO inference, and create annotations automatically."
+                    : "Upload raw video files. We'll extract frames. No model runs, so the frames come in with no boxes."}
                 </>
               ) : (
                 <>
@@ -1791,7 +1800,29 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
           {/* Video-specific options (also used by the R2 import) */}
           {usesModel && (
             <>
+              {/* Inference on or off */}
+              <label className="flex items-start gap-3 p-3 border border-slate-200 rounded-lg cursor-pointer">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={runInference}
+                  onChange={(e) => setRunInference(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-violet-600"
+                />
+                <span>
+                  <span className="block text-sm font-medium text-slate-700">
+                    Run a model on the frames
+                  </span>
+                  <span className="block text-xs text-slate-500 mt-0.5">
+                    {runInference
+                      ? "The model draws the first boxes. Annotators correct them."
+                      : "No model runs. Frames come in with no boxes, and annotators draw every box. The import is faster."}
+                  </span>
+                </span>
+              </label>
+
               {/* Model Selection */}
+              {runInference && (
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
                   YOLO Model for Inference
@@ -1829,6 +1860,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
                   </select>
                 )}
               </div>
+              )}
 
               {/* Frame Extraction Settings */}
               <div>
@@ -1867,7 +1899,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
 
           {/* Class Labels - Only for annotated frames tab OR optionally for videos.
               Not when adding data: the batch has its class list already. */}
-          {activeTab === "annotated" && !addTo && (
+          {(activeTab === "annotated" || (usesModel && !runInference)) && !addTo && (
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-2">
                 Class Labels (Optional)
@@ -2083,7 +2115,7 @@ export function CreateBatchModal({ projectId, projectName, taskType, onClose, on
               type="submit"
               disabled={
                 isLoading ||
-                (usesModel && !selectedModel) ||
+                (needsModel && !selectedModel) ||
                 (activeTab === "r2" && r2Selected.length === 0)
               }
               className={`flex-1 flex items-center justify-center gap-2 text-white px-4 py-2.5 rounded-lg transition-colors disabled:opacity-50 ${
