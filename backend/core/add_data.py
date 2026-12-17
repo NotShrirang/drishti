@@ -319,7 +319,9 @@ def move_images(image_ids, target):
     chunks = lambda items: [items[i:i + MOVE_CHUNK] for i in range(0, len(items), MOVE_CHUNK)]
 
     with transaction.atomic():
-        target = Batch.objects.select_for_update().select_related('project').get(pk=target.pk)
+        # of=('self',): lock only the batch row. The project is joined with an outer join
+        # (a batch may have none), and Postgres refuses FOR UPDATE on that side.
+        target = Batch.objects.select_for_update(of=('self',)).select_related('project').get(pk=target.pk)
         if target.is_deleted or target.append_to_id:
             raise ValueError('This batch can not take images.')
         if target.status in IMPORTING:
@@ -330,7 +332,8 @@ def move_images(image_ids, target):
             rows += Image.objects.filter(id__in=part, is_active=True).exclude(batch=target).values_list(
                 'id', 'filename', 'batch_id')
         source_ids = sorted({batch_id for _, _, batch_id in rows})
-        sources = list(Batch.objects.select_for_update().select_related('project').filter(pk__in=source_ids))
+        sources = list(
+            Batch.objects.select_for_update(of=('self',)).select_related('project').filter(pk__in=source_ids))
         if any(source.task_type != target.task_type for source in sources):
             raise ValueError('Images can only move between batches of the same kind '
                              '(box batches or classification batches).')
