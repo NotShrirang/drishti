@@ -19,8 +19,11 @@ def _int(name, default):
 # ---------------------------------------------------------------- frame graph
 
 # Fingerprints have 64 bits. Two frames whose fingerprints differ in more bits than this
-# are a different scene: no track goes from one to the other.
-SCENE_CUT_BITS = _int('AI_ADMIN_SCENE_CUT_BITS', 26)
+# are too different to follow a box from one to the other: no track links them.
+# Tracks match boxes by overlap, and that only works when little moved between the frames.
+# Measured on road videos filmed from a driving car and cut every 20th frame: frames that
+# follow each other differ in 12 to 25 bits (median), and tracks between them were noise.
+SCENE_CUT_BITS = _int('AI_ADMIN_SCENE_CUT_BITS', 10)
 # Two frames whose fingerprints differ in at most this many bits look the same.
 SIMILAR_BITS = _int('AI_ADMIN_SIMILAR_BITS', 5)
 # For "looks the same", every box must also overlap its partner this much (IoU, 0 to 1).

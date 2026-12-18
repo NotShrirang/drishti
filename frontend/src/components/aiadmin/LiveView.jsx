@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Eye, EyeOff, Loader2, Search, ZoomIn } from "lucide-react";
+import { Bot, Eye, EyeOff, Loader2, Pause, Play, Search, ZoomIn } from "lucide-react";
 import { aiAdminAPI } from "../../services/api";
 import { AuthImage } from "../../hooks/useAuthImage";
 import { useNow, usePolling } from "../training/usePolling";
@@ -9,6 +9,16 @@ import { SOURCE_LABELS, toolText, verdictOf } from "./verdicts";
 
 // How long each step stays on screen, in ms, so a person can follow it.
 const PAUSE = { open: 250, check: 400, tool_start: 500, tool_done: 800, verdict: 700 };
+
+// The AI admin checks several frames per second. Nobody can read that. So the view has a
+// pace. "Slow" and "Normal" show one frame fully, at a speed a person can read, and then
+// jump to the newest frame (the frames in between are skipped in the view, not in the
+// work). "Live" shows every step as fast as it happens.
+const PACES = [
+  { key: "slow", label: "Slow", factor: 3, verdict: 4500, help: "One frame at a time, slow enough to read every step" },
+  { key: "normal", label: "Normal", factor: 1.5, verdict: 2200, help: "One frame at a time, a bit faster" },
+  { key: "live", label: "Live", factor: 1, verdict: 700, help: "Every step of every frame, as fast as the AI admin works" },
+];
 
 const emptySlot = () => ({
   image: null,
@@ -88,13 +98,18 @@ function applyEvent(slot, event) {
   return slot;
 }
 
-function pauseOf(event, backlog) {
+function pauseOf(event, backlog, pace) {
   const key = event.kind === "tool" ? `tool_${event.data?.stage === "start" ? "start" : "done"}` : event.kind;
   const base = PAUSE[key] || 200;
-  // Falling behind: speed up, so the view never lags far behind the real work.
+  if (pace.key !== "live") {
+    // A readable pace. The verdict stays longest: it is what the person wants to see.
+    const time = event.kind === "verdict" ? pace.verdict : base * pace.factor;
+    // The fast lane (rules and similar frames) has no steps worth a long look.
+    return event.slot === 0 ? time / 3 : time;
+  }
+  // Live: when falling behind, speed up, so the view never lags far behind the real work.
   if (backlog > 40) return 0;
   if (backlog > 12) return base / 4;
-  // The fast lane (rules and similar frames) has no steps worth a long look.
   return event.slot === 0 ? base / 3 : base;
 }
 
@@ -175,6 +190,15 @@ export default function LiveView({ workerAlive, judgeStatus, onOpenDecision }) {
   const [details, setDetails] = useState({}); // loaded decisions: { decision id: detail }
   const [strip, setStrip] = useState([]);
   const [recent, setRecent] = useState({});
+  const [paceKey, setPaceKey] = useState("slow");
+  const [paused, setPaused] = useState(false);
+  const [skipped, setSkipped] = useState(0); // frames the view jumped over to stay readable
+  const paceRef = useRef(PACES[0]);
+  const pausedRef = useRef(false);
+  useEffect(() => {
+    paceRef.current = PACES.find((p) => p.key === paceKey) || PACES[0];
+    pausedRef.current = paused;
+  }, [paceKey, paused]);
   const lastId = useRef(0);
   const queues = useRef({});
   const nextAt = useRef({});
@@ -221,15 +245,31 @@ export default function LiveView({ workerAlive, judgeStatus, onOpenDecision }) {
     const timer = setInterval(() => {
       const now = Date.now();
       const ready = [];
+      const passed = []; // verdicts of frames the view skipped: they still colour the filmstrip
+      let jumped = 0;
+      const pace = paceRef.current;
       Object.entries(queues.current).forEach(([slot, queue]) => {
         while (queue.length && (nextAt.current[slot] || 0) <= now) {
+          if (pausedRef.current) break;
+          if (pace.key !== "live" && queue[0].kind === "open") {
+            // A frame is done and the next one starts. If the AI admin is already further,
+            // jump to its newest frame, so the view stays readable and stays current.
+            const newest = queue.map((e) => e.kind).lastIndexOf("open");
+            if (newest > 0) {
+              const dropped = queue.splice(0, newest);
+              dropped.forEach((e) => e.kind === "verdict" && passed.push(e));
+              jumped += dropped.filter((e) => e.kind === "open").length;
+            }
+          }
           const event = queue.shift();
           ready.push(event);
-          const pause = pauseOf(event, queue.length);
+          const pause = pauseOf(event, queue.length, pace);
           nextAt.current[slot] = now + pause;
           if (pause > 0) break;
         }
       });
+      if (jumped) setSkipped((n) => n + jumped);
+      passed.forEach(noteVerdict);
       if (!ready.length) return;
       setSlots((prev) => {
         const next = { ...prev };
@@ -331,6 +371,36 @@ export default function LiveView({ workerAlive, judgeStatus, onOpenDecision }) {
             {follow ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
             {follow ? "Following" : "Follow"}
           </button>
+          <button
+            onClick={() => setPaused(!paused)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
+              paused
+                ? "bg-amber-500 text-white border-amber-500"
+                : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+            }`}
+            title={
+              paused
+                ? "The view stands still. The AI admin keeps working."
+                : "Freeze the view to read it. The AI admin keeps working."
+            }
+          >
+            {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+            {paused ? "Continue" : "Pause view"}
+          </button>
+          <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden" role="group" aria-label="Pace of the view">
+            {PACES.map((p) => (
+              <button
+                key={p.key}
+                onClick={() => setPaceKey(p.key)}
+                title={p.help}
+                className={`px-2.5 py-1.5 text-sm font-medium transition-colors ${
+                  paceKey === p.key ? "bg-slate-700 text-white" : "bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
           {active.map((n) => (
             <button
               key={n}
@@ -366,6 +436,13 @@ export default function LiveView({ workerAlive, judgeStatus, onOpenDecision }) {
             </span>
           )}
         </div>
+        {paceKey !== "live" && !idle && (
+          <p className="text-xs text-slate-500 mb-2">
+            The AI admin works faster than a person can read, on several frames at the same time. This view
+            shows one frame at a time and then jumps to the newest one
+            {skipped ? ` (${skipped} frames not shown so far)` : ""}. Every decision is in the Decisions tab.
+          </p>
+        )}
 
         {/* The review screen: the frame with its boxes, and what the AI admin looks at. */}
         <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-900">
