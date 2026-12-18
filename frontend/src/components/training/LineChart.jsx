@@ -14,14 +14,18 @@ function niceMax(value) {
 }
 
 // A line chart of training numbers per epoch, drawn with plain SVG.
-// series: [{ key, label, color, dashed, faded }]. rows: [{ epoch, [key]: number }].
+// series: [{ key, label, color, dashed, faded, quiet, of }]. rows: [{ epoch, [key]: number }].
+// A quiet series is only drawn: it has no legend entry and no line in the hover box.
+// "of" names the series it belongs to, so it hides together with it (the raw line under a smoothed one).
 // legend: false hides the legend (the Compare tab has one list of runs for all its charts).
+// fit: the y axis covers only the range of the data, instead of starting at zero.
 export default function LineChart({
   title,
   rows,
   series,
   bestEpoch,
   fixedMax,
+  fit = false,
   legend = true,
   emptyText = "The first epoch has not finished yet.",
 }) {
@@ -30,7 +34,9 @@ export default function LineChart({
   const svgRef = useRef(null);
 
   const present = series.filter((s) => rows.some((r) => typeof r[s.key] === "number"));
-  const shown = present.filter((s) => !hidden.includes(s.key));
+  const shown = present.filter((s) => !hidden.includes(s.key) && !hidden.includes(s.of));
+  const named = present.filter((s) => !s.quiet);
+  const read = shown.filter((s) => !s.quiet);
 
   if (rows.length === 0 || present.length === 0) {
     return (
@@ -47,19 +53,28 @@ export default function LineChart({
   const minEpoch = Math.min(...epochs);
   const maxEpoch = Math.max(...epochs);
   let top = 0;
+  let low = Infinity;
   shown.forEach((s) =>
     rows.forEach((r) => {
-      if (typeof r[s.key] === "number" && r[s.key] > top) top = r[s.key];
+      if (typeof r[s.key] !== "number") return;
+      if (r[s.key] > top) top = r[s.key];
+      if (r[s.key] < low) low = r[s.key];
     }),
   );
-  const yMax = fixedMax || niceMax(top * 1.02);
+  const fitted = fit && low < top;
+  const margin = fitted ? (top - low) * 0.08 : 0;
+  const yMin = fitted ? Math.max(low >= 0 ? 0 : -Infinity, low - margin) : 0;
+  const yMax = fitted
+    ? Math.min(fixedMax || Infinity, top + margin)
+    : fixedMax || niceMax(top * 1.02);
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
   const x = (epoch) =>
     PAD.left + (maxEpoch === minEpoch ? plotW / 2 : ((epoch - minEpoch) / (maxEpoch - minEpoch)) * plotW);
-  const y = (value) => PAD.top + plotH - (Math.min(value, yMax) / yMax) * plotH;
+  const y = (value) =>
+    PAD.top + plotH - ((Math.max(yMin, Math.min(value, yMax)) - yMin) / (yMax - yMin)) * plotH;
 
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * yMax);
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => yMin + f * (yMax - yMin));
   const tickCount = Math.min(6, maxEpoch - minEpoch + 1);
   const xTicks = [];
   for (let i = 0; i < tickCount; i += 1) {
@@ -105,7 +120,7 @@ export default function LineChart({
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mb-2">
         <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
         <div className={legend ? "flex flex-wrap gap-x-3 gap-y-1" : "hidden"}>
-          {present.map((s) => {
+          {named.map((s) => {
             const off = hidden.includes(s.key);
             return (
               <button
@@ -193,7 +208,7 @@ export default function LineChart({
               strokeWidth="2"
               strokeLinejoin="round"
               strokeDasharray={s.dashed ? "5 4" : undefined}
-              opacity={s.faded ? 0.15 : 1}
+              opacity={s.quiet ? 0.3 : s.faded ? 0.15 : 1}
             />
           ))}
           {/* A line with one point has no length, so it gets a dot. */}
@@ -206,14 +221,14 @@ export default function LineChart({
                 cy={y(points[0][s.key])}
                 r="3"
                 fill={s.color}
-                opacity={s.faded ? 0.15 : 1}
+                opacity={s.quiet ? 0.3 : s.faded ? 0.15 : 1}
               />
             ) : null;
           })}
           {hoverRow && (
             <g>
               <line x1={x(hoverRow.epoch)} x2={x(hoverRow.epoch)} y1={PAD.top} y2={PAD.top + plotH} stroke="#94a3b8" strokeWidth="1" />
-              {shown.map((s) =>
+              {read.map((s) =>
                 typeof hoverRow[s.key] === "number" ? (
                   <circle key={s.key} cx={x(hoverRow.epoch)} cy={y(hoverRow[s.key])} r="3.5" fill={s.color} stroke="#fff" strokeWidth="1.5" />
                 ) : null,
@@ -235,7 +250,7 @@ export default function LineChart({
               Epoch {hoverRow.epoch}
               {hoverRow.epoch === bestEpoch ? " (best)" : ""}
             </div>
-            {shown
+            {read
               .filter((s) => typeof hoverRow[s.key] === "number")
               .map((s) => (
                 <div key={s.key} className="flex items-center justify-between gap-3">

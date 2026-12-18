@@ -33,6 +33,10 @@ The order of the lines gives the class numbers. Line 1 is class 0, line 2 is cla
 - The same name and version cannot be uploaded twice. Raise the version for a new file.
 - The upload size limit is the same as for batches: 500 MB, and possibly less through a public address.
 
+## Add a model you trained here
+
+A model that was trained on the **Training** page does not need an upload. Open its run and click **Add to Models**. See "The run page" in the Model training help.
+
 ## The model cards
 
 Each card shows the name, version, file type, date, size, number of classes and the first 5 class names. An active model has a green tick.

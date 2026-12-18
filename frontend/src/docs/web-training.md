@@ -130,20 +130,56 @@ When a run starts, it first freezes its data. This is the **Snapshot data** step
 | Part | What it shows |
 | --- | --- |
 | **Top** | Status, GPUs, duration, epoch and the best mAP50-95 so far |
-| **Steps** | **Snapshot data**, then **Train**, with the time each took |
-| **Loss** | The training and validation losses per epoch. Lower is better |
-| **Accuracy on validation** | mAP50-95, mAP50, precision and recall per epoch. Higher is better |
+| **Steps** | **Snapshot data**, **Train**, then **Validate**, with the time each took |
+| **Charts** | One chart per number, per epoch. See below |
 | **Log** | Everything the run prints, live |
 | **Files** | The weights, plots and other files, with a download button each |
 | **Data snapshot** | Image counts and boxes per class |
 | **Settings of this run** | The values this run used |
+| **Validation** | At the bottom. How good the best weights are, in total and per class. See below |
 
 **Charts**
 
+The row of numbers on top shows the best epoch, how many epochs passed since it, and the time per epoch. While the run is going it also shows about how much time is left.
+
+| Group | Charts | How to read it |
+| --- | --- | --- |
+| **Accuracy on the validation images** | mAP50-95, mAP50, precision, recall | Higher is better |
+| **Loss** | Box, class and DFL loss. Each has a train line and a dashed validation line | Lower is better. When the validation line goes up while the train line still goes down, the model is overfitting (it learns the training images by heart) |
+| **Training process** | Learning rate, seconds per epoch, box loss gap | A growing gap is another sign of overfitting |
+
+- **Smooth the lines** makes noisy lines easier to read. The real line stays behind it in a faint colour.
+- **Zoom the y axis to the data** shows small changes better. Switch it off to see the axis from zero.
 - Move the mouse over a chart to read the values of one epoch.
 - Click a name in the legend to hide or show its line.
 - The green dashed line marks the best epoch.
 - With the keyboard: focus the chart and press **Left** or **Right**.
+
+**Validation**
+
+After training, the **Validate** step checks the best weights (`best.pt`) on the validation images. The results show at the bottom of the page.
+
+| Part | What it shows |
+| --- | --- |
+| **Numbers on top** | mAP50-95, mAP50, mAP75, precision, recall and F1. **Best confidence** is the confidence threshold with the highest F1. Use it as a start when you run the model |
+| **By class** | The same numbers for every class. Click a column name to sort. The weakest class is named above the table |
+| **Curves** | Precision and recall, and F1, precision and recall by confidence. The thick dark line is the mean of all classes. Click a class in the table to mark its line |
+| **Confusion matrix** | Which class the model mixes up with which. Each column is what the label says, each row what the model said. The **background** row counts missed boxes. The **background** column counts boxes where nothing is labelled |
+| **Images** | Validation images with the labels, and the same images with what the model found. Click one to enlarge it |
+
+- A failed **Validate** step does not fail the run. The weights are still saved.
+- A run that finished before this step existed shows the numbers from its log, and the pictures the training saved. To get the full section for such a run, an admin runs this on the server: `docker exec drishti-trainer python manage.py train_validate <run id> --device 0`. Reload the page after it.
+
+**Add to Models**
+
+A finished run with weights has an **Add to Models** button on top.
+
+1. Click **Add to Models**.
+2. Give a name and a version. A name can have each version only once.
+3. Choose **Best epoch** (normally what you want) or **Last epoch**.
+4. Click **Add to Models**.
+
+The weights are copied to the **Models** page with the class list of the run. After that the model can be picked when you create a batch or add data, and as a start model of a new job. The copy stays when the run is deleted.
 
 **Log**
 

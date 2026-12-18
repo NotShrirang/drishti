@@ -4,6 +4,7 @@ import {
   Check,
   ChevronRight,
   Loader2,
+  PackagePlus,
   Play,
   RotateCcw,
   Square,
@@ -12,9 +13,11 @@ import {
 } from "lucide-react";
 import { trainingAPI } from "../services/api";
 import { apiErrorText } from "../utils/apiError";
-import LineChart from "../components/training/LineChart";
+import AddModelDialog from "../components/training/AddModelDialog";
 import LogPanel from "../components/training/LogPanel";
+import RunCharts from "../components/training/RunCharts";
 import RunFiles from "../components/training/RunFiles";
+import RunValidation from "../components/training/RunValidation";
 import {
   BUTTON_DANGER,
   BUTTON_PRIMARY,
@@ -39,22 +42,6 @@ import {
   statusOf,
 } from "../components/training/status";
 import { useNow, usePolling } from "../components/training/usePolling";
-
-const LOSS_SERIES = [
-  { key: "train/box_loss", label: "Train box", color: "#2563eb" },
-  { key: "train/cls_loss", label: "Train class", color: "#d97706" },
-  { key: "train/dfl_loss", label: "Train dfl", color: "#7c3aed" },
-  { key: "val/box_loss", label: "Val box", color: "#2563eb", dashed: true },
-  { key: "val/cls_loss", label: "Val class", color: "#d97706", dashed: true },
-  { key: "val/dfl_loss", label: "Val dfl", color: "#7c3aed", dashed: true },
-];
-
-const METRIC_SERIES = [
-  { key: "metrics/mAP50-95(B)", label: "mAP50-95", color: "#16a34a" },
-  { key: "metrics/mAP50(B)", label: "mAP50", color: "#0891b2" },
-  { key: "metrics/precision(B)", label: "Precision", color: "#db2777" },
-  { key: "metrics/recall(B)", label: "Recall", color: "#ea580c" },
-];
 
 function StepIcon({ status }) {
   const s = statusOf(status);
@@ -141,6 +128,8 @@ export default function TrainingRun() {
   const [actionError, setActionError] = useState("");
   const [confirm, setConfirm] = useState(""); // "stop" | "delete" | ""
   const [busy, setBusy] = useState("");
+  const [addModel, setAddModel] = useState(false);
+  const [added, setAdded] = useState(null); // the model that was just added
 
   const load = useCallback(async () => {
     try {
@@ -251,7 +240,6 @@ export default function TrainingRun() {
   const duration = formatDuration(
     run.finished_at ? run.duration_seconds : secondsBetween(run.started_at, null, now),
   );
-  const bestEpoch = typeof run.best?.epoch === "number" ? run.best.epoch : undefined;
 
   return (
     <div className="p-6">
@@ -330,6 +318,19 @@ export default function TrainingRun() {
               Continue from checkpoint
             </button>
           )}
+          {finished && run.has_weights && (
+            <button
+              onClick={() => {
+                setAdded(null);
+                setAddModel(true);
+              }}
+              className={BUTTON_PRIMARY}
+              title="Copy the weights of this run to the Models page"
+            >
+              <PackagePlus className="w-4 h-4" />
+              Add to Models
+            </button>
+          )}
           {finished && (
             <>
               <button
@@ -369,6 +370,23 @@ export default function TrainingRun() {
 
       {!confirm && <ErrorNote className="mb-4">{actionError}</ErrorNote>}
       {loadError && <ErrorNote className="mb-4">{loadError}</ErrorNote>}
+      {added && (
+        <p role="status" className="mb-4 p-3 text-sm text-green-800 bg-green-50 border border-green-200 rounded-lg">
+          Added to Models as "{added.name}", version {added.version}.{" "}
+          <Link to="/models" className="font-medium underline focus:outline-none focus-visible:ring-2 focus-visible:ring-green-600 rounded">
+            Open Models
+          </Link>
+        </p>
+      )}
+      {!added && run.models?.length > 0 && (
+        <p className="mb-4 text-sm text-slate-600">
+          On the{" "}
+          <Link to="/models" className="text-blue-700 hover:underline focus:outline-none focus-visible:underline">
+            Models page
+          </Link>{" "}
+          as {run.models.map((m) => `"${m.name}" version ${m.version}`).join(", ")}.
+        </p>
+      )}
 
       <div className={`${CARD} p-5 mb-5`}>
         <Steps steps={run.steps} now={now} />
@@ -387,10 +405,7 @@ export default function TrainingRun() {
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_22rem] gap-5 items-start">
         <div className="space-y-5 min-w-0">
-          <div className={`${CARD} p-5 grid grid-cols-1 lg:grid-cols-2 gap-6`}>
-            <LineChart title="Loss" rows={run.metrics || []} series={LOSS_SERIES} bestEpoch={bestEpoch} />
-            <LineChart title="Accuracy on validation" rows={run.metrics || []} series={METRIC_SERIES} bestEpoch={bestEpoch} fixedMax={1} />
-          </div>
+          <RunCharts run={run} />
 
           <div className={`${CARD} p-5`}>
             <h2 className="font-semibold text-slate-800 mb-3">Log</h2>
@@ -500,6 +515,22 @@ export default function TrainingRun() {
           </div>
         </div>
       </div>
+
+      <div className="mt-5">
+        <RunValidation run={run} active={active} />
+      </div>
+
+      {addModel && (
+        <AddModelDialog
+          run={run}
+          onClose={() => setAddModel(false)}
+          onAdded={(model) => {
+            setAddModel(false);
+            setAdded(model);
+            load();
+          }}
+        />
+      )}
 
       {confirm === "stop" && (
         <ConfirmDialog

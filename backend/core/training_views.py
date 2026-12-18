@@ -11,8 +11,9 @@ POST   /api/training/jobs/{id}/run/       queue a run, with optional changes for
 POST   /api/training/jobs/{id}/clone/     copy a job
 GET    /api/training/runs/                runs, newest first (?job=, ?status=)
 GET    /api/training/compare/             the runs of one project with all their metrics (?group=)
-GET    /api/training/runs/{id}/           one run with its metrics
+GET    /api/training/runs/{id}/           one run with its metrics, validation numbers and plot list
 DELETE /api/training/runs/{id}/           delete a finished run and its files
+POST   /api/training/runs/{id}/register/  add the weights of a finished run to the Models page
 POST   /api/training/runs/{id}/stop/      stop a queued or running run
 POST   /api/training/runs/{id}/retry/     queue the same run again ({"resume": true} continues it)
 GET    /api/training/runs/{id}/logs/      the log, in parts (?offset=)
@@ -24,9 +25,11 @@ The trainer process does the work. See core/training.py and core/management/comm
 """
 import datetime as dt
 import os
+import re
 import shutil
 from pathlib import Path
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Max
 from django.http import FileResponse, Http404
@@ -118,6 +121,14 @@ def run_json(run, detail=False, groups=None):
         data['metrics'] = [{'epoch': m.epoch, **m.values} for m in run.metrics.all()]
         data['has_weights'] = (Path(run.run_dir) / 'train' / 'weights' / 'best.pt').is_file() if run.run_dir else False
         data['can_resume'] = (Path(run.run_dir) / 'train' / 'weights' / 'last.pt').is_file() if run.run_dir else False
+        # The check of the best weights: totals, per class, curves, confusion matrix.
+        data['validation'] = training.validation_of(run)
+        data['plots'] = _plot_files(run)
+        # The entries on the Models page that were made from this run.
+        data['models'] = [
+            {'id': m.id, 'name': m.name, 'version': m.version, 'is_active': m.is_active, 'file_name': m.file_name}
+            for m in run.models.all()
+        ]
     return data
 
 
@@ -562,6 +573,76 @@ def _run_file(run, relative):
     if path.relative_to(base).parts[0] in HIDDEN_DIRS:
         return None
     return path
+
+
+PLOT_SUFFIXES = ('.png', '.jpg', '.jpeg')
+PLOT_DIRS = ('val', 'train')  # the Validate step writes "val". Training writes "train".
+
+
+def _plot_files(run):
+    """The plot images of a run, newest folder first: ["val/BoxPR_curve.png", ...]."""
+    if not run.run_dir:
+        return []
+    found = []
+    for folder in PLOT_DIRS:
+        base = Path(run.run_dir) / folder
+        try:
+            names = sorted(p.name for p in base.iterdir() if p.is_file() and p.suffix.lower() in PLOT_SUFFIXES)
+        except OSError:
+            continue
+        found += [f'{folder}/{name}' for name in names]
+    return found
+
+
+@api_view(['POST'])
+def run_register(request, pk):
+    """Add the weights of a run to the Models page, so batches can use it for inference.
+
+    Body: {"name", "version", "description", "weights": "best" | "last"}.
+    The file is copied, so the model stays when the run is deleted later.
+    """
+    denied = _forbidden(request)
+    if denied:
+        return denied
+    run = _get_run(pk)
+    if run.status in TrainingRun.ACTIVE_STATUSES:
+        return _error('This run is still going. Wait until it ends, or stop it first.')
+    name = str(request.data.get('name') or '').strip()
+    version = str(request.data.get('version') or '').strip()
+    description = str(request.data.get('description') or '').strip()
+    which = 'last' if request.data.get('weights') == 'last' else 'best'
+    if not name or not version:
+        return _error('Give the model a name and a version.')
+    if len(name) > 255 or len(version) > 50:
+        return _error('The name can have 255 characters and the version 50.')
+    if YOLOModel.objects.filter(name=name, version=version).exists():
+        return _error(f'The model "{name}" already has a version {version}. Choose another version.')
+    source = _run_file(run, f'train/weights/{which}.pt')
+    if source is None:
+        return _error(f'This run has no {which}.pt file.')
+
+    models_dir = Path(settings.MEDIA_ROOT) / 'yolo_models'
+    models_dir.mkdir(parents=True, exist_ok=True)
+    safe = lambda text: re.sub(r'[^a-zA-Z0-9_.-]', '_', text)
+    file_name = f'{safe(name)}_v{safe(version)}.pt'
+    counter = 1
+    while (models_dir / file_name).exists():
+        file_name = f'{safe(name)}_v{safe(version)}_{counter}.pt'
+        counter += 1
+    target = models_dir / file_name
+    try:
+        shutil.copyfile(source, target)
+    except OSError as e:
+        return _error(f'The file could not be copied: {e}', status=500)
+
+    classes = [c.get('name') for c in (run.snapshot or {}).get('classes') or [] if c.get('name')]
+    model = YOLOModel.objects.create(
+        name=name, version=version, description=description, file_path=str(target), file_name=file_name,
+        file_size=target.stat().st_size, model_type='pt', uploaded_by=request.user, is_active=True,
+        class_names=classes, source_run=run,
+    )
+    return Response({'id': model.id, 'name': model.name, 'version': model.version,
+                     'is_active': model.is_active, 'file_name': model.file_name}, status=201)
 
 
 @api_view(['GET'])

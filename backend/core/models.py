@@ -479,7 +479,11 @@ class YOLOModel(models.Model):
     
     # Class labels for this model (JSON list of class names)
     class_names = models.JSONField(default=list, blank=True)
-    
+
+    # The training run this model came from ("Add to Models" on the run page). Empty for an upload.
+    source_run = models.ForeignKey(
+        'TrainingRun', on_delete=models.SET_NULL, null=True, blank=True, related_name='models')
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     

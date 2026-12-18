@@ -7,6 +7,7 @@ The GPUs of the run come in CUDA_VISIBLE_DEVICES. The trainer sets the final sta
 of the run from the exit code: 0 is success, anything else is a failure.
 """
 import os
+import subprocess
 import sys
 import traceback
 from pathlib import Path
@@ -66,6 +67,7 @@ class Command(BaseCommand):
             training.set_step(run, 'snapshot', 'succeeded')
 
         training.set_step(run, 'train', 'running')
+        manage = str(Path(sys.argv[0]).resolve())  # before the folder changes below
         # Downloaded start models land in the working folder, so keep them in one place.
         training.weights_dir().mkdir(parents=True, exist_ok=True)
         os.chdir(training.weights_dir())
@@ -85,4 +87,25 @@ class Command(BaseCommand):
 
         training.sync_metrics(run)
         training.set_step(run, 'train', 'succeeded')
+        self.validate(run, visible, manage)
         log('\nThe run finished.')
+
+    def validate(self, run, visible, manage):
+        """The last step: numbers per class, curves and the confusion matrix of the best weights.
+
+        It runs in its own process on one GPU, so it starts clean after a training on
+        several GPUs. A failure here does not fail the run: the weights are fine.
+        """
+        training.set_step(run, 'validate', 'running')
+        environment = dict(os.environ, CUDA_VISIBLE_DEVICES=visible[0] if visible else '')
+        try:
+            code = subprocess.run(
+                [sys.executable, manage, 'train_validate', str(run.id)], env=environment,
+            ).returncode
+        except OSError as e:
+            log(f'Validation could not start: {e}')
+            code = 1
+        run.refresh_from_db(fields=['steps'])
+        training.set_step(run, 'validate', 'succeeded' if code == 0 else 'failed')
+        if code != 0:
+            log('The validation step failed. The run itself is fine, and its weights are saved.')

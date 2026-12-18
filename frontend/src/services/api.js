@@ -244,6 +244,8 @@ export const trainingAPI = {
   stopRun: (id) => api.post(`/training/runs/${id}/stop/`),
   // body: {} = same run again, { resume: true } = continue, { same_data: true } = same snapshot.
   retryRun: (id, body = {}) => api.post(`/training/runs/${id}/retry/`, body),
+  // Adds the weights of a run to the Models page. body: { name, version, description, weights: "best" | "last" }.
+  registerRunModel: (id, body) => api.post(`/training/runs/${id}/register/`, body),
   // Without an offset the server sends the last part of the log.
   runLogs: (id, offset) =>
     api.get(`/training/runs/${id}/logs/`, {

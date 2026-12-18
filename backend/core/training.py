@@ -36,6 +36,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import zlib
@@ -677,7 +678,7 @@ def dataset_dir_of(run):
 
 # ---------------------------------------------------------------- steps and metrics
 
-STEP_KEYS = [('snapshot', 'Snapshot data'), ('train', 'Train')]
+STEP_KEYS = [('snapshot', 'Snapshot data'), ('train', 'Train'), ('validate', 'Validate')]
 
 
 def new_steps():
@@ -696,6 +697,11 @@ def set_step(run, key, status):
                 step['started_at'], step['finished_at'] = now, None
             elif status in ('succeeded', 'failed', 'stopped'):
                 step['finished_at'] = now
+    if not any(step['key'] == key for step in steps):
+        # A run that was queued before this step existed.
+        label = dict(STEP_KEYS).get(key, key)
+        steps.append({'key': key, 'label': label, 'status': status,
+                      'started_at': now, 'finished_at': None if status == 'running' else now})
     run.steps = steps
     run.save(update_fields=['steps'])
 
@@ -754,6 +760,219 @@ def sync_metrics(run):
             best={'epoch': best_epoch, **{k: v for k, v in best.items() if k.startswith('metrics/')}},
         )
     return len(new)
+
+
+# ---------------------------------------------------------------- validation
+
+VALIDATION_FILE = 'validation.json'
+CURVE_POINTS = 101  # ultralytics gives 1000 points per curve, the page needs far fewer
+
+
+def _round(value, digits=5):
+    number = _number(value)
+    return None if number is None else round(number, digits)
+
+
+def _thin(values, points=CURVE_POINTS):
+    """`points` evenly spaced values of a long list, as rounded numbers."""
+    values = list(values)
+    if len(values) <= points:
+        return [_round(v, 4) for v in values]
+    last = len(values) - 1
+    return [_round(values[round(i * last / (points - 1))], 4) for i in range(points)]
+
+
+def validation_report(metrics, weights='best.pt'):
+    """The numbers of one ultralytics validation as plain data (for validation.json).
+
+    `metrics` is the DetMetrics object that model.val() returns. Everything the run page
+    draws comes from here: the totals, one row per class, four curves and the confusion matrix.
+    """
+    box = metrics.box
+    names = dict(metrics.names)
+    per_class_boxes = list(getattr(metrics, 'nt_per_class', None) if getattr(metrics, 'nt_per_class', None) is not None else [])
+    per_class_images = list(getattr(metrics, 'nt_per_image', None) if getattr(metrics, 'nt_per_image', None) is not None else [])
+    count = lambda values, class_id: int(values[class_id]) if class_id < len(values) else 0
+
+    def f1(p, r):
+        return 0.0 if not (p + r) else 2 * p * r / (p + r)
+
+    classes = []
+    for position, class_id in enumerate(list(box.ap_class_index)):
+        class_id = int(class_id)
+        p, r, ap50, ap = box.class_result(position)
+        classes.append({
+            'id': class_id, 'name': str(names.get(class_id, class_id)),
+            'images': count(per_class_images, class_id), 'instances': count(per_class_boxes, class_id),
+            'precision': _round(p), 'recall': _round(r), 'f1': _round(f1(float(p), float(r))),
+            'map50': _round(ap50), 'map5095': _round(ap),
+        })
+
+    # Four curves, each with one line per class: [x, y (classes x points), x label, y label].
+    curves = {}
+    keys = ['pr', 'f1', 'precision', 'recall']
+    for key, (x, y, x_label, y_label) in zip(keys, box.curves_results):
+        rows = [list(row) for row in y]
+        mean = [sum(column) / len(column) for column in zip(*rows)] if rows else []
+        curves[key] = {
+            'x_label': x_label, 'y_label': y_label, 'x': _thin(x), 'mean': _thin(mean),
+            'classes': [{'name': classes[i]['name'], 'y': _thin(row)} for i, row in enumerate(rows) if i < len(classes)],
+        }
+    best_conf = best_f1 = None
+    if curves.get('f1', {}).get('mean'):
+        ys = curves['f1']['mean']
+        at = max(range(len(ys)), key=lambda i: ys[i] or 0)
+        best_conf, best_f1 = curves['f1']['x'][at], ys[at]
+
+    confusion = None
+    matrix = getattr(getattr(metrics, 'confusion_matrix', None), 'matrix', None)
+    if matrix is not None:
+        size = len(matrix)
+        labels = [str(names.get(i, i)) for i in range(size - 1)] + ['background']
+        # matrix[predicted][true], as ultralytics keeps it. The last row and column are "background":
+        # a box the model drew where nothing is labelled, or a labelled box the model missed.
+        confusion = {'names': labels, 'matrix': [[int(v) for v in row] for row in matrix]}
+
+    p, r, map50, map5095 = box.mean_results()
+    speed = {k: _round(v, 2) for k, v in (metrics.speed or {}).items() if k in ('preprocess', 'inference', 'postprocess')}
+    return {
+        'version': 1,
+        'source': 'validation',
+        'weights': weights,
+        'created_at': timezone.now().isoformat(),
+        'images': None,  # ultralytics does not keep the image count on the metrics. validate_run fills it.
+        'instances': int(sum(per_class_boxes)) if per_class_boxes else None,
+        'overall': {
+            'precision': _round(p), 'recall': _round(r), 'f1': _round(f1(float(p), float(r))),
+            'map50': _round(map50), 'map75': _round(getattr(box, 'map75', None)), 'map5095': _round(map5095),
+        },
+        'best_f1': {'confidence': best_conf, 'f1': best_f1},
+        'speed_ms': speed,
+        'classes': classes,
+        'curves': curves,
+        'confusion': confusion,
+    }
+
+
+ANSI_CODE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
+LOG_TABLE_HEAD = re.compile(r'^\s*Class\s+Images\s+Instances\s+Box\(P\s+R\s+mAP50\s+mAP50-95\)')
+LOG_TABLE_ROW = re.compile(
+    r'^\s*(?P<name>.+?)\s+(?P<images>\d+)\s+(?P<instances>\d+)\s+'
+    r'(?P<p>[\d.eE+-]+)\s+(?P<r>[\d.eE+-]+)\s+(?P<m50>[\d.eE+-]+)\s+(?P<m>[\d.eE+-]+)\s*$')
+
+
+def validation_from_log(run):
+    """The per-class table of the last validation, read from the run's log.
+
+    For runs that finished before the Validate step existed. Ultralytics prints this
+    table when it checks best.pt at the end of training. There are no curves in the log.
+    """
+    path = Path(run.run_dir) / 'train.log' if run.run_dir else None
+    if not path or not path.is_file():
+        return None
+    try:
+        with open(path, 'rb') as f:
+            f.seek(max(0, path.stat().st_size - 400_000))
+            text = f.read().decode('utf-8', errors='replace')
+    except OSError:
+        return None
+    # The progress bar writes terminal codes (like "clear this line") in front of its lines.
+    text = ANSI_CODE.sub('', text)
+    lines = text.replace('\r', '\n').split('\n')
+    starts = [i for i, line in enumerate(lines) if LOG_TABLE_HEAD.match(line)]
+    if not starts:
+        return None
+    rows = []
+    for line in lines[starts[-1] + 1:]:
+        match = LOG_TABLE_ROW.match(line)
+        if not match:
+            if rows:
+                break
+            continue  # the progress bar line between the head and the table
+        rows.append(match)
+    if not rows or rows[0]['name'].strip() != 'all':
+        return None
+
+    def f1(p, r):
+        return 0.0 if not (p + r) else round(2 * p * r / (p + r), 5)
+
+    def numbers(match):
+        p, r = float(match['p']), float(match['r'])
+        return {'images': int(match['images']), 'instances': int(match['instances']),
+                'precision': p, 'recall': r, 'f1': f1(p, r),
+                'map50': float(match['m50']), 'map5095': float(match['m'])}
+
+    total = numbers(rows[0])
+    classes = [{'id': i, 'name': match['name'].strip(), **numbers(match)} for i, match in enumerate(rows[1:])]
+    names = [c.get('name') for c in (run.snapshot or {}).get('classes') or []]
+    if not classes and len(names) == 1:
+        # With one class ultralytics prints only the "all" line, and it is that class.
+        classes = [{'id': 0, 'name': names[0], **total}]
+    return {
+        'version': 1,
+        'source': 'log',
+        'weights': 'best.pt',
+        'created_at': None,
+        'images': total.pop('images'),
+        'instances': total.pop('instances'),
+        'overall': {**total, 'map75': None},
+        'best_f1': None,
+        'speed_ms': {},
+        'classes': classes,
+        'curves': {},
+        'confusion': None,
+    }
+
+
+def validation_of(run):
+    """The validation numbers of a finished run, or None. See validation_report."""
+    if not run.run_dir:
+        return None
+    path = Path(run.run_dir) / VALIDATION_FILE
+    if path.is_file():
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            pass
+    if run.status in TrainingRun.ACTIVE_STATUSES:
+        return None
+    return validation_from_log(run)
+
+
+def validate_run(run, device='cpu', log=print):
+    """Check the best weights of a run on its validation images and save validation.json.
+
+    Also writes the usual ultralytics plots (curves, confusion matrix, example images) to
+    the folder "val" of the run.
+    """
+    run_dir = Path(run.run_dir)
+    weights = run_dir / 'train' / 'weights' / 'best.pt'
+    if not weights.is_file():
+        weights = run_dir / 'train' / 'weights' / 'last.pt'
+    if not weights.is_file():
+        raise ConfigError('This run has no saved weights to validate.')
+    data = dataset_dir_of(run) / 'data.yaml'
+    if not data.is_file():
+        raise ConfigError('The data snapshot of this run is gone, so it can not be validated.')
+    params = (run.config or {}).get('params') or {}
+    from ultralytics import YOLO
+
+    log(f'Validating {weights.name} on the validation images...')
+    arguments = {'data': str(data), 'split': 'val', 'plots': True,
+                 'project': str(run_dir), 'name': 'val', 'exist_ok': True, 'verbose': True}
+    if device is not None:  # None: ultralytics chooses
+        arguments['device'] = device
+    if params.get('imgsz'):
+        arguments['imgsz'] = params['imgsz']
+    metrics = YOLO(str(weights)).val(**arguments)
+    report = validation_report(metrics, weights=weights.name)
+    report['images'] = (run.snapshot or {}).get('val_images')
+    target = run_dir / VALIDATION_FILE
+    temporary = target.with_suffix('.json.tmp')
+    temporary.write_text(json.dumps(report))
+    os.replace(temporary, target)
+    log(f'Validation saved: mAP50-95 {report["overall"]["map5095"]}, mAP50 {report["overall"]["map50"]}.')
+    return report
 
 
 # ---------------------------------------------------------------- GPUs
