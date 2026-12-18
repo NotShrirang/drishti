@@ -182,10 +182,13 @@ class ImageDetailSerializer(serializers.ModelSerializer):
     # 'detection' or 'classification'. For classification the class is in class_label / class_id.
     task_type = serializers.CharField(source='batch.task_type', read_only=True)
     class_id = serializers.IntegerField(source='class_label.class_id', read_only=True, default=None)
+    # Set when the AI admin verified or flagged this image: {'label', 'verdict', 'source', 'reason',
+    # 'key_frame', 'key_frame_name'}. None when a person did, or nobody yet.
+    ai_review = serializers.SerializerMethodField()
 
     class Meta:
         model = Image
-        fields = ['id', 'filename', 'file_path', 'width', 'height', 'status', 'verification_status',
+        fields = ['id', 'filename', 'file_path', 'width', 'height', 'status', 'verification_status', 'ai_review',
                   'assigned_to', 'assigned_to_name', 'annotated_by', 'annotated_by_name',
                   'verified_by', 'verified_by_name', 'flagged_by', 'flagged_by_name',
                   'rectified_by', 'rectified_by_name', 'flag_reason',
@@ -193,6 +196,28 @@ class ImageDetailSerializer(serializers.ModelSerializer):
                   'task_type', 'class_label', 'class_id',
                   'annotated_at', 'verified_at', 'flagged_at', 'rectified_at', 'created_at', 'image_url']
     
+    def get_ai_review(self, obj):
+        # Only images that the AI admin left as they are now. This costs one query, and only
+        # for those images: a person's name on the image means there is nothing to look up.
+        from core.ai_admin.store import AI_USERNAME
+        by_ai = (obj.status == 'verified' and obj.verified_by_id
+                 and obj.verified_by.username == AI_USERNAME) or \
+                (obj.verification_status == 'flagged' and obj.flagged_by_id
+                 and obj.flagged_by.username == AI_USERNAME)
+        if not by_ai:
+            return None
+        decision = (obj.ai_reviews.filter(mode='live', applied=True, reverted_at__isnull=True)
+                    .select_related('key_frame').order_by('-id').first())
+        if decision is None:
+            return None
+        if decision.source == 'similarity':
+            label = 'Verified by similarity' if decision.verdict == 'verified' else 'Flagged by similarity'
+        else:
+            label = 'Verified by AI' if decision.verdict == 'verified' else 'Flagged by AI'
+        return {'label': label, 'verdict': decision.verdict, 'source': decision.source, 'reason': decision.reason,
+                'key_frame': decision.key_frame_id,
+                'key_frame_name': decision.key_frame.filename if decision.key_frame else ''}
+
     def get_class_labels(self, obj):
         # Use the batch's related class_labels instead of a separate query
         # This allows prefetch_related to optimize when loading multiple images

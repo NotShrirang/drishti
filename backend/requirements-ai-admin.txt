@@ -1,0 +1,12 @@
+# Extra packages for the AI admin worker only (manage.py ai_admin). The web server does not
+# need them. backend/Dockerfile.ai-admin installs requirements.txt and then this file.
+
+# The flow and the judge agent.
+langgraph==1.3.4
+langchain-core==1.9.5
+langchain-openai==1.8.11
+# Checkpoints in Postgres, so a restarted worker continues a half-done group.
+langgraph-checkpoint-postgres==3.3.0
+psycopg[binary,pool]>=3.2
+# Starts and stops the judge model's container.
+docker>=7.1

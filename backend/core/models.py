@@ -60,6 +60,19 @@ class Project(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    # The AI admin (see core/ai_admin/). off: it does not look at this project.
+    # shadow: it writes its decisions but changes no image. live: it verifies and flags.
+    AI_REVIEW_MODES = [
+        ('off', 'Off'),
+        ('shadow', 'Shadow'),
+        ('live', 'Live'),
+    ]
+    ai_review_mode = models.CharField(max_length=10, choices=AI_REVIEW_MODES, default='off')
+    # The labelling rules of this project, in plain text. The AI admin reads them with each image.
+    ai_review_rules = models.TextField(blank=True, default='')
+    # Not empty: the AI admin paused its live work on this project by itself, and this says why.
+    ai_review_paused = models.CharField(max_length=255, blank=True, default='')
+
     DEFAULT_NAME = 'General'
 
     class Meta:
@@ -641,3 +654,157 @@ class TrainingMetric(models.Model):
         db_table = 'training_metrics'
         ordering = ['epoch']
         unique_together = ['run', 'epoch']
+
+
+# ---------------------------------------------------------------- AI admin
+# The AI admin checks annotated images by itself. See core/ai_admin/ and docs/ai-admin.md.
+
+class AIAdminState(models.Model):
+    """One row (id 1): what the web page asked for, and what the AI admin worker reports.
+
+    The web server only writes "judge_wanted". The worker (manage.py ai_admin) starts and
+    stops the judge model to match it, and writes everything else.
+    """
+    JUDGE_STATUSES = [
+        ('off', 'Off'),
+        # Switched on, but no GPU has room now. It starts by itself when one has.
+        ('waiting', 'Waiting for a GPU'),
+        ('starting', 'Loading'),
+        ('ready', 'Ready'),
+        ('stopping', 'Stopping'),
+        ('failed', 'Failed'),
+    ]
+    # The on/off switch of the page.
+    judge_wanted = models.BooleanField(default=False)
+    judge_status = models.CharField(max_length=10, choices=JUDGE_STATUSES, default='off')
+    # A sentence for the page: why it failed, or why it cannot start.
+    judge_message = models.TextField(blank=True, default='')
+    # The GPU the judge model runs on. 'full' = the whole card, 'shared' = only a part of it.
+    gpu_index = models.IntegerField(null=True, blank=True)
+    gpu_mode = models.CharField(max_length=10, blank=True, default='')
+    judge_started_at = models.DateTimeField(null=True, blank=True)
+    # The worker writes the time every few seconds. Old time = the worker is not running.
+    worker_seen_at = models.DateTimeField(null=True, blank=True)
+    # What the worker does now: GPUs, queue size, and the image of each slot (for the live view).
+    worker_info = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = 'ai_admin_state'
+
+    @classmethod
+    def get(cls):
+        state, _ = cls.objects.get_or_create(pk=1)
+        return state
+
+
+class FrameNode(models.Model):
+    """The place of one image in the frame graph.
+
+    Images that come from the same video form a sequence. "position" is the order inside
+    it, so the frames before and after an image are the rows with position - 1 and + 1.
+    """
+    image = models.OneToOneField(Image, on_delete=models.CASCADE, related_name='frame_node')
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='frame_nodes')
+    # The name of the video (the filename without "_frame_000123.jpg").
+    sequence = models.CharField(max_length=255)
+    position = models.IntegerField()
+    # A 64-bit fingerprint of the picture, as 16 hex characters. Two frames that look alike
+    # have fingerprints that differ in only a few bits. Empty until the image was read once.
+    fingerprint = models.CharField(max_length=16, blank=True, default='')
+
+    class Meta:
+        db_table = 'ai_frame_nodes'
+        indexes = [
+            models.Index(fields=['batch', 'sequence', 'position'], name='ai_frame_seq_idx'),
+        ]
+
+
+class BoxTrack(models.Model):
+    """Which track a box belongs to. A track is one object followed over the frames of a sequence."""
+    annotation = models.OneToOneField(Annotation, on_delete=models.CASCADE, related_name='track_link')
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='box_tracks')
+    sequence = models.CharField(max_length=255)
+    # A number that is the same for all boxes of one object. Unique inside (batch, sequence).
+    track = models.IntegerField()
+
+    class Meta:
+        db_table = 'ai_box_tracks'
+        indexes = [
+            models.Index(fields=['batch', 'sequence', 'track'], name='ai_track_seq_idx'),
+        ]
+
+
+class ReviewDecision(models.Model):
+    """One decision of the AI admin about one image.
+
+    In shadow mode the decision is only stored. In live mode it is also applied to the
+    image ("applied"), and "previous" keeps what the image looked like before, for undo.
+    """
+    VERDICTS = [
+        ('verified', 'Verified'),
+        ('flagged', 'Flagged'),
+        # The checks did not agree. In live mode the image is flagged as "please recheck".
+        ('unsure', 'Unsure'),
+        # Flagged twice already and still not right. Left for a human reviewer.
+        ('needs_human', 'Needs a human'),
+    ]
+    SOURCES = [
+        ('rules', 'Rule checks'),
+        ('tracks', 'Track checks'),
+        ('judge', 'Judge model'),
+        # The verdict was copied from a frame that looks the same ("key_frame").
+        ('similarity', 'Similar frame'),
+    ]
+    image = models.ForeignKey(Image, on_delete=models.CASCADE, related_name='ai_reviews')
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='ai_reviews')
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='ai_reviews')
+    mode = models.CharField(max_length=10)  # 'shadow' or 'live'
+    verdict = models.CharField(max_length=12, choices=VERDICTS)
+    source = models.CharField(max_length=12, choices=SOURCES)
+    # The text the annotator reads when the image is flagged.
+    reason = models.TextField(blank=True, default='')
+    key_frame = models.ForeignKey(Image, on_delete=models.SET_NULL, null=True, blank=True, related_name='ai_copies')
+    # How many times the AI admin flagged this image before this decision.
+    round = models.PositiveIntegerField(default=0)
+    # What each check found: {"rules": [...], "tracks": [...], "judge": {...}}.
+    checks = models.JSONField(default=dict, blank=True)
+    # The steps of the judge model: its tool calls and their answers, in order.
+    trace = models.JSONField(default=list, blank=True)
+    # A hash of the boxes at the time of the decision. A changed hash means the decision is old.
+    boxes_hash = models.CharField(max_length=32, blank=True, default='')
+    applied = models.BooleanField(default=False)
+    previous = models.JSONField(default=dict, blank=True)
+    reverted_at = models.DateTimeField(null=True, blank=True)
+    reverted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    # A similar frame that was sent to the judge anyway, to measure how safe copying is.
+    audit = models.BooleanField(default=False)
+    # For an audit: did the judge give the same verdict as the copy? Empty when not an audit.
+    audit_agrees = models.BooleanField(null=True, blank=True)
+    model = models.CharField(max_length=100, blank=True, default='')
+    seconds = models.FloatField(default=0.0)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        db_table = 'ai_review_decisions'
+        ordering = ['-id']
+        indexes = [
+            models.Index(fields=['image', 'mode', '-id'], name='ai_review_image_idx'),
+            models.Index(fields=['project', 'mode', '-id'], name='ai_review_project_idx'),
+            models.Index(fields=['batch', '-id'], name='ai_review_batch_idx'),
+        ]
+
+
+class AIAdminEvent(models.Model):
+    """A step of the AI admin, for the live view of the page. Old rows are deleted by the worker."""
+    # Which of the parallel work places did this. 0 is the fast lane (rules and similar frames).
+    slot = models.PositiveSmallIntegerField(default=0)
+    # 'open', 'check', 'tool', 'verdict'.
+    kind = models.CharField(max_length=12)
+    image_id = models.IntegerField(null=True, blank=True)
+    batch_id = models.IntegerField(null=True, blank=True)
+    data = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        db_table = 'ai_admin_events'
+        ordering = ['id']

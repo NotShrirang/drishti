@@ -18,6 +18,7 @@ import {
   Download,
   BookOpen,
   Cpu,
+  Bot,
 } from "lucide-react";
 
 export default function Layout() {
@@ -47,6 +48,8 @@ export default function Layout() {
     if (user?.role === "ml_engineer" || user?.role === "super_admin") {
       navItems.push({ to: "/training", icon: Cpu, label: "Training" });
     }
+    // The AI admin: checks annotated images by itself.
+    navItems.push({ to: "/ai-admin", icon: Bot, label: "AI Verification" });
     navItems.push({ to: "/users", icon: Users, label: "Users" });
   }
 

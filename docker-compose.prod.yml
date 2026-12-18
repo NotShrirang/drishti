@@ -182,6 +182,49 @@ services:
               count: all
               capabilities: [gpu]
 
+  # ============== AI admin (checks annotated images by itself) ==============
+  # Runs "manage.py ai_admin". It starts and stops the judge model (Qwen on vLLM) in a
+  # container named "drishti-qwen", when the switch on the AI Verification page asks for it.
+  # That container is not listed in this file, because its GPU and its memory share are
+  # chosen at each start. See backend/core/ai_admin/controller.py and docs/ai-admin.md.
+  ai-admin:
+    container_name: "drishti-ai-admin"
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.ai-admin
+    env_file:
+      - ./backend/.env
+    command: python manage.py ai_admin
+    volumes:
+      - ./backend:/opt/
+      - ./downloads:/downloads
+      # The docker socket lets the worker start and stop the judge container. This is
+      # powerful access. The code only ever touches the one container it made itself.
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    environment:
+      - DJANGO_SETTINGS_MODULE=drishti.settings
+      - HOME=/opt
+      - ENV=prod
+      # The judge container joins this network, so the worker reaches it by its name.
+      - AI_ADMIN_QWEN_NETWORK=drishti-network
+      # More settings (AI_ADMIN_...) can go in backend/.env. See backend/core/ai_admin/config.py.
+    restart: always
+    logging: *default-logging
+    # The worker itself runs no model. It needs the GPUs only to read their memory use
+    # (nvidia-smi), and for the small detector tool when AI_ADMIN_DETECTOR_DEVICE is a GPU.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
 volumes:
   drishti-db:
 

@@ -704,9 +704,17 @@ export default function Annotate() {
                   {currentImage.verification_status === "rectified" && (
                     <Check className="w-3 h-3" />
                   )}
-                  <span className="capitalize">
-                    {currentImage.verification_status}
-                  </span>
+                  {/* The AI admin's own labels, for example "Verified by similarity". */}
+                  {currentImage.ai_review &&
+                  currentImage.verification_status !== "rectified" ? (
+                    <span title={currentImage.ai_review.reason || ""}>
+                      {currentImage.ai_review.label}
+                    </span>
+                  ) : (
+                    <span className="capitalize">
+                      {currentImage.verification_status}
+                    </span>
+                  )}
                 </div>
               )}
             {/* Assigned to badge - visible for admins/ML engineers */}

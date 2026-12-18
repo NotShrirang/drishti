@@ -1,6 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from . import views, desktop_views, dashboard_views, downtime_views, project_views, training_views, uploads
+from . import (views, desktop_views, dashboard_views, downtime_views, project_views, training_views,
+               uploads, ai_admin_views)
 
 router = DefaultRouter()
 router.register(r'users', views.UserViewSet)
@@ -48,5 +49,16 @@ urlpatterns = [
     path('training/runs/<int:pk>/files/', training_views.run_files, name='training-run-files'),
     path('training/runs/<int:pk>/files/<path:path>', training_views.run_file, name='training-run-file'),
     path('training/compute/', training_views.compute, name='training-compute'),
+    # The AI admin: checks annotated images by itself. See ai_admin_views.py.
+    path('ai-admin/status/', ai_admin_views.status, name='ai-admin-status'),
+    path('ai-admin/judge/', ai_admin_views.judge, name='ai-admin-judge'),
+    path('ai-admin/projects/<int:pk>/', ai_admin_views.project, name='ai-admin-project'),
+    path('ai-admin/live/', ai_admin_views.live, name='ai-admin-live'),
+    path('ai-admin/presence/', ai_admin_views.presence, name='ai-admin-presence'),
+    path('ai-admin/frames/', ai_admin_views.frames, name='ai-admin-frames'),
+    path('ai-admin/decisions/', ai_admin_views.decisions, name='ai-admin-decisions'),
+    path('ai-admin/decisions/<int:pk>/', ai_admin_views.decision_detail, name='ai-admin-decision'),
+    path('ai-admin/undo/', ai_admin_views.undo, name='ai-admin-undo'),
+    path('ai-admin/compare/', ai_admin_views.compare, name='ai-admin-compare'),
 ]
 

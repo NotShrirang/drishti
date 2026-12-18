@@ -25,6 +25,7 @@ Welcome to the Drishti docs. This index links to everything you need to operate,
 - [Architecture](architecture.md) — system diagram, request lifecycle, async flow
 - [Data Model](data-model.md) — Django models, status machines, indexes
 - [Quality Assurance](quality-assurance.md) — detectors, thresholds, suppression
+- [AI admin](ai-admin.md): checks annotated images by itself (frame graph, judge model, modes, guardrails)
 
 ### Working with Drishti
 

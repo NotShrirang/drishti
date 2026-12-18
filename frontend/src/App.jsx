@@ -19,6 +19,7 @@ import TrainingJobForm from "./pages/TrainingJobForm";
 import TrainingJob from "./pages/TrainingJob";
 import TrainingRun from "./pages/TrainingRun";
 import Downloads from "./pages/Downloads";
+import AIAdmin from "./pages/AIAdmin";
 import PublicShell from "./components/PublicShell";
 import { lazy, Suspense } from "react";
 
@@ -182,6 +183,16 @@ function App() {
             element={
               <PrivateRoute allowedRoles={["ml_engineer", "super_admin"]}>
                 <TrainingRun />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/ai-admin"
+            element={
+              <PrivateRoute
+                allowedRoles={["ml_engineer", "data_admin", "super_admin"]}
+              >
+                <AIAdmin />
               </PrivateRoute>
             }
           />

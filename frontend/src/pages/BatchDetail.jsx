@@ -55,6 +55,8 @@ import {
   FolderInput,
 } from "lucide-react";
 import MoveImagesModal from "../components/MoveImagesModal";
+import { AIMarker } from "../components/aiadmin/parts";
+import { useAIPresence } from "../components/aiadmin/useAIPresence";
 import { CreateBatchModal, DownloadProgressModal } from "./Batches";
 
 export default function BatchDetail() {
@@ -62,6 +64,8 @@ export default function BatchDetail() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { hasAdminAccess, isMLEngineer, isSuperAdmin, user } = useAuthStore();
+  // Where the AI admin is in this batch right now, for the markers on the image grid.
+  const aiPresence = useAIPresence(id, hasAdminAccess());
   const [batch, setBatch] = useState(null);
   const [images, setImages] = useState([]);
   const [stats, setStats] = useState(null);
@@ -2417,7 +2421,9 @@ export default function BatchDetail() {
                     <Link
                       // A skipped image is in no work list. It opens in the list of skipped images.
                       to={`/annotate/${batch.id}/${image.id}${image.status === "skipped" ? "?status=skipped" : filterQueryString}`}
-                      className="group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 border-transparent hover:border-blue-400 transition-all shadow-sm hover:shadow-lg block"
+                      className={`group relative bg-slate-100 rounded-xl overflow-hidden aspect-square border-2 hover:border-blue-400 transition-all shadow-sm hover:shadow-lg block ${
+                        aiPresence[image.id] ? "border-violet-500" : "border-transparent"
+                      }`}
                     >
                       <AuthImage
                         imageId={image.id}
@@ -2425,6 +2431,12 @@ export default function BatchDetail() {
                         alt={image.filename}
                         className="w-full h-full object-cover"
                         loading="lazy"
+                      />
+
+                      {/* The AI admin is on this image right now. */}
+                      <AIMarker
+                        slots={aiPresence[image.id]}
+                        className="absolute bottom-2 left-2 z-10"
                       />
 
                       {/* Hover overlay */}

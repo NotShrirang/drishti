@@ -33,11 +33,11 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.db import close_old_connections
+from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 
 from core import training
-from core.models import TrainingRun
+from core.models import AIAdminState, TrainingRun
 
 MAX_RESTARTS = 3
 # Seconds between "please stop" and a forced kill.
@@ -214,6 +214,16 @@ class Command(BaseCommand):
         busy = {gpu for _, gpu in self.validations.values() if gpu is not None}
         for run in TrainingRun.objects.filter(status__in=['running', 'stopping']).only('gpu_ids'):
             busy.update(run.gpu_ids or [])
+        # The AI admin's judge model takes minutes to load. Its card looks empty during
+        # that time, so keep training away from it by its number.
+        try:
+            judge = AIAdminState.objects.filter(pk=1, judge_status__in=['starting', 'ready']).first()
+            if judge is not None and judge.gpu_index is not None:
+                busy.add(judge.gpu_index)
+        except DatabaseError:
+            # The AI admin tables are not there yet (the trainer restarted before the
+            # backend applied the migration). Training must not wait for that.
+            pass
         used_memory = {g['index']: g['memory_used'] for g in gpus}
         return [i for i in allowed if i not in busy and used_memory.get(i, 0) < self.free_mb]
 

@@ -1,0 +1,26 @@
+# The AI admin worker (manage.py ai_admin). The same base as backend/Dockerfile, plus the
+# packages of requirements-ai-admin.txt. The judge model itself does not run in this image:
+# the worker starts it in its own container (vllm/vllm-openai).
+FROM python:3.11-slim
+ENV ENV=prod
+
+# System libraries for OpenCV, the same list as backend/Dockerfile.
+RUN apt-get update && apt-get install -y \
+    libgl1 \
+    libglib2.0-0 \
+    libsm6 \
+    libxext6 \
+    libxrender-dev \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:0.9.13 /uv /usr/local/bin/uv
+
+COPY requirements.txt requirements-ai-admin.txt ./
+# Two steps on purpose. requirements.txt pins certifi to a version that is too old for
+# langchain-core, so the two files cannot be installed in one call. The second step
+# upgrades certifi and leaves every other backend package as it is.
+RUN uv pip install --system --no-cache -r requirements.txt \
+    && uv pip install --system --no-cache -r requirements-ai-admin.txt
+WORKDIR /opt
+CMD ["python", "manage.py", "ai_admin"]

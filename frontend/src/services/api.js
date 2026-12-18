@@ -261,6 +261,25 @@ export const trainingAPI = {
   compute: () => api.get('/training/compute/'),
 };
 
+// The AI admin: checks annotated images by itself (admins only).
+export const aiAdminAPI = {
+  status: () => api.get('/ai-admin/status/'),
+  // Turns the judge model on or off. The worker starts or stops it within seconds.
+  setJudge: (on) => api.post('/ai-admin/judge/', { on }),
+  // body: { mode: "off" | "shadow" | "live", rules, resume: true }, all optional.
+  updateProject: (id, body) => api.patch(`/ai-admin/projects/${id}/`, body),
+  // The steps of the AI admin after event id "after". Without it: the last steps.
+  live: (after) => api.get('/ai-admin/live/', { params: after ? { after } : {} }),
+  presence: (batch) => api.get('/ai-admin/presence/', { params: batch ? { batch } : {} }),
+  frames: (image, around = 12) => api.get('/ai-admin/frames/', { params: { image, around } }),
+  // params: { project, batch, verdict, mode, page }. verdict "similar" = copied verdicts.
+  decisions: (params) => api.get('/ai-admin/decisions/', { params }),
+  decision: (id) => api.get(`/ai-admin/decisions/${id}/`),
+  // body: { project, from, to, dry_run }. Takes back live decisions.
+  undo: (body) => api.post('/ai-admin/undo/', body),
+  compare: (project) => api.get('/ai-admin/compare/', { params: project ? { project } : {} }),
+};
+
 // Installers for the desktop and Android apps. Public, works without a login.
 export const downloadsAPI = {
   get: () => api.get('/downloads/'),
