@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ClipboardCheck, Loader2, X } from "lucide-react";
 import { trainingAPI } from "../../services/api";
-import { CARD } from "./parts";
+import { apiErrorText } from "../../utils/apiError";
+import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD, ErrorNote } from "./parts";
 import { formatDateTime, formatMetric, formatNumber } from "./status";
 
 const CLASS_COLORS = [
@@ -547,24 +548,72 @@ function PlotGallery({ runId, plots, drawn = false }) {
   );
 }
 
+// The Validate button of a finished run, or the state of a validation that is waiting or going.
+function ValidateControl({ run, onRun, again }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const status = (run.steps || []).find((s) => s.key === "validate")?.status;
+
+  if (status === "queued" || status === "running") {
+    return (
+      <p role="status" className="inline-flex items-center gap-2 text-sm text-blue-800">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        {status === "queued"
+          ? "Waiting for a free GPU. Validation starts by itself."
+          : "Validating now. This takes a few minutes."}
+      </p>
+    );
+  }
+  if (!run.can_validate) return null;
+
+  const start = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await trainingAPI.validateRun(run.id);
+      onRun(response.data);
+    } catch (e) {
+      setError(apiErrorText(e, "Could not start the validation. Try again."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col items-start sm:items-end gap-1">
+      <button type="button" onClick={start} disabled={busy} className={again ? BUTTON_SECONDARY : BUTTON_PRIMARY}>
+        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ClipboardCheck className="w-4 h-4" />}
+        {again ? "Validate again" : "Validate"}
+      </button>
+      <ErrorNote>{error}</ErrorNote>
+    </div>
+  );
+}
+
 // The check of a run's best weights on the validation images: totals, every class,
 // curves, confusion matrix and example images.
-export default function RunValidation({ run, active }) {
+export default function RunValidation({ run, active, onRun }) {
   const [picked, setPicked] = useState(null);
   const validation = run.validation;
   const plots = run.plots || [];
   const validateStep = (run.steps || []).find((s) => s.key === "validate");
+  const failed = validateStep?.status === "failed";
 
   if (!validation) {
     let text = "The validation numbers show here when the run has finished.";
-    if (validateStep?.status === "running") text = "Validating the best weights now. This takes a minute or two.";
-    else if (validateStep?.status === "failed") text = "The validation step failed. See the end of the log for the reason.";
+    if (failed) text = "The validation failed. See the end of the log for the reason.";
+    else if (validateStep?.status === "queued" || validateStep?.status === "running") text = "";
     else if (!active && !run.has_weights) text = "This run saved no weights, so there is nothing to validate.";
+    else if (!active && run.can_validate) text = "This run has no validation numbers yet. Click Validate to check its best weights on the validation images.";
     else if (!active) text = "This run has no validation numbers.";
     return (
       <div className={`${CARD} p-5`}>
-        <h2 className="font-semibold text-slate-800 mb-2">Validation</h2>
-        <p className="text-sm text-slate-500 mb-4">{text}</p>
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <div>
+            <h2 className="font-semibold text-slate-800 mb-1">Validation</h2>
+            {text && <p className="text-sm text-slate-500">{text}</p>}
+          </div>
+          {!active && <ValidateControl run={run} onRun={onRun} again={false} />}
+        </div>
         <PlotGallery runId={run.id} plots={plots} />
       </div>
     );
@@ -588,20 +637,27 @@ export default function RunValidation({ run, active }) {
   return (
     <div className={`${CARD} p-5 space-y-7`}>
       <div>
-        <h2 className="font-semibold text-slate-800">Validation</h2>
-        <p className="text-sm text-slate-500 mt-1">
-          {validation.weights || "best.pt"} checked on {formatNumber(validation.images)} validation images
-          with {formatNumber(validation.instances)} boxes
-          {validation.created_at ? `, ${formatDateTime(validation.created_at)}` : ""}.
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-semibold text-slate-800">Validation</h2>
+            <p className="text-sm text-slate-500 mt-1">
+              {validation.weights || "best.pt"} checked on {formatNumber(validation.images)} validation images
+              with {formatNumber(validation.instances)} boxes
+              {validation.created_at ? `, ${formatDateTime(validation.created_at)}` : ""}.
+            </p>
+          </div>
+          {!active && <ValidateControl run={run} onRun={onRun} again={!fromLog} />}
+        </div>
+        {failed && (
+          <p role="alert" className="text-sm text-red-800 mt-2 p-3 bg-red-50 border border-red-200 rounded-lg">
+            The last validation failed. See the end of the log for the reason. The numbers below are older.
+          </p>
+        )}
         {fromLog && (
           <p className="text-sm text-slate-600 mt-2 p-3 bg-slate-50 border border-slate-200 rounded-lg">
-            This run finished before the Validate step existed, so these numbers are read from its log.
-            The curves and the confusion matrix below are the pictures the training saved. To get the
-            interactive ones, run this on the server:{" "}
-            <code className="font-mono text-xs bg-white border border-slate-200 rounded px-1 py-0.5">
-              docker exec drishti-trainer python manage.py train_validate {run.id} --device 0
-            </code>
+            These numbers are read from the log of this run, and the curves and the confusion matrix
+            below are the pictures the training saved. Click <strong>Validate</strong> to get the
+            curves, the confusion matrix and the numbers per class that you can read and sort here.
           </p>
         )}
       </div>

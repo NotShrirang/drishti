@@ -43,6 +43,7 @@ urlpatterns = [
     path('training/runs/<int:pk>/stop/', training_views.run_stop, name='training-run-stop'),
     path('training/runs/<int:pk>/retry/', training_views.run_retry, name='training-run-retry'),
     path('training/runs/<int:pk>/register/', training_views.run_register, name='training-run-register'),
+    path('training/runs/<int:pk>/validate/', training_views.run_validate, name='training-run-validate'),
     path('training/runs/<int:pk>/logs/', training_views.run_logs, name='training-run-logs'),
     path('training/runs/<int:pk>/files/', training_views.run_files, name='training-run-files'),
     path('training/runs/<int:pk>/files/<path:path>', training_views.run_file, name='training-run-file'),

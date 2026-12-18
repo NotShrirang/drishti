@@ -148,8 +148,11 @@ export default function TrainingRun() {
   // A different run in the same page (after "Run again") starts empty.
   const shown = run && String(run.id) === String(id) ? run : null;
   const active = isActive(shown);
-  usePolling(load, 3000, active || !shown, id);
-  const now = useNow(1000, active);
+  // A finished run can be validated later (the Validate button). The page follows that too.
+  const validateStatus = shown?.steps?.find((s) => s.key === "validate")?.status;
+  const validating = !active && (validateStatus === "queued" || validateStatus === "running");
+  usePolling(load, 3000, active || validating || !shown, id);
+  const now = useNow(1000, active || validating);
 
   useEffect(() => {
     let alive = true;
@@ -517,7 +520,7 @@ export default function TrainingRun() {
       </div>
 
       <div className="mt-5">
-        <RunValidation run={run} active={active} />
+        <RunValidation run={run} active={active} onRun={setRun} />
       </div>
 
       {addModel && (

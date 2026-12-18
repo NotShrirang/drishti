@@ -8,7 +8,9 @@ web server never touches a running training. Every few seconds it:
 1. writes a heartbeat file with the state of the GPUs (the Compute page reads it),
 2. copies new epochs of running runs into the database,
 3. stops runs that were asked to stop, and closes runs whose process ended,
-4. starts queued runs when enough GPUs are free. One process per run (manage.py train_run).
+4. starts queued runs when enough GPUs are free. One process per run (manage.py train_run),
+5. validates finished runs that were asked for it on the run page (the Validate button).
+   One GPU and one process per validation (manage.py train_validate).
 
 Settings, from the environment:
 
@@ -57,6 +59,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         self.children = {}        # run id -> Popen
+        self.validations = {}     # run id -> (Popen, GPU number or None for the CPU)
         self.stop_sent = {}       # run id -> time of the first stop signal
         self.started_at = timezone.now().isoformat()
         self.free_mb = int(os.environ.get('TRAINER_GPU_FREE_MB', '1500'))
@@ -102,14 +105,20 @@ class Command(BaseCommand):
             self.note(run, 'The trainer restarted. This run is back in the queue'
                            + (' and continues from its last checkpoint.' if has_checkpoint else '.'))
             log(f'Run {run.id} is back in the queue.')
+        # A validation that was going when the trainer stopped: do it again.
+        for run in TrainingRun.objects.filter(status__in=TrainingRun.FINISHED_STATUSES):
+            if (training.validate_step(run) or {}).get('status') == 'running':
+                training.request_validation(run)
+                log(f'The validation of run {run.id} is back in the queue.')
 
     def shutdown(self):
-        for run_id, proc in self.children.items():
+        procs = list(self.children.values()) + [proc for proc, _ in self.validations.values()]
+        for proc in procs:
             self.signal_run(proc, signal.SIGTERM)
         deadline = time.time() + 10
-        while time.time() < deadline and any(p.poll() is None for p in self.children.values()):
+        while time.time() < deadline and any(p.poll() is None for p in procs):
             time.sleep(0.5)
-        for proc in self.children.values():
+        for proc in procs:
             if proc.poll() is None:
                 self.signal_run(proc, signal.SIGKILL)
         log('Trainer stopped.')
@@ -121,8 +130,10 @@ class Command(BaseCommand):
         allowed = self.allowed_gpus(gpus)
         self.check_gpu_loss(gpus)
         self.watch_children()
+        self.watch_validations()
         self.write_heartbeat(gpus, allowed)
         self.start_queued(gpus, allowed)
+        self.start_validations(gpus, allowed)
 
     def check_gpu_loss(self, gpus):
         """A docker container can lose its GPUs while it runs (after a systemd reload on the
@@ -136,7 +147,7 @@ class Command(BaseCommand):
             self.no_gpu_since = time.time()
             log('No GPU found.' + (' Runs use the CPU.' if self.allow_cpu else ' Queued runs wait.'))
         lost_for = time.time() - self.no_gpu_since
-        if self.had_gpus and not self.children and lost_for > GPU_LOST_RESTART:
+        if self.had_gpus and not self.children and not self.validations and lost_for > GPU_LOST_RESTART:
             log('The GPUs are gone. Stopping, so that the trainer starts again with its GPUs.')
             self.quit = True
 
@@ -157,6 +168,7 @@ class Command(BaseCommand):
             'cpu_only': not gpus and self.allow_cpu,
             'no_gpu': not gpus and not self.allow_cpu,
             'running': sorted(self.children),
+            'validating': sorted(self.validations),
         }
         path = training.heartbeat_path()
         tmp = path.with_suffix('.tmp')
@@ -197,13 +209,72 @@ class Command(BaseCommand):
                 self.finish(run, 'failed', message)
             log(f'Run {run_id} ended: {run.status}.')
 
-    def start_queued(self, gpus, allowed):
-        busy = set()
+    def free_gpus(self, gpus, allowed):
+        """The GPUs that no run, no validation and no other program uses now."""
+        busy = {gpu for _, gpu in self.validations.values() if gpu is not None}
         for run in TrainingRun.objects.filter(status__in=['running', 'stopping']).only('gpu_ids'):
             busy.update(run.gpu_ids or [])
-        cpu_only = not gpus
         used_memory = {g['index']: g['memory_used'] for g in gpus}
-        free = [i for i in allowed if i not in busy and used_memory.get(i, 0) < self.free_mb]
+        return [i for i in allowed if i not in busy and used_memory.get(i, 0) < self.free_mb]
+
+    def watch_validations(self):
+        for run_id in list(self.validations):
+            proc, _ = self.validations[run_id]
+            run = TrainingRun.objects.filter(pk=run_id).first()
+            if run is None:
+                self.signal_run(proc, signal.SIGKILL)
+                del self.validations[run_id]
+                continue
+            code = proc.poll()
+            if code is None:
+                continue
+            del self.validations[run_id]
+            training.set_step(run, 'validate', 'succeeded' if code == 0 else 'failed')
+            log(f'Validation of run {run_id} ended with code {code}.')
+
+    def start_validations(self, gpus, allowed):
+        """Validations asked for on the run page. Training comes first: this uses what is left."""
+        waiting = [run for run in TrainingRun.objects.filter(status__in=TrainingRun.FINISHED_STATUSES).order_by('id')
+                   if (training.validate_step(run) or {}).get('status') == 'queued'
+                   and run.id not in self.validations]
+        if not waiting:
+            return
+        free = self.free_gpus(gpus, allowed)
+        for run in waiting:
+            if not gpus:
+                # A PC with no GPU and TRAINER_ALLOW_CPU=1: one job at a time on the CPU.
+                if not self.allow_cpu or self.children or self.validations:
+                    return
+                gpu = None
+            else:
+                if not free:
+                    return  # it waits for a free GPU
+                gpu = free.pop(0)
+            self.start_validation(run, gpu)
+
+    def start_validation(self, run, gpu):
+        run_dir = Path(run.run_dir)
+        env = dict(os.environ)
+        env['CUDA_VISIBLE_DEVICES'] = '' if gpu is None else str(gpu)
+        env['PYTHONUNBUFFERED'] = '1'
+        training.set_step(run, 'validate', 'running')
+        self.note(run, f'Validation started on {"the CPU" if gpu is None else f"GPU {gpu}"}.')
+        try:
+            with open(run_dir / 'train.log', 'ab') as out:
+                proc = subprocess.Popen(
+                    [sys.executable, 'manage.py', 'train_validate', str(run.id)],
+                    cwd=str(settings.BASE_DIR), env=env, stdout=out, stderr=subprocess.STDOUT,
+                    start_new_session=True)
+        except OSError as e:
+            training.set_step(run, 'validate', 'failed')
+            log(f'Validation of run {run.id} could not start: {e}')
+            return
+        self.validations[run.id] = (proc, gpu)
+        log(f'Validation of run {run.id} started on {"the CPU" if gpu is None else f"GPU {gpu}"}, pid {proc.pid}.')
+
+    def start_queued(self, gpus, allowed):
+        cpu_only = not gpus
+        free = self.free_gpus(gpus, allowed)
 
         queue = TrainingRun.objects.filter(status='queued').select_related('job').order_by('-priority', 'queued_at', 'id')
         for run in queue:
@@ -211,7 +282,7 @@ class Command(BaseCommand):
                 if not self.allow_cpu:
                     return  # never move a run to the CPU by itself: it would take weeks
                 # A PC with no GPU and TRAINER_ALLOW_CPU=1: one run at a time on the CPU.
-                if self.children:
+                if self.children or self.validations:
                     return
                 ids = []
             else:

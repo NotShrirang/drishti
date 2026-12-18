@@ -939,6 +939,42 @@ def validation_of(run):
     return validation_from_log(run)
 
 
+VALIDATE_WAITING = ('queued', 'running')
+
+
+def validate_step(run):
+    return next((s for s in run.steps or [] if s.get('key') == 'validate'), None)
+
+
+def validation_blocker(run):
+    """Why this run can not be validated now. An empty text when it can."""
+    if run.status in TrainingRun.ACTIVE_STATUSES:
+        return 'This run is still going. It is validated when training ends.'
+    if not run.run_dir:
+        return 'This run has no files.'
+    weights = Path(run.run_dir) / 'train' / 'weights'
+    if not ((weights / 'best.pt').is_file() or (weights / 'last.pt').is_file()):
+        return 'This run has no saved weights to validate.'
+    if not (dataset_dir_of(run) / 'data.yaml').is_file():
+        return 'The data snapshot of this run is gone, so it can not be validated.'
+    step = validate_step(run)
+    if step and step.get('status') in VALIDATE_WAITING:
+        return 'This run is being validated already.'
+    return ''
+
+
+def request_validation(run):
+    """Ask the trainer to validate a finished run. It starts when a GPU is free.
+
+    The request is the Validate step with the status "queued". The trainer looks for it.
+    """
+    steps = [s for s in run.steps or [] if s.get('key') != 'validate']
+    steps.append({'key': 'validate', 'label': dict(STEP_KEYS)['validate'], 'status': 'queued',
+                  'started_at': None, 'finished_at': None})
+    run.steps = steps
+    run.save(update_fields=['steps'])
+
+
 def validate_run(run, device='cpu', log=print):
     """Check the best weights of a run on its validation images and save validation.json.
 

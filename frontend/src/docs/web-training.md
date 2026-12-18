@@ -168,7 +168,10 @@ After training, the **Validate** step checks the best weights (`best.pt`) on the
 | **Images** | Validation images with the labels, and the same images with what the model found. Click one to enlarge it |
 
 - A failed **Validate** step does not fail the run. The weights are still saved.
-- A run that finished before this step existed shows the numbers from its log, and the pictures the training saved. To get the full section for such a run, an admin runs this on the server: `docker exec drishti-trainer python manage.py train_validate <run id> --device 0`. Reload the page after it.
+- A run that finished before this step existed shows the numbers from its log, and the pictures the training saved. Click **Validate** in this section to get the full section for such a run.
+- **Validate again** runs the check once more on a run that has it already.
+- A validation needs one GPU and takes a few minutes. When all GPUs are busy it waits, and starts by itself when one is free. Training runs go first. The page updates by itself.
+- A stopped or failed run can be validated too, when it saved weights.
 
 **Add to Models**
 

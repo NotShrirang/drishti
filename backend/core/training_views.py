@@ -14,6 +14,7 @@ GET    /api/training/compare/             the runs of one project with all their
 GET    /api/training/runs/{id}/           one run with its metrics, validation numbers and plot list
 DELETE /api/training/runs/{id}/           delete a finished run and its files
 POST   /api/training/runs/{id}/register/  add the weights of a finished run to the Models page
+POST   /api/training/runs/{id}/validate/  validate the weights of a finished run (the trainer does it)
 POST   /api/training/runs/{id}/stop/      stop a queued or running run
 POST   /api/training/runs/{id}/retry/     queue the same run again ({"resume": true} continues it)
 GET    /api/training/runs/{id}/logs/      the log, in parts (?offset=)
@@ -123,6 +124,8 @@ def run_json(run, detail=False, groups=None):
         data['can_resume'] = (Path(run.run_dir) / 'train' / 'weights' / 'last.pt').is_file() if run.run_dir else False
         # The check of the best weights: totals, per class, curves, confusion matrix.
         data['validation'] = training.validation_of(run)
+        # True when the Validate button can start a validation of this run now.
+        data['can_validate'] = not training.validation_blocker(run)
         data['plots'] = _plot_files(run)
         # The entries on the Models page that were made from this run.
         data['models'] = [
@@ -466,6 +469,8 @@ def run_detail(request, pk):
         return Response(run_json(run, detail=True))
     if run.status in TrainingRun.ACTIVE_STATUSES:
         return _error('This run is queued or running. Stop it first.')
+    if (training.validate_step(run) or {}).get('status') == 'running':
+        return _error('This run is being validated. Wait until that ends.')
     used_by = [r.id for r in TrainingRun.objects.exclude(pk=run.pk).only('id', 'config')
                if (r.config.get('data') or {}).get('reuse_run') == run.id
                or (r.config.get('model') or {}).get('base') == f'run:{run.id}']
@@ -508,6 +513,8 @@ def run_retry(request, pk):
             return _error('This run has no saved checkpoint to continue from.')
         if run.status == 'succeeded':
             return _error('This run finished all its epochs. Start a new run instead.')
+        if (training.validate_step(run) or {}).get('status') in training.VALIDATE_WAITING:
+            return _error('This run is being validated. Wait until that ends.')
         TrainingRun.objects.filter(pk=run.pk).update(
             status='queued', resume=True, stop_requested=False, error_message='', pid=None,
             gpu_ids=[], queued_at=timezone.now(), finished_at=None)
@@ -592,6 +599,24 @@ def _plot_files(run):
             continue
         found += [f'{folder}/{name}' for name in names]
     return found
+
+
+@api_view(['POST'])
+def run_validate(request, pk):
+    """Validate the weights of a finished run (again). The trainer does it on a free GPU."""
+    denied = _forbidden(request)
+    if denied:
+        return denied
+    with transaction.atomic():
+        try:
+            run = TrainingRun.objects.select_for_update().get(pk=pk)
+        except TrainingRun.DoesNotExist:
+            raise Http404
+        blocker = training.validation_blocker(run)
+        if blocker:
+            return _error(blocker)
+        training.request_validation(run)
+    return Response(run_json(_get_run(pk), detail=True))
 
 
 @api_view(['POST'])
