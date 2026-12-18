@@ -73,7 +73,7 @@ The first start downloads the model (about 9 GB) into the Docker volume `drishti
 ## Guardrails
 
 - **Kill switch.** Set a project to Off, or turn the judge model off.
-- **Undo.** The Projects tab can take back every live decision of a project in a time range. Images that a person changed since are skipped.
+- **Revert.** The "Revert AI changes" button at the top of the page puts images back to how they were before the AI admin changed them. Choose a project, and if you want one batch and a time range. It counts first, then asks. A single image can be reverted from its decision (open it in the Decisions tab, "Revert this change"). Images that a person changed since are skipped. The AI admin does not check a reverted image again unless its boxes change.
 - **Auto pause.** If more than 60% of the last 200 live decisions of a project are flags, the AI admin pauses its live work on that project and the page shows why.
 - **Audit of copies.** 2% of the similar frames go to the judge anyway. The page warns when the judge disagrees with the copy too often.
 - **Flag rate alert.** The page warns when the flag rate of the last hour is far above the last day.

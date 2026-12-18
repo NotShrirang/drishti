@@ -344,14 +344,26 @@ def decision_detail(request, pk):
 
 @api_view(['POST'])
 def undo(request):
-    """Take back the applied live decisions of a project in a time range."""
+    """Put images back to how they were before the AI admin changed them.
+
+    Body: {"decision": id} for one image, or {"project": id} with optional "batch", "from"
+    and "to" for many. "dry_run" only counts.
+    """
     denied = _forbidden(request)
     if denied:
         return denied
-    project_id = request.data.get('project')
-    if not project_id:
-        return _error('Choose a project.')
-    rows = ReviewDecision.objects.filter(project_id=project_id, mode='live', applied=True, reverted_at__isnull=True)
+    rows = ReviewDecision.objects.filter(mode='live', applied=True, reverted_at__isnull=True)
+    try:
+        if request.data.get('decision'):
+            rows = rows.filter(pk=int(request.data['decision']))
+        elif request.data.get('project'):
+            rows = rows.filter(project_id=int(request.data['project']))
+            if request.data.get('batch'):
+                rows = rows.filter(batch_id=int(request.data['batch']))
+        else:
+            return _error('Choose a project.')
+    except (TypeError, ValueError):
+        return _error('The project, batch and decision must be numbers.')
     for key, lookup in (('from', 'created_at__gte'), ('to', 'created_at__lte')):
         value = request.data.get(key)
         if value:

@@ -1,13 +1,14 @@
 import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, Bot, Loader2, Power } from "lucide-react";
+import { AlertTriangle, Bot, Loader2, Power, Undo2 } from "lucide-react";
 import { aiAdminAPI } from "../services/api";
 import { apiErrorText } from "../utils/apiError";
 import Compare from "../components/aiadmin/Compare";
 import Decisions, { DecisionDialog } from "../components/aiadmin/Decisions";
 import LiveView from "../components/aiadmin/LiveView";
 import ProjectSettings from "../components/aiadmin/ProjectSettings";
-import { CARD, ErrorNote, Spinner } from "../components/training/parts";
+import RevertDialog from "../components/aiadmin/RevertDialog";
+import { BUTTON_SECONDARY, CARD, ErrorNote, Spinner } from "../components/training/parts";
 import { usePolling } from "../components/training/usePolling";
 
 const TABS = [
@@ -96,6 +97,7 @@ export default function AIAdmin() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [openDecision, setOpenDecision] = useState(null);
+  const [reverting, setReverting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -137,13 +139,21 @@ export default function AIAdmin() {
     <div className="p-6">
       <div className="flex items-center gap-3 mb-5">
         <Bot className="w-8 h-8 text-violet-600" />
-        <div>
+        <div className="flex-1 min-w-0">
           <h1 className="text-2xl font-bold text-slate-800">AI Verification</h1>
           <p className="text-slate-500 mt-0.5">
             The AI admin checks annotated images by itself. It only judges: it never deletes an image or
             changes a box.
           </p>
         </div>
+        <button
+          onClick={() => setReverting(true)}
+          className={`${BUTTON_SECONDARY} flex-shrink-0`}
+          title="Put images back to how they were before the AI admin changed them"
+        >
+          <Undo2 className="w-4 h-4" />
+          Revert AI changes
+        </button>
       </div>
 
       <ErrorNote className="mb-4">{error}</ErrorNote>
@@ -204,7 +214,8 @@ export default function AIAdmin() {
       {tab === "projects" && <ProjectSettings projects={status.projects} onChanged={load} />}
       {tab === "compare" && <Compare projects={status.projects} />}
 
-      {openDecision && <DecisionDialog id={openDecision} onClose={() => setOpenDecision(null)} />}
+      {openDecision && <DecisionDialog id={openDecision} onClose={() => setOpenDecision(null)} onReverted={load} />}
+      {reverting && <RevertDialog projects={status.projects} onClose={() => setReverting(false)} onDone={load} />}
     </div>
   );
 }

@@ -2,16 +2,8 @@ import { useState } from "react";
 import { Loader2, Pause, Undo2 } from "lucide-react";
 import { aiAdminAPI } from "../../services/api";
 import { apiErrorText } from "../../utils/apiError";
-import {
-  BUTTON_DANGER,
-  BUTTON_PRIMARY,
-  BUTTON_SECONDARY,
-  CARD,
-  ConfirmDialog,
-  Dialog,
-  ErrorNote,
-  INPUT,
-} from "../training/parts";
+import { BUTTON_SECONDARY, CARD, ConfirmDialog, ErrorNote, INPUT } from "../training/parts";
+import RevertDialog from "./RevertDialog";
 
 const MODES = [
   { value: "off", label: "Off", help: "The AI admin does not look at this project." },
@@ -19,115 +11,7 @@ const MODES = [
   { value: "live", label: "Live", help: "It verifies and flags images by itself." },
 ];
 
-// Take back what the AI admin did in a project, for a time range.
-function UndoDialog({ project, onClose, onDone }) {
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [count, setCount] = useState(null);
-  const [result, setResult] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  const body = (dryRun) => ({
-    project: project.id,
-    from: from ? new Date(from).toISOString() : undefined,
-    to: to ? new Date(to).toISOString() : undefined,
-    dry_run: dryRun,
-  });
-
-  const run = async (dryRun) => {
-    try {
-      setBusy(true);
-      setError("");
-      const { data } = await aiAdminAPI.undo(body(dryRun));
-      if (dryRun) {
-        setCount(data.would_undo);
-      } else {
-        setResult(data);
-        onDone();
-      }
-    } catch (e) {
-      setError(apiErrorText(e, "The undo failed."));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog
-      title={`Undo AI decisions in ${project.name}`}
-      onClose={onClose}
-      footer={
-        <>
-          <button onClick={onClose} className={BUTTON_SECONDARY}>
-            Close
-          </button>
-          {!result && count === null && (
-            <button onClick={() => run(true)} disabled={busy} className={BUTTON_PRIMARY}>
-              {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-              Count
-            </button>
-          )}
-          {!result && count !== null && (
-            <button onClick={() => run(false)} disabled={busy || count === 0} className={BUTTON_DANGER}>
-              {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-              Undo {count} decision{count === 1 ? "" : "s"}
-            </button>
-          )}
-        </>
-      }
-    >
-      <div className="text-sm text-slate-600 space-y-3">
-        <p>
-          Every image the AI admin verified or flagged in this time goes back to how it was before. Images
-          that a person changed since are left alone. The AI admin does not check these images again unless
-          their boxes change. It keeps working on other images, so set the project to Off or Shadow first if
-          it should stop.
-        </p>
-        <div className="grid grid-cols-2 gap-3">
-          <label>
-            From (empty = the start)
-            <input
-              type="datetime-local"
-              value={from}
-              onChange={(e) => {
-                setFrom(e.target.value);
-                setCount(null);
-              }}
-              className={`${INPUT} mt-1`}
-            />
-          </label>
-          <label>
-            To (empty = now)
-            <input
-              type="datetime-local"
-              value={to}
-              onChange={(e) => {
-                setTo(e.target.value);
-                setCount(null);
-              }}
-              className={`${INPUT} mt-1`}
-            />
-          </label>
-        </div>
-        {count !== null && !result && (
-          <p className="text-slate-800">
-            {count === 0 ? "There is nothing to undo in this time." : `${count} applied decisions are in this time.`}
-          </p>
-        )}
-        {result && (
-          <p className="text-slate-800">
-            Done. {result.undone} image{result.undone === 1 ? "" : "s"} put back
-            {result.skipped ? `, ${result.skipped} skipped because a person changed them since` : ""}.
-          </p>
-        )}
-        <ErrorNote>{error}</ErrorNote>
-      </div>
-    </Dialog>
-  );
-}
-
-function ProjectCard({ project, onChanged }) {
+function ProjectCard({ project, projects, onChanged }) {
   const [rules, setRules] = useState(project.rules || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -186,9 +70,13 @@ function ProjectCard({ project, onChanged }) {
             </button>
           ))}
         </div>
-        <button onClick={() => setUndoing(true)} className={BUTTON_SECONDARY} title="Take back live decisions">
+        <button
+          onClick={() => setUndoing(true)}
+          className={BUTTON_SECONDARY}
+          title="Put images back to how they were before the AI admin changed them"
+        >
           <Undo2 className="w-4 h-4" />
-          Undo
+          Revert AI changes
         </button>
       </div>
       {project.paused && (
@@ -232,15 +120,17 @@ function ProjectCard({ project, onChanged }) {
         >
           The AI admin will verify and flag the annotated images of this project by itself. Annotators get its
           flags like flags from a person. Check the Compare tab first: in shadow mode it shows how often the AI
-          admin agrees with your reviewers. You can undo its decisions later.
+          admin agrees with your reviewers. You can revert its changes later.
         </ConfirmDialog>
       )}
-      {undoing && <UndoDialog project={project} onClose={() => setUndoing(false)} onDone={onChanged} />}
+      {undoing && (
+        <RevertDialog projects={projects} project={project} onClose={() => setUndoing(false)} onDone={onChanged} />
+      )}
     </div>
   );
 }
 
-// The per-project switch (off, shadow, live), the labelling rules, and undo.
+// The per-project switch (off, shadow, live), the labelling rules, and revert.
 export default function ProjectSettings({ projects, onChanged }) {
   if (!projects.length) {
     return <div className={`${CARD} p-8 text-center text-slate-500`}>There is no detection project yet.</div>;
@@ -252,7 +142,7 @@ export default function ProjectSettings({ projects, onChanged }) {
         tab, and go Live when the numbers are good enough.
       </p>
       {projects.map((project) => (
-        <ProjectCard key={project.id} project={project} onChanged={onChanged} />
+        <ProjectCard key={project.id} project={project} projects={projects} onChanged={onChanged} />
       ))}
     </div>
   );

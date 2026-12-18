@@ -275,7 +275,8 @@ export const aiAdminAPI = {
   // params: { project, batch, verdict, mode, page }. verdict "similar" = copied verdicts.
   decisions: (params) => api.get('/ai-admin/decisions/', { params }),
   decision: (id) => api.get(`/ai-admin/decisions/${id}/`),
-  // body: { project, from, to, dry_run }. Takes back live decisions.
+  // Puts images back to how they were before the AI admin changed them.
+  // body: { decision } for one image, or { project, batch, from, to, dry_run } for many.
   undo: (body) => api.post('/ai-admin/undo/', body),
   compare: (project) => api.get('/ai-admin/compare/', { params: project ? { project } : {} }),
 };

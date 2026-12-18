@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Loader2 } from "lucide-react";
+import { Loader2, Undo2 } from "lucide-react";
 import { aiAdminAPI } from "../../services/api";
 import { apiErrorText } from "../../utils/apiError";
 import { BUTTON_SECONDARY, CARD, Dialog, ErrorNote, INPUT, Spinner } from "../training/parts";
@@ -20,9 +20,32 @@ const VERDICT_FILTERS = [
 ];
 
 // One decision with everything behind it: the checks, and each step of the judge model.
-export function DecisionDialog({ id, onClose }) {
+export function DecisionDialog({ id, onClose, onReverted }) {
   const [decision, setDecision] = useState(null);
   const [error, setError] = useState("");
+  const [reverting, setReverting] = useState(false);
+  const [revertNote, setRevertNote] = useState("");
+
+  // Put this one image back to how it was before the AI admin decided.
+  const revert = async () => {
+    try {
+      setReverting(true);
+      setError("");
+      const { data } = await aiAdminAPI.undo({ decision: id });
+      setRevertNote(
+        data.undone
+          ? "Reverted. The image is back to how it was."
+          : "Not reverted: a person changed this image after the AI admin did. It is left as it is.",
+      );
+      const fresh = await aiAdminAPI.decision(id);
+      setDecision(fresh.data);
+      if (onReverted) onReverted();
+    } catch (e) {
+      setError(apiErrorText(e, "The revert failed."));
+    } finally {
+      setReverting(false);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -78,7 +101,7 @@ export function DecisionDialog({ id, onClose }) {
               <span className="text-xs text-slate-500">
                 {decision.mode === "live"
                   ? decision.reverted
-                    ? "live, undone"
+                    ? "live, reverted"
                     : decision.applied
                       ? "live, applied"
                       : "live, not applied"
@@ -86,6 +109,19 @@ export function DecisionDialog({ id, onClose }) {
               </span>
             </div>
             {decision.reason && <p className="text-slate-800">{decision.reason}</p>}
+            {decision.mode === "live" && decision.applied && !decision.reverted && (
+              <div>
+                <button onClick={revert} disabled={reverting} className={BUTTON_SECONDARY}>
+                  {reverting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />}
+                  Revert this change
+                </button>
+                <p className="mt-1 text-xs text-slate-500">
+                  The image goes back to how it was before the AI admin decided. The AI admin does not check
+                  it again unless its boxes change.
+                </p>
+              </div>
+            )}
+            {revertNote && <p className="text-slate-700">{revertNote}</p>}
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-slate-600">
               <dt>Decided by</dt>
               <dd>{SOURCE_LABELS[decision.source]}</dd>
@@ -274,7 +310,7 @@ export default function Decisions({ projects, onOpen }) {
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">shadow</span>
               )}
               {row.reverted && (
-                <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">undone</span>
+                <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">reverted</span>
               )}
               {row.audit_agrees === false && (
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-red-100 text-red-700">audit disagrees</span>

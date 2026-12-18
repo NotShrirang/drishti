@@ -193,12 +193,16 @@ class Command(BaseCommand):
             if index is None:
                 self.set_judge('waiting', why, gpu_index=None, gpu_mode='')
                 return False
-            self.controller.start(index, fraction)
-            self.starting_since = time.time()
-            self.pipeline = None
-            self.set_judge('starting', 'Loading the model. The first start also downloads it (about 9 GB).',
+            # Say "starting" before the call: the first start downloads the vLLM image, and
+            # that can take many minutes. Without this the page would still say "waiting".
+            self.set_judge('starting', 'Starting the judge. The first start downloads the vLLM program '
+                                       '(about 10 GB) and the model (about 9 GB). This can take a while.',
                            gpu_index=index, gpu_mode=mode, judge_started_at=timezone.now())
             log(f'Judge starting on GPU {index} ({mode}, {round(fraction * 100)}% of the card).')
+            self.controller.start(index, fraction)
+            # The time limit for loading the model counts from here, not from the download.
+            self.starting_since = time.time()
+            self.pipeline = None
             return False
 
         if container == 'exited':
