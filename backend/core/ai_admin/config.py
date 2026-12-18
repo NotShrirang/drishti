@@ -61,7 +61,8 @@ JUDGE_API_KEY = os.environ.get('AI_ADMIN_JUDGE_API_KEY', 'drishti')
 # How many frames the judge looks at at the same time. vLLM batches them on the GPU.
 # The first number is for a whole GPU, the second for a 12 GB share.
 SLOTS_FULL = _int('AI_ADMIN_SLOTS_FULL', 8)
-SLOTS_SHARED = _int('AI_ADMIN_SLOTS_SHARED', 3)
+# A 12 GB share has room for about 9,200 tokens in total, which is two frames at a time.
+SLOTS_SHARED = _int('AI_ADMIN_SLOTS_SHARED', 2)
 # How many times the judge may use a tool for one frame before it must give its verdict.
 TOOL_ROUNDS = _int('AI_ADMIN_TOOL_ROUNDS', 3)
 # The longest side of a picture sent to the judge, in pixels. Bigger pictures are scaled down.
@@ -78,6 +79,10 @@ QWEN_DTYPE = os.environ.get('AI_ADMIN_QWEN_DTYPE', 'half')
 # How vLLM reads tool calls out of the model's text. Qwen writes them the "hermes" way.
 QWEN_TOOL_PARSER = os.environ.get('AI_ADMIN_QWEN_TOOL_PARSER', 'hermes')
 QWEN_MAX_TOKENS = _int('AI_ADMIN_QWEN_MAX_MODEL_LEN', 16384)
+# The same on a share of a card. Measured on a 12 GB share of an RTX A5000: the model
+# takes 8.4 GB, and what is left holds about 9,200 tokens. One frame with three tool
+# rounds needs about 6,500.
+QWEN_MAX_TOKENS_SHARED = _int('AI_ADMIN_QWEN_MAX_MODEL_LEN_SHARED', 8192)
 QWEN_NETWORK = os.environ.get('AI_ADMIN_QWEN_NETWORK', 'drishti-network')
 # A docker volume that keeps the downloaded model, so it is downloaded only once.
 QWEN_CACHE_VOLUME = os.environ.get('AI_ADMIN_QWEN_CACHE_VOLUME', 'drishti-qwen-cache')

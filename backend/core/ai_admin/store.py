@@ -56,16 +56,14 @@ def effective_mode(project):
 def candidates(project, mode=None):
     """The images of a project that wait for a decision of the AI admin.
 
-    Live: annotated images that no reviewer decided yet. Shadow: also the ones a person
-    already verified, so the two can be compared. An image leaves the list once it has a
-    decision that is newer than its last annotation and its last "rectified".
+    Only annotated images that no reviewer decided yet: not verified and not flagged. This
+    is the same in shadow and in live mode. An image a person already verified is never
+    checked. An image leaves the list once it has a decision that is newer than its last
+    annotation and its last "rectified".
     """
     mode = mode or effective_mode(project)
-    images = Image.objects.filter(batch__project=project, batch__is_deleted=False, is_active=True)
-    if mode == 'live':
-        images = images.filter(status='annotated', verification_status__in=['pending', 'rectified'])
-    else:
-        images = images.filter(status__in=READY_STATUSES)
+    images = Image.objects.filter(batch__project=project, batch__is_deleted=False, is_active=True,
+                                  status='annotated', verification_status__in=['pending', 'rectified'])
     decided = ReviewDecision.objects.filter(
         image=OuterRef('pk'), mode=mode,
         created_at__gte=Coalesce(OuterRef('annotated_at'), Value(LONG_AGO)),

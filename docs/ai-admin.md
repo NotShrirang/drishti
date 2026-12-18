@@ -54,7 +54,9 @@ Set on the Projects tab of the page.
 | Shadow | It decides and stores its decisions, but changes no image. Use this first. |
 | Live | It verifies and flags images by itself, as the user `ai_admin`. Annotators get its flags like flags from a person. |
 
-Start every project in Shadow. The Compare tab then shows how often the AI admin agrees with your reviewers. Go Live when "auto-verify precision" is high enough (aim for 99%).
+In both modes the AI admin only takes annotated images that nobody reviewed yet. It never checks an image that a person already verified or flagged.
+
+Start every project in Shadow. When your reviewers later verify or flag images that the AI admin already looked at, the Compare tab shows how often the two agree. Go Live when "auto-verify precision" is high enough (aim for 99%). For a number right away, without waiting for reviewers, use the eval command below.
 
 ## The judge model and the GPUs
 
@@ -63,7 +65,7 @@ The switch on the page turns the judge model on and off. While it is off, nothin
 At each start the worker picks a GPU:
 
 1. A card that nothing uses: the judge takes the whole card.
-2. Else a card with at least 12 GB free: the judge takes a 12 GB share of it.
+2. Else a card with at least 12 GB free: the judge takes a 12 GB share of it. A share is slow: after the model (8.4 GB) there is room for about 9,200 tokens, so it checks only two frames at a time and with a shorter context (8,192 tokens, not 16,384).
 3. Else it waits, and the page says which jobs hold the cards. It starts by itself when a card has room.
 
 vLLM fixes its memory size when it starts. To move from a share to a whole card, turn the switch off and on again. The training queue keeps away from the judge's card.
@@ -109,7 +111,8 @@ Every setting has a default and can be changed in `backend/.env`. The full list 
 | `AI_ADMIN_QWEN_DTYPE` | `half` | fp16 weights |
 | `AI_ADMIN_QWEN_TOOL_PARSER` | `hermes` | How vLLM reads the model's tool calls |
 | `AI_ADMIN_GPU_SHARE_MB` | `12288` | The size of the share on a card that is in use |
-| `AI_ADMIN_SLOTS_FULL` / `AI_ADMIN_SLOTS_SHARED` | `8` / `3` | Frames checked at the same time, on a whole card and on a share |
+| `AI_ADMIN_SLOTS_FULL` / `AI_ADMIN_SLOTS_SHARED` | `8` / `2` | Frames checked at the same time, on a whole card and on a share |
+| `AI_ADMIN_QWEN_MAX_MODEL_LEN` / `AI_ADMIN_QWEN_MAX_MODEL_LEN_SHARED` | `16384` / `8192` | The longest conversation in tokens, on a whole card and on a share |
 | `AI_ADMIN_SIMILAR_BITS` | `5` | How alike two pictures must be to copy a verdict (lower = stricter) |
 | `AI_ADMIN_AUDIT_SHARE` | `0.02` | Share of similar frames that the judge checks anyway |
 | `AI_ADMIN_TRACK_DOUBT_POLICY` | `recheck` | `trust_judge` lets the judge overrule a track doubt |

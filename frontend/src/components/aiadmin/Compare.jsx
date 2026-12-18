@@ -90,7 +90,9 @@ export default function Compare({ projects }) {
           <p className="text-xs text-slate-500 mt-3">
             {data.compared} images compared. Only shadow decisions count, and only when the boxes did not
             change since{data.stale ? ` (${data.stale} left out for that reason)` : ""}. An image that was
-            flagged and then fixed cannot be compared: its wrong boxes are gone.
+            flagged and then fixed cannot be compared: its wrong boxes are gone. The AI admin only checks
+            images that nobody reviewed yet, so an image is counted here after a reviewer verifies or flags
+            it later.
           </p>
         </>
       )}

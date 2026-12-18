@@ -35,6 +35,8 @@ from core.models import AIAdminState, TrainingRun
 
 # A frame that failed this many times (broken picture) is left alone until the worker restarts.
 MAX_FAILS = 3
+# The trainer writes its heartbeat every few seconds. Older than this (seconds) means it is down.
+TRAINER_DOWN_AFTER = 60
 
 
 def log(message):
@@ -142,8 +144,20 @@ class Command(BaseCommand):
         AIAdminState.objects.filter(pk=1).update(judge_status=status, judge_message=message, **fields)
 
     def training_cards(self):
-        """{gpu index: text} for the cards a training run holds."""
+        """{gpu index: text} for the cards a training run holds.
+
+        A run is a child process of the trainer. When the trainer is down (stopped to pause
+        training, or crashed), no run can be alive, even if the database still says
+        "running". Those cards are free then.
+        """
         held = {}
+        beat = training.read_heartbeat()
+        try:
+            age = (timezone.now() - dt.datetime.fromisoformat(beat['time'])).total_seconds()
+        except (TypeError, KeyError, ValueError):
+            age = None
+        if age is None or age > TRAINER_DOWN_AFTER:
+            return held
         for run in TrainingRun.objects.filter(status__in=['running', 'stopping']).select_related('job'):
             for index in run.gpu_ids or []:
                 held[index] = f'training "{run.job.name}" run {run.number}'
@@ -199,7 +213,7 @@ class Command(BaseCommand):
                                        '(about 10 GB) and the model (about 9 GB). This can take a while.',
                            gpu_index=index, gpu_mode=mode, judge_started_at=timezone.now())
             log(f'Judge starting on GPU {index} ({mode}, {round(fraction * 100)}% of the card).')
-            self.controller.start(index, fraction)
+            self.controller.start(index, fraction, shared=mode != 'full')
             # The time limit for loading the model counts from here, not from the download.
             self.starting_since = time.time()
             self.pipeline = None

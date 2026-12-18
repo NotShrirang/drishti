@@ -50,14 +50,18 @@ def pick_gpu(gpus, training=None):
                            'The judge starts by itself when a card has room.')
 
 
-def command(fraction):
-    """The arguments of "vllm serve" for the judge model."""
+def command(fraction, shared=False):
+    """The arguments of "vllm serve" for the judge model.
+
+    On a share of a card there is little memory left after the model itself, so the
+    longest conversation is shorter there. vLLM refuses to start when it does not fit.
+    """
     return [
         '--model', config.QWEN_MODEL,
         '--served-model-name', config.JUDGE_MODEL,
         '--dtype', config.QWEN_DTYPE,
         '--gpu-memory-utilization', str(fraction),
-        '--max-model-len', str(config.QWEN_MAX_TOKENS),
+        '--max-model-len', str(config.QWEN_MAX_TOKENS_SHARED if shared else config.QWEN_MAX_TOKENS),
         # One frame, plus the pictures the tools send back. No video.
         '--limit-mm-per-prompt', '{"image": 6, "video": 0}',
         '--enable-auto-tool-choice',
@@ -101,7 +105,7 @@ class Controller:
             return 'missing'
         return 'running' if container.status in ('running', 'created', 'restarting') else 'exited'
 
-    def start(self, gpu_index, fraction):
+    def start(self, gpu_index, fraction, shared=False):
         """Make and start the container on one GPU. An old one is removed first."""
         import docker
         self.stop()
@@ -111,7 +115,7 @@ class Controller:
             environment['HF_TOKEN'] = os.environ['HF_TOKEN']
         try:
             self.client().containers.run(
-                config.QWEN_IMAGE, command(fraction), name=config.QWEN_CONTAINER, detach=True,
+                config.QWEN_IMAGE, command(fraction, shared), name=config.QWEN_CONTAINER, detach=True,
                 labels={LABEL: LABEL_VALUE},
                 device_requests=[docker.types.DeviceRequest(device_ids=[str(gpu_index)], capabilities=[['gpu']])],
                 network=config.QWEN_NETWORK,
