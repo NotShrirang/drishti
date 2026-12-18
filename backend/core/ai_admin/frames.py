@@ -92,6 +92,9 @@ def boxes_hash(boxes):
 
 VIDEO_FRAME = re.compile(r'^(?P<stem>.+)_frame_(?P<n>\d+)\.[^.]+$')
 LAST_NUMBER = re.compile(r'^(?P<head>.*?)(?P<n>\d+)(?P<tail>\D*)$')
+ROBOFLOW = re.compile(r'^(?P<original>.+)_(?:jpg|jpeg|png|bmp|webp)\.rf\.[0-9a-fA-F]{16,}$', re.IGNORECASE)
+# The position is stored in a 32-bit column. No real video has more frames than this.
+MAX_POSITION = 2_000_000_000
 
 
 def parse_filename(filename):
@@ -102,11 +105,17 @@ def parse_filename(filename):
     of the name is the sequence: "cam2_0045.jpg" is position 45 of "cam2_".
     """
     match = VIDEO_FRAME.match(filename)
-    if match:
-        return match.group('stem'), int(match.group('n'))
+    if match and int(match.group('n')) <= MAX_POSITION:
+        return match.group('stem')[:255], int(match.group('n'))
     stem = filename.rsplit('.', 1)[0]
+    # A Roboflow export: "0001_jpg.rf.30a0037a10d4c2847541dac7830c4376.jpg" was "0001.jpg".
+    # The long code is not a frame number.
+    roboflow = ROBOFLOW.match(stem)
+    if roboflow:
+        stem = roboflow.group('original')
     match = LAST_NUMBER.match(stem)
-    if match:
+    # A number too big to be a frame number (a timestamp, a code) gives no order.
+    if match and int(match.group('n')) <= MAX_POSITION:
         return (match.group('head') + '#' + match.group('tail'))[:255], int(match.group('n'))
     return '', None
 

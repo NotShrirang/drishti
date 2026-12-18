@@ -25,6 +25,8 @@ from .frames import (Box, Frame, boxes_hash, fingerprint_number, fingerprint_of,
 
 AI_USERNAME = 'ai_admin'
 READY_STATUSES = ['annotated', 'verified']
+# Waiting frames further apart than this many positions go into different groups.
+MAX_GAP = 8
 LONG_AGO = dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc)
 
 
@@ -111,9 +113,18 @@ def pick(skip_images=()):
         if node is None:
             ensure_nodes(first.batch)
             node = FrameNode.objects.get(image=first)
-        ids = list(waiting.filter(batch_id=first.batch_id, frame_node__sequence=node.sequence,
-                                  frame_node__position__gte=node.position)
-                   .order_by('frame_node__position').values_list('id', flat=True)[:config.WINDOW])
+        rows = list(waiting.filter(batch_id=first.batch_id, frame_node__sequence=node.sequence,
+                                   frame_node__position__gte=node.position)
+                    .order_by('frame_node__position').values_list('id', 'frame_node__position')[:config.WINDOW])
+        # Only a run of frames that follow each other. The waiting frames of a batch can lie
+        # far apart (frame 10 and frame 30,000), and everything between the first and the
+        # last frame of a group is loaded.
+        ids, last = [], None
+        for image_id, position in rows:
+            if last is not None and position - last > MAX_GAP:
+                break
+            ids.append(image_id)
+            last = position
         if first.id not in ids:
             ids = [first.id]
         return project, mode, first.batch_id, node.sequence, ids
