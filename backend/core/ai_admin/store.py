@@ -78,21 +78,35 @@ def queue_size():
 
 
 def ensure_nodes(batch):
-    """Give every image of a batch its place in the frame graph. Returns how many were added."""
-    missing = list(Image.objects.filter(batch=batch, frame_node__isnull=True)
-                   .order_by('filename').values_list('id', 'filename'))
+    """Give every image of a batch its place in the frame graph. Returns how many were added.
+
+    The position is the rank of the frame inside its sequence: 0, 1, 2, ... in the order of
+    the numbers in the filenames. A video is often cut every 10th or 20th frame, so the
+    numbers in the names have gaps ("_frame_40110", "_frame_40130"). With ranks, the frame
+    before and after are always position - 1 and position + 1.
+    """
+    missing = list(Image.objects.filter(batch=batch, frame_node__isnull=True).values_list('id', 'filename'))
     if not missing:
         return 0
-    unnumbered = FrameNode.objects.filter(batch=batch, sequence='').count()
-    nodes = []
+    nodes, touched = [], set()
     for image_id, filename in missing:
-        sequence, position = parse_filename(filename)
-        if position is None:
-            # No number in the name: the order of the names is the order of the frames.
-            position = unnumbered
-            unnumbered += 1
-        nodes.append(FrameNode(image_id=image_id, batch=batch, sequence=sequence, position=position))
+        sequence, _ = parse_filename(filename)
+        touched.add(sequence)
+        nodes.append(FrameNode(image_id=image_id, batch=batch, sequence=sequence, position=0))
     FrameNode.objects.bulk_create(nodes, batch_size=2000, ignore_conflicts=True)
+    # New frames can lie between old ones, so the whole sequence is ranked again.
+    for sequence in touched:
+        rows = list(FrameNode.objects.filter(batch=batch, sequence=sequence)
+                    .values_list('id', 'position', 'image__filename'))
+
+        def order(row):
+            number = parse_filename(row[2])[1]
+            # Names without a number come last, in the order of the names.
+            return (number is None, number or 0, row[2])
+        rows.sort(key=order)
+        changed = [FrameNode(id=node_id, position=rank)
+                   for rank, (node_id, position, _) in enumerate(rows) if position != rank]
+        FrameNode.objects.bulk_update(changed, ['position'], batch_size=2000)
     return len(nodes)
 
 

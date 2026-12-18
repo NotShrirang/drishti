@@ -40,7 +40,7 @@ An image that the AI admin flagged twice and that is still not right gets "needs
 
 ## The frame graph
 
-Frames cut from a video are named `<video>_frame_000123.jpg`. So the video name gives the sequence and the number gives the order. For other files the last number in the name is used. This is stored in the table `ai_frame_nodes`.
+Frames cut from a video are named `<video>_frame_000123.jpg`. So the video name gives the sequence and the number gives the order. A video is often cut every 10th or 20th frame, so the numbers have gaps. The stored position is therefore the rank in the sequence (0, 1, 2, ...), not the number in the name. For other files the last number in the name is used. A Roboflow name like `0001_jpg.rf.<code>.jpg` counts as `0001.jpg`. This is stored in the table `ai_frame_nodes`.
 
 Each frame also gets a 64-bit fingerprint of its picture. Two frames whose fingerprints differ in only a few bits look the same. A big difference means a scene change, and no track crosses it.
 
