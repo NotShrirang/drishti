@@ -46,7 +46,7 @@ Each frame also gets a 64-bit fingerprint of its picture. Two frames whose finge
 
 ## Modes and rules, per batch
 
-The AI admin works batch by batch, because the classes and the labelling rules can differ between the batches of one project. Each batch has its own switch and its own rules. Both are in the "Projects and batches" box at the top of the page: open a project to see its batches. The "All batches" switch of a project sets every batch of it at once. A new batch starts as Off.
+The AI admin works batch by batch, because the classes and the labelling rules can differ between the batches of one project. Each batch has its own switch and its own rules. Both are behind the "Projects and batches" button at the top of the page. It opens a popup: open a project there to see its batches. The "All batches" switch of a project sets every batch of it at once. A new batch starts as Off.
 
 The judge gets, for each image, the class list of the image's batch and the labelling rules of that batch. A batch without rules uses the rules of its project. The rules are plain text, at most 3,000 characters.
 
@@ -98,7 +98,7 @@ Box ids are not stable (every save of an image makes new boxes). So the results 
 
 ## The judge model and the GPUs
 
-The switch on the page turns the judge model on and off. While it is off, nothing is checked and its GPU memory is free.
+The "Judge model" switch in the top bar of the page turns the judge model on and off. Hover over it to see which GPU it uses. While it is off, nothing is checked and its GPU memory is free.
 
 At each start the worker picks a GPU:
 

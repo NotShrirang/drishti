@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, Bot, ChevronDown, ChevronRight, HelpCircle, Loader2, RefreshCw, Undo2, X } from "lucide-react";
+import { AlertTriangle, Bot, ChevronDown, ChevronRight, HelpCircle, Loader2, RefreshCw, SlidersHorizontal, Undo2, X } from "lucide-react";
 import { aiAdminAPI } from "../services/api";
 import { apiErrorText } from "../utils/apiError";
 import Compare from "../components/aiadmin/Compare";
@@ -9,7 +9,7 @@ import { StatsPanel, TicketList } from "../components/aiadmin/ReviewExtras";
 import ReviewView from "../components/aiadmin/ReviewView";
 import RecheckDialog from "../components/aiadmin/RecheckDialog";
 import RevertDialog from "../components/aiadmin/RevertDialog";
-import { BUTTON_SECONDARY, CARD, ErrorNote, Spinner } from "../components/training/parts";
+import { BUTTON_SECONDARY, Dialog, ErrorNote, Spinner } from "../components/training/parts";
 import { usePolling } from "../components/training/usePolling";
 
 // Two views: the images it checked, and the tickets annotators raised against it.
@@ -67,48 +67,45 @@ function summary(status) {
 
 const TONE = { good: "bg-green-500", busy: "bg-blue-500 animate-pulse", idle: "bg-slate-400", bad: "bg-red-500" };
 
-// The on/off switch of the judge model.
+// The on/off switch of the judge model, small enough for the top bar.
+// Which GPU it uses is in the tooltip.
 function JudgeSwitch({ judge, gpus, onToggle, busy }) {
   const state = JUDGE_STATUS[judge.status] || JUDGE_STATUS.off;
   const gpu = gpus.find((g) => g.index === judge.gpu_index);
+  const hasGpu = judge.gpu_index !== null && judge.gpu_index !== undefined;
+  const tip =
+    "The model that looks at the images. It needs a GPU while it is on." +
+    (hasGpu
+      ? ` It uses GPU ${judge.gpu_index} (${judge.gpu_mode === "full" ? "the whole card" : "a 12 GB share"}${
+          gpu ? `, ${Math.round(gpu.memory_used / 1024)} of ${Math.round(gpu.memory_total / 1024)} GB` : ""
+        }).`
+      : "");
   return (
-    <div className={`${CARD} p-4`}>
-      <div className="flex items-center gap-3">
-        <button
-          onClick={() => onToggle(!judge.wanted)}
-          disabled={busy}
-          role="switch"
-          aria-checked={judge.wanted}
-          aria-label="Judge model"
-          className={`relative inline-flex h-7 w-12 flex-shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-50 ${
-            judge.wanted ? "bg-green-600" : "bg-slate-300"
+    <div
+      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5"
+      title={tip}
+    >
+      <button
+        onClick={() => onToggle(!judge.wanted)}
+        disabled={busy}
+        role="switch"
+        aria-checked={judge.wanted}
+        aria-label="Judge model"
+        className={`relative inline-flex h-6 w-10 flex-shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-50 ${
+          judge.wanted ? "bg-green-600" : "bg-slate-300"
+        }`}
+      >
+        <span
+          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+            judge.wanted ? "translate-x-5" : "translate-x-1"
           }`}
-        >
-          <span
-            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-              judge.wanted ? "translate-x-6" : "translate-x-1"
-            }`}
-          />
-        </button>
-        <h2 className="font-semibold text-slate-800">Judge model</h2>
-        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-medium ${state.chip}`}>
-          {(judge.status === "starting" || judge.status === "stopping") && <Loader2 className="w-3 h-3 animate-spin" />}
-          {state.label}
-        </span>
-      </div>
-      <p className="mt-2 text-sm text-slate-500">
-        The model that looks at the images. It needs a GPU while it is on.
-        {judge.gpu_index !== null && judge.gpu_index !== undefined
-          ? ` It uses GPU ${judge.gpu_index} (${judge.gpu_mode === "full" ? "the whole card" : "a 12 GB share"}${
-              gpu ? `, ${Math.round(gpu.memory_used / 1024)} of ${Math.round(gpu.memory_total / 1024)} GB` : ""
-            }).`
-          : ""}
-      </p>
-      {judge.message && (
-        <p className="mt-2 text-sm text-slate-700 whitespace-pre-wrap break-words max-h-32 overflow-auto rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
-          {judge.message}
-        </p>
-      )}
+        />
+      </button>
+      <span className="text-sm font-medium text-slate-800">Judge model</span>
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-medium ${state.chip}`}>
+        {(judge.status === "starting" || judge.status === "stopping") && <Loader2 className="w-3 h-3 animate-spin" />}
+        {state.label}
+      </span>
     </div>
   );
 }
@@ -118,11 +115,11 @@ function HowTo({ onClose }) {
   const steps = [
     {
       title: "Turn the judge model on",
-      text: "Use the switch below. The first start takes a few minutes.",
+      text: "Use the switch at the top. The first start takes a few minutes.",
     },
     {
       title: 'Set a batch to "Test run"',
-      text: 'Open a project and switch on the batches you want. The AI admin checks their annotated images that nobody reviewed yet. In a test run it changes nothing. Under "Rules" you tell it how that batch is labelled.',
+      text: 'Click "Projects and batches" at the top, open a project and switch on the batches you want. The AI admin checks their annotated images that nobody reviewed yet. In a test run it changes nothing. Under "Rules" you tell it how that batch is labelled.',
     },
     {
       title: "Review the results and apply them",
@@ -167,6 +164,7 @@ export default function AIAdmin() {
   const [openDecision, setOpenDecision] = useState(null);
   const [reverting, setReverting] = useState(false);
   const [rechecking, setRechecking] = useState(false);
+  const [settings, setSettings] = useState(false);
   const [openFold, setOpenFold] = useState("");
   const [howTo, setHowTo] = useState(() => localStorage.getItem(HOW_TO_KEY) !== "hidden");
 
@@ -215,6 +213,15 @@ export default function AIAdmin() {
       <div className="flex flex-wrap items-center gap-3 mb-2">
         <Bot className="w-8 h-8 text-violet-600 flex-shrink-0" />
         <h1 className="text-2xl font-bold text-slate-800 flex-1 min-w-[10rem]">AI Verification</h1>
+        <JudgeSwitch judge={status.judge} gpus={status.gpus} onToggle={toggle} busy={busy} />
+        <button
+          onClick={() => setSettings(true)}
+          className={BUTTON_SECONDARY}
+          title="Choose which batches the AI admin checks, and set their labelling rules"
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+          Projects and batches
+        </button>
         {!howTo && (
           <button onClick={() => showHowTo(true)} className={BUTTON_SECONDARY}>
             <HelpCircle className="w-4 h-4" />
@@ -245,6 +252,13 @@ export default function AIAdmin() {
         <span>{now.text}</span>
       </p>
 
+      {/* What the judge model says about itself, for example why it waits or why it failed. */}
+      {status.judge.message && (
+        <p className="mb-4 text-sm text-slate-700 whitespace-pre-wrap break-words max-h-32 overflow-auto rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
+          {status.judge.message}
+        </p>
+      )}
+
       <ErrorNote className="mb-4">{error}</ErrorNote>
       {status.alerts.map((alert, i) => (
         <div
@@ -261,14 +275,6 @@ export default function AIAdmin() {
       ))}
 
       {howTo && <HowTo onClose={() => showHowTo(false)} />}
-
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-4 mb-5">
-        <JudgeSwitch judge={status.judge} gpus={status.gpus} onToggle={toggle} busy={busy} />
-        <div className={`${CARD} p-4`}>
-          <h2 className="font-semibold text-slate-800 mb-2">Projects and batches</h2>
-          <ProjectSettings projects={status.projects} onChanged={load} />
-        </div>
-      </div>
 
       <div className="flex gap-1 border-b border-slate-200 mb-4" role="tablist">
         {TABS.map((t) => (
@@ -329,6 +335,11 @@ export default function AIAdmin() {
         />
       )}
 
+      {settings && (
+        <Dialog title="Projects and batches" onClose={() => setSettings(false)} wide>
+          <ProjectSettings projects={status.projects} onChanged={load} />
+        </Dialog>
+      )}
       {rechecking && <RecheckDialog projects={status.projects} onClose={() => setRechecking(false)} onDone={load} />}
       {reverting && <RevertDialog projects={status.projects} onClose={() => setReverting(false)} onDone={load} />}
     </div>
