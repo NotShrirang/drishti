@@ -6,10 +6,14 @@ plugins {
 
 android {
     namespace = "app.drishti.drishti_mobile"
-    compileSdk = flutter.compileSdkVersion
+    // 37: flutter_local_notifications needs it to compile. The phones the app runs on
+    // stay the same, because minSdk and targetSdk do not change.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // flutter_local_notifications needs this on older Android versions.
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -46,4 +50,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

@@ -2,18 +2,37 @@
 // every place in the app for this role: the bottom bar tabs first, then the rest.
 
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../app_state.dart';
 import '../../main.dart';
 import '../../nav.dart';
+import '../screens/ai_verification_screen.dart';
 import '../screens/analytics_screen.dart';
 import '../screens/models_screen.dart';
 import '../screens/profile_screen.dart';
 import '../screens/settings_sheet.dart';
+import '../screens/training_screen.dart';
 import '../screens/trash_screen.dart';
+import '../screens/work_screen.dart';
 import '../theme.dart';
 import 'brand.dart';
 import 'nav_bar.dart';
 import 'page.dart';
+
+/// Opens a page of the web app (Help or Downloads) in the phone's browser. The web app
+/// lives at the server address without its "/api" ending.
+Future<void> _openWeb(AppState app, String page) async {
+  var root = app.cfg.serverUrl.trim();
+  while (root.endsWith('/')) {
+    root = root.substring(0, root.length - 1);
+  }
+  if (root.endsWith('/api')) root = root.substring(0, root.length - 4);
+  final url = Uri.tryParse('$root/$page');
+  if (url == null || !await launchUrl(url, mode: LaunchMode.externalApplication)) {
+    app.showToast('No app on this phone can open the link.', error: true);
+  }
+}
 
 class _Item {
   final String label;
@@ -35,13 +54,22 @@ class AppDrawer extends StatelessWidget {
     final u = app.session?.user;
     final full = '${u?.firstName ?? ''} ${u?.lastName ?? ''}'.trim();
 
+    final (mainLabel, mainIcon, mainSelected) = Section.mainItem(app.role);
     final tabs = <_Item>[
       _Item('Home', Icons.home_outlined, Icons.home_rounded, () => onTab(Section.home)),
       _Item('Projects', Icons.folder_copy_outlined, Icons.folder_copy_rounded, () => onTab(Section.batches)),
-      _Item('My Work', Icons.assignment_outlined, Icons.assignment_rounded, () => onTab(Section.work)),
+      _Item(mainLabel, mainIcon, mainSelected, () => onTab(Section.work)),
       if (app.isAdmin) _Item('Users', Icons.group_outlined, Icons.group_rounded, () => onTab(Section.users)),
     ];
     final more = <_Item>[
+      // My Work is not a tab for admins. It is here for the rare images assigned to them.
+      if (Section.main(app.role) != 'work')
+        _Item('My Work', Icons.assignment_outlined, Icons.assignment_rounded, () => push(const WorkScreen(pushed: true))),
+      // Training is the ML engineer's tab. A super admin finds it here.
+      if (app.role == 'super_admin')
+        _Item('Training', Icons.model_training_outlined, Icons.model_training_rounded, () => push(const TrainingScreen(pushed: true))),
+      if (app.isAdmin)
+        _Item('AI Verification', Icons.auto_awesome_outlined, Icons.auto_awesome_rounded, () => push(const AIVerificationScreen())),
       if (app.isAdmin) _Item('Models', Icons.psychology_outlined, Icons.psychology_rounded, () => push(const ModelsScreen())),
       if (app.canSeeAnalytics) _Item('Analytics', Icons.insights_outlined, Icons.insights_rounded, () => push(const AnalyticsScreen())),
       if (app.isAdmin) _Item('Trash', Icons.delete_outline_rounded, Icons.delete_rounded, () => push(const TrashScreen())),
@@ -49,6 +77,8 @@ class AppDrawer extends StatelessWidget {
     final you = <_Item>[
       _Item('Profile', Icons.person_outline_rounded, Icons.person_rounded, () => push(const ProfileScreen())),
       _Item('Settings', Icons.settings_outlined, Icons.settings_rounded, () => showSettingsSheet(navKey.currentContext!)),
+      _Item('Help', Icons.help_outline_rounded, Icons.help_rounded, () => _openWeb(app, 'docs')),
+      _Item('Downloads', Icons.download_outlined, Icons.download_rounded, () => _openWeb(app, 'downloads')),
     ];
     final all = [...tabs, ...more, ...you];
 

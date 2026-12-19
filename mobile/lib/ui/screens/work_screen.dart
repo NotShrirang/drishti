@@ -17,7 +17,9 @@ import 'shell.dart';
 import 'settings_sheet.dart';
 
 class WorkScreen extends StatefulWidget {
-  const WorkScreen({super.key});
+  /// Opened from the drawer by an admin, not a bottom bar tab: it has its own back bar.
+  final bool pushed;
+  const WorkScreen({super.key, this.pushed = false});
 
   @override
   State<WorkScreen> createState() => _WorkScreenState();
@@ -57,8 +59,8 @@ class _WorkScreenState extends State<WorkScreen> {
           controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           slivers: [
-            // The shell draws the top bar over this space.
-            const TabTopSpace(),
+            // The shell draws the top bar over this space. A pushed screen has its own.
+            if (!widget.pushed) const TabTopSpace(),
             readingColumn(context, [
               SliverToBoxAdapter(
                 child: Padding(
@@ -123,6 +125,7 @@ class _WorkScreenState extends State<WorkScreen> {
         ),
     );
     return Scaffold(
+      appBar: widget.pushed ? AppBar(leading: const BackBtn()) : null,
       body: !app.isAdmin
           ? list
           : Stack(children: [

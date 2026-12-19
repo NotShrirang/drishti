@@ -11,6 +11,7 @@ import 'data/backend.dart';
 import 'data/models.dart';
 import 'data/store.dart';
 import 'nav.dart';
+import 'notify.dart';
 
 class ListState {
   final MyWorkBatch mb;
@@ -187,6 +188,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _lastActivity = DateTime.now();
       backend?.kickSync();
       if (signedIn && !annotating) refreshWork();
+      if (signedIn) checkNotes();
     }
   }
 
@@ -219,8 +221,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     downloads.clear();
     downtime = null;
     _downtimeTimer?.cancel();
-    _downtimeTimer = Timer.periodic(const Duration(seconds: 60), (_) => _checkDowntime());
-    Timer(const Duration(seconds: 3), _checkDowntime);
+    notes = null;
+    _downtimeTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      _checkDowntime();
+      checkNotes();
+    });
+    Timer(const Duration(seconds: 3), () {
+      _checkDowntime();
+      checkNotes(first: true);
+    });
     _set(); // the root swaps the login screen for home
     refreshWork();
     b.store.cacheSize().then((v) {
@@ -357,6 +366,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     backend = null;
     _downtimeTimer?.cancel();
     downtime = null;
+    notes = null;
     list = null;
     _resetAnnotate();
     work = null;
@@ -401,6 +411,91 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     if (old != null || d != null) _set();
+  }
+
+  // -------------------------------------------------------------------------
+  // Notifications (the bell): asked once a minute with the downtime check.
+  // -------------------------------------------------------------------------
+
+  /// The bell's list, or null before the first answer.
+  NotificationList? notes;
+  bool _checkingNotes = false;
+
+  int get unreadNotes => notes?.unread ?? 0;
+
+  /// Ask the server for the bell. New unread messages also go to the phone's
+  /// notification shade, when that is turned on. [first]: the first check after sign in,
+  /// which also asks Android for the permission, once per install.
+  Future<void> checkNotes({bool first = false}) async {
+    final b = backend;
+    final s = session;
+    if (b == null || s == null || needRelogin || _checkingNotes) return;
+    _checkingNotes = true;
+    try {
+      final n = await b.run((a) => a.notifications());
+      if (backend != b) return; // signed out or switched account while waiting
+      notes = n;
+      _set();
+      final newest = n.items.isEmpty ? 0 : n.items.map((e) => e.id).reduce((x, y) => x > y ? x : y);
+      final seen = cfg.seenNote[s.key];
+      if (seen == null) {
+        // First check for this account on this phone: old messages are not news.
+        cfg.seenNote[s.key] = newest;
+        cfg.save();
+      } else if (newest > seen) {
+        cfg.seenNote[s.key] = newest;
+        cfg.save();
+        final fresh = n.items.where((e) => e.id > seen && !e.read).toList();
+        if (cfg.phoneNotes && fresh.isNotEmpty) unawaited(PhoneNotes.show(fresh, s.key));
+      }
+      if (first && cfg.phoneNotes && !cfg.askedNotes) {
+        cfg.askedNotes = true;
+        cfg.save();
+        unawaited(PhoneNotes.ask());
+      }
+    } catch (_) {
+      // Server away, or an older server without the bell. Try again next minute.
+    } finally {
+      _checkingNotes = false;
+    }
+  }
+
+  /// Mark these messages, or all of them, as read. They also leave the shade.
+  Future<void> readNotes({List<int>? ids, bool all = false}) async {
+    final old = notes;
+    if (old != null) {
+      // Show it at once. The server's answer replaces this.
+      final mark = all ? null : ids?.toSet();
+      final items = [for (final n in old.items) (mark == null || mark.contains(n.id)) ? n.asRead() : n];
+      notes = NotificationList(unread: items.where((n) => !n.read).length, items: items);
+      _set();
+    }
+    if (all) {
+      unawaited(PhoneNotes.clearAll());
+    } else {
+      for (final id in ids ?? const <int>[]) {
+        unawaited(PhoneNotes.clear(id));
+      }
+    }
+    try {
+      final b = backend;
+      if (b == null) return;
+      final n = await b.run((a) => a.readNotifications(ids: ids, all: all));
+      if (backend == b) {
+        notes = n;
+        _set();
+      }
+    } catch (_) {
+      // Stays read here. The server marks it the next time.
+    }
+  }
+
+  void setPhoneNotes(bool v) {
+    cfg.phoneNotes = v;
+    if (v) cfg.askedNotes = true;
+    cfg.save();
+    if (v) unawaited(PhoneNotes.ask());
+    _set();
   }
 
   /// Sign out of the current account only. If other accounts are signed in, the app

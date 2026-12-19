@@ -119,7 +119,15 @@ class _ModelCard extends StatelessWidget {
                   ),
               ]),
               const SizedBox(height: 12),
-              Text('${names.length} classes', style: tt.labelLarge),
+              Row(children: [
+                Expanded(child: Text('${names.length} classes', style: tt.labelLarge)),
+                // A classifier names one class per image and draws no boxes. It is used
+                // for classification batches only.
+                if (m.s('task') == 'classify')
+                  StatusChip('Classifier', color: cs.tertiary)
+                else
+                  StatusChip('Detection', color: cs.primary),
+              ]),
               const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final n in names.take(5)) StatusChip(n, color: cs.secondary),

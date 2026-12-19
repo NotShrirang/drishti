@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Small icon of the phone notifications: the Drishti mark in one colour, as Android
+     wants. Same shape as ic_launcher_foreground.xml, scaled to fill a 24dp icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+    <group android:translateX="-34" android:translateY="-34">
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M34.96,34.96 L50.08,34.96 L45.04,40 L40,40 L40,45.04 L34.96,50.08 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M73.04,34.96 L73.04,50.08 L68,45.04 L68,40 L62.96,40 L57.92,34.96 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M73.04,73.04 L57.92,73.04 L62.96,68 L68,68 L68,62.96 L73.04,57.92 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M34.96,73.04 L34.96,57.92 L40,62.96 L40,68 L45.04,68 L50.08,73.04 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M54,50.36 A3.64,3.64 0 1,1 54,57.64 A3.64,3.64 0 1,1 54,50.36 Z" />
+    </group>
+</vector>

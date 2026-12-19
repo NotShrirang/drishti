@@ -5,16 +5,27 @@ import 'package:material_ui/material_ui.dart';
 import 'app_state.dart';
 import 'data/store.dart';
 import 'nav.dart';
+import 'notify.dart';
 import 'ui/screens/login_screen.dart';
+import 'ui/screens/notifications_screen.dart';
 import 'ui/screens/shell.dart';
 import 'ui/theme.dart';
 import 'ui/widgets/overlays.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Future.wait([initStorage(), Device.init()]);
+  await Future.wait([initStorage(), Device.init(), PhoneNotes.init()]);
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  runApp(DrishtiApp(state: AppState()));
+  final state = AppState();
+  PhoneNotes.onTap = (p) => openPhoneNote(state, p);
+  runApp(DrishtiApp(state: state));
+  // The app was started by a tap on one of its notifications: open it once home shows.
+  final start = PhoneNotes.launchPayload;
+  if (start != null && state.signedIn) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future<void>.delayed(const Duration(milliseconds: 800), () => openPhoneNote(state, start));
+    });
+  }
 }
 
 class DrishtiApp extends StatelessWidget {

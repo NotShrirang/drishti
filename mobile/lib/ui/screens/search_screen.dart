@@ -151,8 +151,14 @@ class _SearchScreenState extends State<SearchScreen> {
       _Hit('Pages', 'Home', 'Dashboard', Icons.home_rounded, (_) => tab(Section.home), words: ['dashboard', 'today', 'summary']),
       _Hit('Pages', 'Projects', 'All projects and their batches', Icons.folder_copy_rounded, (_) => tab(Section.batches),
           words: ['batches', 'images', 'datasets']),
-      _Hit('Pages', 'My Work', 'Images assigned to you', Icons.assignment_rounded, (_) => tab(Section.work),
+      _Hit('Pages', 'My Work', 'Images assigned to you', Icons.assignment_rounded, (_) => openMyWork(app.role),
           words: ['assigned', 'tasks', 'annotate', 'download', 'offline']),
+      if (Section.main(app.role) == 'review')
+        _Hit('Pages', 'Review', 'Images waiting to be checked', Icons.fact_check_rounded, (_) => tab(Section.work),
+            words: ['verify', 'check', 'flagged', 'tickets', 'queue']),
+      if (Section.main(app.role) == 'training')
+        _Hit('Pages', 'Training', 'Train models', Icons.model_training_rounded, (_) => tab(Section.work),
+            words: ['train', 'model', 'runs', 'jobs', 'map']),
       if (admin) _Hit('Pages', 'Users', 'Team and speed', Icons.group_rounded, (_) => tab(Section.users), words: ['people', 'team', 'annotators']),
       if (admin) _Hit('Pages', 'Models', 'Models for auto boxes', Icons.psychology_rounded, (_) => push(const ModelsScreen()), words: ['yolo', 'onnx']),
       if (app.canSeeAnalytics)

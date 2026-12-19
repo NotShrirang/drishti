@@ -192,6 +192,17 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               subtitle: const Text('Saves 1.5 seconds after each change. Moving to another image always saves.'),
             ),
           ]),
+          const _Label('Notifications'),
+          _Group(children: [
+            SwitchListTile(
+              value: app.cfg.phoneNotes,
+              onChanged: app.setPhoneNotes,
+              secondary: const Icon(Icons.notifications_rounded),
+              title: const Text('Phone notifications'),
+              subtitle: const Text('Shows new bell messages, like a finished model, in the notification shade. '
+                  'Works while the app is open or was used in the last few minutes.'),
+            ),
+          ]),
           const _Label('On this phone'),
           _Group(children: [
             ListTile(

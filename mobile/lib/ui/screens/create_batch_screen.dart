@@ -1,12 +1,16 @@
-// New batch. Same four ways as the webapp:
+// New batch, or more data for a batch that exists. Same ways as the webapp:
 //   annotated frames from Google Drive   POST /batches/                          (JSON)
-//   annotated frames from a zip          POST /batches/create_from_file/         (multipart)
+//   images, label files or zips          POST /batches/create_from_file/         (form, upload_ids)
 //   raw videos from Google Drive         POST /batches/create_from_videos/       (JSON)
-//   raw videos from a file               POST /batches/create_from_video_file/   (multipart)
+//   videos or zips of videos             POST /batches/create_from_video_file/   (form, upload_ids)
+// Files from the phone go up in pieces first (upload_pieces.dart), so big videos work.
+// The batch call then only names the finished uploads.
 // and one more:
 //   import from a Cloudflare R2 bucket   POST /batches/import-r2/browse/ and /batches/import-r2/start/
 //   The bucket keys are typed in each time. They live only in this screen's text fields,
 //   go only in POST bodies, and are never saved on the phone or the server.
+// Add data: the same calls with "append_to" (and "skip_duplicates"). The server imports
+// into a job of the batch and merges it when it is ready (backend/core/add_data.py).
 
 import 'dart:convert';
 import 'dart:io';
@@ -23,6 +27,10 @@ import '../widgets/brand.dart';
 import '../widgets/nav_bar.dart';
 import '../widgets/page.dart';
 import 'batches_screen.dart';
+import 'upload_pieces.dart';
+
+const _imageTypes = ['jpg', 'jpeg', 'png', 'bmp', 'webp'];
+const _videoTypes = ['mp4', 'avi', 'mov', 'mkv', 'flv', 'wmv', 'webm'];
 
 /// Default label colours, the same ten the webapp offers.
 const labelPalette = [
@@ -46,7 +54,14 @@ class CreateBatchScreen extends StatefulWidget {
 
   /// The project the new batch goes into. Null lets the server use the default project.
   final int? projectId;
-  const CreateBatchScreen({super.key, this.kind = 'annotated', this.projectId});
+
+  /// Add data to this batch in place of making a new one.
+  final int? addToId;
+  final String? addToName;
+
+  /// 'classification' allows image zips only, like the webapp.
+  final String? taskType;
+  const CreateBatchScreen({super.key, this.kind = 'annotated', this.projectId, this.addToId, this.addToName, this.taskType});
 
   @override
   State<CreateBatchScreen> createState() => _CreateBatchScreenState();
@@ -55,16 +70,26 @@ class CreateBatchScreen extends StatefulWidget {
 class _CreateBatchScreenState extends State<CreateBatchScreen> {
   final _name = TextEditingController();
   final _link = TextEditingController();
-  late String _kind = widget.kind; // annotated | videos | r2
+  late String _kind = _classification ? 'annotated' : widget.kind; // annotated | videos | r2
   String _source = 'gdrive'; // gdrive | file
-  PlatformFile? _file;
-  int _fileSize = 0;
+  final List<PlatformFile> _files = [];
+  final Map<String, int> _sizes = {}; // path -> bytes
+  int get _filesSize => _files.fold(0, (s, f) => s + (_sizes[f.path] ?? 0));
   final List<LabelDraft> _labels = [];
   List<J>? _models;
   int? _modelId;
   double _every = 20;
   bool _busy = false;
-  double? _upload;
+  // Inference can be switched off: frames then come in with no boxes. The import is faster.
+  bool _runModel = true;
+  // Add data: leave out images whose file name is already in the batch.
+  bool _skipDuplicates = true;
+  UploadProgress? _upload;
+  PieceUploader? _uploader;
+
+  bool get _adding => widget.addToId != null;
+  bool get _classification => widget.taskType == 'classification';
+  bool get _needsModel => _usesModel && _runModel;
 
   // Cloudflare R2 import. Keys stay in these fields only.
   final _endpoint = TextEditingController();
@@ -88,6 +113,8 @@ class _CreateBatchScreenState extends State<CreateBatchScreen> {
 
   @override
   void dispose() {
+    // Leaving the screen stops a running upload and removes its part on the server.
+    if (_upload != null) _uploader?.cancel();
     _name.dispose();
     _link.dispose();
     for (final c in [_endpoint, _keyId, _secret, _bucket]) {
@@ -157,33 +184,40 @@ class _CreateBatchScreenState extends State<CreateBatchScreen> {
     }
   }
 
+  List<String> get _allowed => _kind == 'videos' ? ['zip', ..._videoTypes] : ['zip', ..._imageTypes, if (!_classification) 'txt'];
+
   Future<void> _pick() async {
-    final exts = _kind == 'videos' ? ['zip', 'mp4', 'avi', 'mov', 'mkv', 'webm'] : ['zip'];
-    final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: exts);
-    if (r.isEmpty) return;
-    final f = r.first;
-    if (f.path == null) {
-      if (mounted) AppScope.read(context).showToast('This file cannot be read. Copy it to the phone storage and try again.', error: true);
-      return;
+    final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: _allowed);
+    if (r.isEmpty || !mounted) return;
+    final unreadable = r.where((f) => f.path == null).length;
+    final ok = r.where((f) => f.path != null && _allowed.contains(f.name.split('.').last.toLowerCase())).toList();
+    if (unreadable > 0) {
+      AppScope.read(context).showToast('Some files cannot be read. Copy them to the phone storage and try again.', error: true);
     }
-    final size = await File(f.path!).length();
+    for (final f in ok) {
+      _sizes[f.path!] = await File(f.path!).length();
+    }
+    if (!mounted) return;
     setState(() {
-      _file = f;
-      _fileSize = size;
-      if (_name.text.trim().isEmpty) _name.text = f.name.replaceAll(RegExp(r'\.[^.]+$'), '');
+      for (final f in ok) {
+        if (!_files.any((g) => g.path == f.path)) _files.add(f);
+      }
+      if (_name.text.trim().isEmpty && _files.isNotEmpty) _name.text = _files.first.name.replaceAll(RegExp(r'\.[^.]+$'), '');
     });
   }
 
+  void _removeFile(PlatformFile f) => setState(() => _files.remove(f));
+
   String? get _problem {
-    if (_name.text.trim().isEmpty) return 'Give the batch a name.';
+    if (!_adding && _name.text.trim().isEmpty) return 'Give the batch a name.';
     if (_kind == 'r2') {
       if (_picked.isEmpty) return 'Connect to the bucket and tick at least one folder.';
-      if (_modelId == null) return 'Choose a model to find boxes in the frames.';
+      if (_needsModel && _modelId == null) return 'Choose a model to find boxes in the frames.';
       return null;
     }
     if (_source == 'gdrive' && !(_link.text.trim().startsWith('http'))) return 'Paste a Google Drive link.';
-    if (_source == 'file' && _file?.path == null) return 'Choose a file.';
-    if (_kind == 'videos' && _modelId == null) return 'Choose a model to find boxes in the frames.';
+    if (_source == 'file' && _files.isEmpty) return 'Choose at least one file.';
+    if (_needsModel && _modelId == null) return 'Choose a model to find boxes in the frames.';
     return null;
   }
 
@@ -194,60 +228,85 @@ class _CreateBatchScreenState extends State<CreateBatchScreen> {
       app.showToast(problem, error: true);
       return;
     }
-    setState(() {
-      _busy = true;
-      _upload = _kind != 'r2' && _source == 'file' ? 0 : null;
-    });
+    setState(() => _busy = true);
     final labels = _labels.map((l) => l.toJson()).toList();
+    final name = _adding ? (widget.addToName ?? '') : _name.text.trim();
+    final modelId = _needsModel ? _modelId : null;
+    final append = <String, Object>{
+      if (_adding) 'append_to': widget.addToId!,
+      if (_adding) 'skip_duplicates': _skipDuplicates,
+    };
+    List<String>? uploaded;
+    final uploader = PieceUploader(app, onProgress: (p) {
+      if (mounted) setState(() => _upload = p);
+    });
     try {
       final dynamic r;
       if (_kind == 'r2') {
         r = await app.req((a) => a.post('/batches/import-r2/start/', {
               ..._creds,
               'prefixes': List<String>.of(_picked),
-              'name': _name.text.trim(),
-              'yolo_model_id': _modelId,
+              'name': name,
+              'yolo_model_id': modelId,
               'extract_every_n_frames': _every.round(),
+              'class_labels': modelId != null ? const [] : labels,
               if (widget.projectId != null) 'project': widget.projectId,
+              ...append,
             }));
       } else if (_source == 'gdrive') {
         r = await app.req((a) => a.post(_kind == 'videos' ? '/batches/create_from_videos/' : '/batches/', {
-              'name': _name.text.trim(),
+              'name': name,
               'gdrive_link': _link.text.trim(),
               'class_labels': labels,
               if (widget.projectId != null) 'project': widget.projectId,
-              if (_kind == 'videos') 'yolo_model_id': _modelId,
+              if (_kind == 'videos') 'yolo_model_id': modelId,
               if (_kind == 'videos') 'extract_every_n_frames': _every.round(),
+              ...append,
             }));
       } else {
-        r = await app.req((a) => a.upload(
-              _kind == 'videos' ? '/batches/create_from_video_file/' : '/batches/create_from_file/',
-              fields: {
-                'name': _name.text.trim(),
-                'class_labels': jsonEncode(labels),
-                if (widget.projectId != null) 'project': '${widget.projectId}',
-                if (_kind == 'videos') 'yolo_model_id': '$_modelId',
-                if (_kind == 'videos') 'extract_every_n_frames': '${_every.round()}',
-              },
-              fileField: 'file',
-              filePath: _file!.path!,
-              onProgress: (p) {
-                if (mounted) setState(() => _upload = p);
-              },
-            ));
+        // The files go up in pieces first. The batch call then only names the uploads.
+        setState(() {
+          _uploader = uploader;
+          _upload = UploadProgress(0, _filesSize, 0, _files.length, 0, false);
+        });
+        uploaded = await uploader.uploadAll([for (final f in _files) f.path!]);
+        if (mounted) setState(() => _upload = null);
+        final ids = uploaded;
+        r = await postForm(app, _kind == 'videos' ? '/batches/create_from_video_file/' : '/batches/create_from_file/', {
+              'name': name,
+              'upload_ids': jsonEncode(ids),
+              'class_labels': jsonEncode(labels),
+              if (widget.projectId != null) 'project': '${widget.projectId}',
+              // Left out when the model is off: the server then saves frames with no boxes.
+              if (_kind == 'videos' && modelId != null) 'yolo_model_id': '$modelId',
+              if (_kind == 'videos') 'extract_every_n_frames': '${_every.round()}',
+              for (final e in append.entries) e.key: '${e.value}',
+            });
       }
       final b = J.of(r);
-      app.showToast('Batch created. The server is preparing it.');
+      app.showToast(_adding ? 'Adding the data. The server is preparing it.' : 'Batch created. The server is preparing it.');
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(SpringRoute(builder: (_) => BatchProgressScreen(batchId: b.i('id'), name: b.s('name'))));
+      Navigator.of(context).pushReplacement(SpringRoute(
+        builder: (_) => _adding
+            ? BatchProgressScreen(batchId: b.i('id'), name: widget.addToName ?? '', addTo: widget.addToId)
+            : BatchProgressScreen(batchId: b.i('id'), name: b.s('name')),
+      ));
     } catch (e) {
+      // The files went up but the batch call failed: do not leave them on the server.
+      if (uploaded != null) uploader.discard(uploaded);
       if (!mounted) return;
       setState(() {
         _busy = false;
         _upload = null;
+        _uploader = null;
       });
-      app.showToast(errText(e), error: true);
+      if (e is! UploadCancelled) app.showToast(errText(e), error: true);
     }
+  }
+
+  void _stopUpload() {
+    _uploader?.cancel();
+    AppScope.read(context).showToast('Upload stopped');
   }
 
   Future<void> _addLabel() async {
@@ -419,53 +478,86 @@ class _CreateBatchScreenState extends State<CreateBatchScreen> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    if (_usesModel) _loadModels();
-    final f = _file;
+    if (_needsModel) _loadModels();
+    final up = _upload;
     return DrishtiPage(
-      title: 'New batch',
+      title: _adding ? 'Add data' : 'New batch',
       section: Section.batches,
-      subtitle: 'Images or videos for the team to annotate.',
+      subtitle: _adding ? 'More images or videos for ${widget.addToName ?? 'this batch'}.' : 'Images or videos for the team to annotate.',
       fab: FloatingActionButton.extended(
+        heroTag: null,
         onPressed: _busy ? null : _create,
-        icon: _busy ? ExpressiveLoader(size: 28, color: cs.onPrimaryContainer) : const Icon(Icons.check_rounded),
-        label: Text(_busy ? (_upload != null ? 'Uploading ${(_upload! * 100).toStringAsFixed(0)}%' : 'Creating') : 'Create batch'),
+        icon: _busy ? ExpressiveLoader(size: 28, color: cs.onPrimaryContainer) : Icon(_adding ? Icons.add_rounded : Icons.check_rounded),
+        label: Text(_busy
+            ? (up != null ? 'Uploading ${(up.part * 100).toStringAsFixed(0)}%' : (_adding ? 'Starting' : 'Creating'))
+            : (_adding ? 'Add data' : 'Create batch')),
       ),
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              TextField(
-                controller: _name,
-                enabled: !_busy,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(labelText: 'Batch name', prefixIcon: Icon(Icons.badge_rounded)),
-              ),
+              if (_adding)
+                Container(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
+                  decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(Corners.l)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(
+                      'The new images arrive unassigned and not started. Work that is already done is not changed.'
+                      '${_classification ? '' : ' A class the batch does not have yet is added to its class list.'}',
+                      style: tt.bodyMedium,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _skipDuplicates,
+                      onChanged: _busy ? null : (v) => setState(() => _skipDuplicates = v),
+                      title: const Text('Skip images whose file name is already in this batch'),
+                    ),
+                  ]),
+                )
+              else
+                TextField(
+                  controller: _name,
+                  enabled: !_busy,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'Batch name', prefixIcon: Icon(Icons.badge_rounded)),
+                ),
               const SizedBox(height: 20),
-              Text('What are you adding?', style: tt.titleSmall),
-              const SizedBox(height: 8),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'annotated', label: Text('Frames'), icon: Icon(Icons.photo_library_rounded)),
-                  ButtonSegment(value: 'videos', label: Text('Videos'), icon: Icon(Icons.movie_rounded)),
-                  ButtonSegment(value: 'r2', label: Text('R2 bucket'), icon: Icon(Icons.cloud_download_rounded)),
-                ],
-                selected: {_kind},
-                onSelectionChanged: _busy ? null : (s) => setState(() {
-                      _kind = s.first;
-                      _file = null;
-                    }),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                switch (_kind) {
-                  'videos' => 'Videos are split into frames and a model draws the first boxes.',
-                  'r2' => 'Import data from a Cloudflare R2 bucket. The server downloads every video in the folders you pick, '
-                      'splits them into frames and a model draws the first boxes.',
-                  _ => 'Images, with or without YOLO label files next to them.',
-                },
-                style: tt.bodySmall!.copyWith(color: cs.onSurfaceVariant),
-              ),
+              if (_classification)
+                Text('Upload a zip of images. If the zip has one folder per class, the folder names become the classes '
+                    'and each image gets the class of its folder.',
+                    style: tt.bodySmall!.copyWith(color: cs.onSurfaceVariant))
+              else ...[
+                Text('What are you adding?', style: tt.titleSmall),
+                const SizedBox(height: 8),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'annotated', label: Text('Frames'), icon: Icon(Icons.photo_library_rounded)),
+                    ButtonSegment(value: 'videos', label: Text('Videos'), icon: Icon(Icons.movie_rounded)),
+                    ButtonSegment(value: 'r2', label: Text('R2 bucket'), icon: Icon(Icons.cloud_download_rounded)),
+                  ],
+                  selected: {_kind},
+                  onSelectionChanged: _busy
+                      ? null
+                      : (s) => setState(() {
+                            _kind = s.first;
+                            // The chosen files belong to one kind, so a change clears them.
+                            _files.clear();
+                          }),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  switch (_kind) {
+                    'videos' => _runModel
+                        ? 'Videos are split into frames and a model draws the first boxes.'
+                        : 'Videos are split into frames. No model runs.',
+                    'r2' => 'Import data from a Cloudflare R2 bucket. The server downloads every video in the folders you pick '
+                        'and splits them into frames.',
+                    _ => 'Images, with or without YOLO label files next to them. Loose images, label files and zips all work.',
+                  },
+                  style: tt.bodySmall!.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
               const SizedBox(height: 20),
               if (_kind == 'r2') ..._r2Section(cs, tt),
               if (_kind != 'r2') ...[
@@ -500,27 +592,72 @@ class _CreateBatchScreenState extends State<CreateBatchScreen> {
                         key: const ValueKey('file'),
                         color: cs.surfaceContainerHigh,
                         borderRadius: BorderRadius.circular(Corners.l),
-                        child: ListTile(
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Corners.l)),
-                          leading: Icon(f == null ? Icons.upload_file_rounded : Icons.description_rounded),
-                          title: Text(f == null ? (_kind == 'videos' ? 'Choose a video or a zip of videos' : 'Choose a zip file') : f.name),
-                          subtitle: Text(f == null
-                              ? (_kind == 'videos' ? 'mp4, mov, avi, mkv, webm or zip' : 'zip with images and label files')
-                              : formatBytes(_fileSize)),
-                          trailing: const Icon(Icons.folder_open_rounded),
-                          onTap: _busy ? null : _pick,
-                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(children: [
+                          for (final f in _files)
+                            ListTile(
+                              dense: true,
+                              leading: Icon(_videoTypes.contains(f.name.split('.').last.toLowerCase())
+                                  ? Icons.movie_rounded
+                                  : f.name.toLowerCase().endsWith('.zip')
+                                      ? Icons.folder_zip_rounded
+                                      : Icons.description_rounded),
+                              title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text(formatBytes(_sizes[f.path] ?? 0)),
+                              trailing: IconButton(
+                                tooltip: 'Remove',
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: _busy ? null : () => _removeFile(f),
+                              ),
+                            ),
+                          ListTile(
+                            leading: const Icon(Icons.upload_file_rounded),
+                            title: Text(_files.isEmpty
+                                ? (_kind == 'videos' ? 'Choose videos or zips of videos' : 'Choose images, label files or zips')
+                                : 'Add more files'),
+                            subtitle: Text(_files.isEmpty
+                                ? (_kind == 'videos' ? 'mp4, mov, avi, mkv, webm or zip. Any size.' : 'jpg, png, txt or zip. Any size.')
+                                : '${_files.length} ${_files.length == 1 ? 'file' : 'files'}, ${formatBytes(_filesSize)} in all'),
+                            trailing: const Icon(Icons.folder_open_rounded),
+                            onTap: _busy ? null : _pick,
+                          ),
+                        ]),
                       ),
               ),
-              if (_upload != null) ...[
+              if (up != null) ...[
                 const SizedBox(height: 16),
-                ProgressBar(value: _upload!, wavy: true),
+                ProgressBar(value: up.part, wavy: true),
                 const SizedBox(height: 6),
-                Text('Uploading ${(_upload! * 100).toStringAsFixed(0)}%. Keep the app open.', style: tt.bodySmall),
+                Row(children: [
+                  Expanded(
+                    child: Text(
+                      [
+                        up.retrying ? 'Connection lost. Trying again' : '${formatBytes(up.sent)} of ${formatBytes(up.total)}',
+                        if (up.filesTotal > 1) 'file ${(up.filesDone + 1).clamp(1, up.filesTotal)} of ${up.filesTotal}',
+                        if (!up.retrying && timeLeft(up).isNotEmpty) timeLeft(up),
+                      ].join(', '),
+                      style: tabular(tt.bodySmall!),
+                    ),
+                  ),
+                  TextButton(onPressed: _stopUpload, child: const Text('Stop')),
+                ]),
+                Text('Keep the app open until the upload is done.', style: tt.bodySmall!.copyWith(color: cs.onSurfaceVariant)),
               ],
               ],
               if (_usesModel) ...[
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _runModel,
+                  onChanged: _busy ? null : (v) => setState(() => _runModel = v),
+                  title: const Text('Run a model on the frames'),
+                  subtitle: Text(_runModel
+                      ? 'The model draws the first boxes. Annotators correct them.'
+                      : 'No model runs. Frames come in with no boxes, and annotators draw every box. The import is faster.'),
+                ),
+              ],
+              if (_needsModel) ...[
+                const SizedBox(height: 16),
                 Text('Model for the first boxes', style: tt.titleSmall),
                 const SizedBox(height: 8),
                 if (_models == null)
@@ -542,6 +679,8 @@ class _CreateBatchScreenState extends State<CreateBatchScreen> {
                         DropdownMenuEntry(value: m.i('id'), label: '${m.s('name')} v${m.s('version')} (.${m.s('model_type')})'),
                     ],
                   ),
+              ],
+              if (_usesModel) ...[
                 const SizedBox(height: 24),
                 Row(children: [
                   Expanded(child: Text('Keep 1 frame in every', style: tt.titleSmall)),
@@ -557,7 +696,8 @@ class _CreateBatchScreenState extends State<CreateBatchScreen> {
                 ),
                 Text('For 30 fps video, 30 keeps one frame per second.', style: tt.bodySmall!.copyWith(color: cs.onSurfaceVariant)),
               ],
-              if (_kind == 'annotated') ...[
+              // Not when adding data: the batch has its class list already.
+              if ((_kind == 'annotated' || !_needsModel) && !_adding) ...[
                 const SizedBox(height: 24),
                 Row(children: [
                   Expanded(child: Text('Class names', style: tt.titleSmall)),

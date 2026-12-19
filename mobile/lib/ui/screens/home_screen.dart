@@ -3,7 +3,8 @@
 // pipeline, what needs attention, and who is working. Annotators see their own day,
 // their streak, and the batch to continue.
 // Numbers come from GET /dashboard/ in one request. The places of the app are in the
-// drawer (menu button, top left).
+// drawer (menu button, top left). Admins open the full team view from here
+// (dashboard_team_screen.dart).
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -23,6 +24,7 @@ import 'assign_work_sheet.dart';
 import 'batch_detail_screen.dart';
 import 'batches_screen.dart';
 import 'create_batch_screen.dart';
+import 'dashboard_team_screen.dart';
 import 'images_screen.dart';
 import 'shell.dart';
 
@@ -106,6 +108,7 @@ class _HomeScreenState extends State<HomeScreen> with Loads {
             SliverToBoxAdapter(child: _Pipeline(p: d.o('pipeline'))),
             SliverToBoxAdapter(child: _Attention(d: d)),
             SliverToBoxAdapter(child: _Team(d: d)),
+            const SliverToBoxAdapter(child: _TeamDashboardLink()),
           ] else ...[
             SliverToBoxAdapter(child: _Continue(work: app.work)),
             if (d.i('flagged') > 0) SliverToBoxAdapter(child: _Attention(d: d)),
@@ -175,7 +178,7 @@ class _Today extends StatelessWidget {
         borderRadius: BorderRadius.circular(Corners.xlPlus),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => openSection(team ? Section.batches : Section.work),
+          onTap: () => team ? openSection(Section.batches) : openMyWork(AppScope.read(context).role),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(24, 22, 24, 20),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -382,7 +385,10 @@ class _Attention extends StatelessWidget {
       if (flagged > 0)
         row(Icons.flag_rounded, cs.error, '${groupDigits(flagged)} ${flagged == 1 ? 'image' : 'images'} flagged as wrong',
             team ? 'A reviewer sent these back. Open a batch to see them.' : 'A reviewer sent these back to you. Fix them in My Work.',
-            () => openSection(team ? Section.batches : Section.work)),
+            // Admins with a Review tab find the flagged images there.
+            () => team
+                ? openSection(Section.main(AppScope.read(context).role) == 'review' ? Section.work : Section.batches)
+                : openMyWork(AppScope.read(context).role)),
     ];
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -432,6 +438,26 @@ class _Team extends StatelessWidget {
   }
 }
 
+/// The way to the full team view. Home stays short; the details live there.
+class _TeamDashboardLink extends StatelessWidget {
+  const _TeamDashboardLink();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Grouped(children: [
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            leading: const Icon(Icons.groups_rounded),
+            title: const Text('Team dashboard'),
+            subtitle: const Text('Each person hour by hour, who runs out of work, and open work per project.'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => push(const TeamDashboardScreen()),
+          ),
+        ]),
+      );
+}
+
 // ---------------------------------------------------------------------------
 // Annotators: the batch to continue, the one with the most left.
 // ---------------------------------------------------------------------------
@@ -457,7 +483,7 @@ class _Continue extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: next == null
-              ? () => openSection(Section.work)
+              ? () => openMyWork(AppScope.read(context).role)
               : () {
                   AppScope.read(context).openBatch(next);
                   push(const ImagesScreen());

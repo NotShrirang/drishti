@@ -248,6 +248,13 @@ class Api {
   Future<void> aiTicket(int imageId, {int? box, int? fix, required String reason}) async =>
       await _post('/ai-admin/tickets/', {'image': imageId, 'box': ?box, 'fix': ?fix, 'reason': reason});
 
+  /// The bell's notifications.
+  Future<NotificationList> notifications() async => NotificationList.fromJson(await _get('/notifications/'));
+
+  /// Mark notifications as read: these [ids], or all of them. Answers the list again.
+  Future<NotificationList> readNotifications({List<int>? ids, bool all = false}) async =>
+      NotificationList.fromJson(await _post('/notifications/', all ? {'all': true} : {'ids': ids ?? const []}));
+
   // ---------- generic calls, used by the admin screens ----------
 
   /// URL of an image file. The presigned R2 URL when the server gave one, else /serve/.

@@ -80,6 +80,15 @@ class Config {
   /// The app's colour: "wallpaper" (Material You) or a key of [themeAccents].
   String accent;
 
+  /// Show new bell messages as phone notifications.
+  bool phoneNotes;
+
+  /// Android's notification permission was asked once already. It is not asked again.
+  bool askedNotes;
+
+  /// Per account key: the newest bell message already seen, so it never shows twice.
+  Map<String, int> seenNote;
+
   /// The account in use now.
   Session? session;
 
@@ -93,9 +102,13 @@ class Config {
     this.autoSave = true,
     this.theme = 'system',
     this.accent = 'wallpaper',
+    this.phoneNotes = true,
+    this.askedNotes = false,
+    Map<String, int>? seenNote,
     this.session,
     List<Session>? accounts,
-  }) : accounts = accounts ?? [];
+  })  : accounts = accounts ?? [],
+        seenNote = seenNote ?? {};
 
   static File get _file => File('${_root.path}/config.json');
 
@@ -116,6 +129,12 @@ class Config {
       autoSave: (j['auto_save'] as bool?) ?? true,
       theme: (j['theme'] as String?) ?? 'system',
       accent: (j['accent'] as String?) ?? 'wallpaper',
+      phoneNotes: (j['phone_notes'] as bool?) ?? true,
+      askedNotes: (j['asked_notes'] as bool?) ?? false,
+      seenNote: {
+        for (final e in (_asMap(j['seen_note']) ?? const {}).entries)
+          if (e.value is num) e.key: (e.value as num).toInt(),
+      },
       session: session,
       accounts: accounts,
     );
@@ -140,6 +159,9 @@ class Config {
           'auto_save': autoSave,
           'theme': theme,
           'accent': accent,
+          'phone_notes': phoneNotes,
+          'asked_notes': askedNotes,
+          'seen_note': seenNote,
           'session': session?.toJson(),
           'accounts': [for (final a in accounts) a.toJson()],
         })),

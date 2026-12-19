@@ -16,6 +16,7 @@ import '../widgets/page.dart';
 import '../widgets/stream_progress.dart';
 import 'batch_detail_screen.dart';
 import 'create_batch_screen.dart';
+import 'crop_dataset_screen.dart';
 import 'projects_screen.dart';
 
 class BatchesScreen extends StatefulWidget {
@@ -65,11 +66,27 @@ class _BatchesScreenState extends State<BatchesScreen> with Loads {
       subtitle: data == null ? null : '${batches.length} ${batches.length == 1 ? 'batch' : 'batches'}',
       onRefresh: load,
       maxWidth: 900,
+      actions: [
+        // Detection projects only, like the webapp: cut the boxes out as classification data.
+        if (app.isAdmin && batches.isNotEmpty && !batches.any((b) => b.ns('task_type') == 'classification'))
+          IconButton(
+            tooltip: 'Make classification data',
+            icon: const Icon(Icons.content_cut_rounded),
+            onPressed: () => push(CropDatasetScreen(
+              projectId: pid,
+              projectName: widget.projectName,
+              batchIds: [for (final b in batches) b.i('id')],
+            )),
+          ),
+      ],
       fab: app.isAdmin
           ? FloatingActionButton.extended(
               heroTag: null,
               onPressed: () async {
-                await push(CreateBatchScreen(projectId: pid));
+                await push(CreateBatchScreen(
+                  projectId: pid,
+                  taskType: batches.any((b) => b.ns('task_type') == 'classification') ? 'classification' : null,
+                ));
                 load();
               },
               icon: const Icon(Icons.add_rounded),
@@ -160,10 +177,13 @@ class BatchCard extends StatelessWidget {
                   onSelected: (v) => switch (v) {
                     'rename' => _rename(context),
                     'move' => _move(context),
+                    'add' => _addData(),
                     _ => _delete(context),
                   },
                   itemBuilder: (_) => [
                     if (canRename) const PopupMenuItem(value: 'rename', child: ListTile(leading: Icon(Icons.edit_rounded), title: Text('Rename'))),
+                    if (canRename && !busy && status != 'failed')
+                      const PopupMenuItem(value: 'add', child: ListTile(leading: Icon(Icons.add_photo_alternate_rounded), title: Text('Add data'))),
                     if (canRename && b.has('project'))
                       const PopupMenuItem(value: 'move', child: ListTile(leading: Icon(Icons.drive_file_move_rounded), title: Text('Move to project'))),
                     if (canDelete)
@@ -208,6 +228,16 @@ class BatchCard extends StatelessWidget {
     if (name == null || name == b.s('name')) return;
     if (!context.mounted) return;
     if (await act(context, () => app.req((a) => a.patch('/batches/${b.i('id')}/', {'name': name})), done: 'Batch renamed')) onChanged();
+  }
+
+  Future<void> _addData() async {
+    await push(CreateBatchScreen(
+      projectId: b.ni('project'),
+      addToId: b.i('id'),
+      addToName: b.s('name'),
+      taskType: b.ns('task_type'),
+    ));
+    onChanged();
   }
 
   Future<void> _move(BuildContext context) async {
@@ -338,9 +368,14 @@ class _CollageState extends State<_Collage> {
 // ---------------------------------------------------------------------------
 
 class BatchProgressScreen extends StatefulWidget {
+  /// The batch, or with [addTo] the "add data" job.
   final int batchId;
   final String name;
-  const BatchProgressScreen({super.key, required this.batchId, required this.name});
+
+  /// Set for an "add data" job: the batch that gets the data. Progress then comes from
+  /// GET /batches/{addTo}/add_data_status/?job={batchId}, in the same shape.
+  final int? addTo;
+  const BatchProgressScreen({super.key, required this.batchId, required this.name, this.addTo});
 
   @override
   State<BatchProgressScreen> createState() => _BatchProgressScreenState();
@@ -365,7 +400,10 @@ class _BatchProgressScreenState extends State<BatchProgressScreen> {
 
   Future<void> _tick() async {
     try {
-      final d = J.of(await AppScope.read(context).req((a) => a.get('/batches/${widget.batchId}/download_status/')));
+      final add = widget.addTo;
+      final d = J.of(await AppScope.read(context).req((a) => add == null
+          ? a.get('/batches/${widget.batchId}/download_status/')
+          : a.get('/batches/$add/add_data_status/', {'job': widget.batchId})));
       if (!mounted) return;
       setState(() {
         _s = d;
@@ -403,20 +441,32 @@ class _BatchProgressScreenState extends State<BatchProgressScreen> {
           _ => null,
         };
 
+    // The batch to open: the real one for an "add data" job.
+    final openId = widget.addTo ?? widget.batchId;
+    final adding = widget.addTo != null;
     return DrishtiPage(
-      title: widget.name,
+      title: adding ? 'Adding data to ${widget.name}' : widget.name,
       section: Section.batches,
       subtitle: failed
-          ? 'Processing failed'
-          : (done ? 'Ready to annotate' : (p.s('pipeline') == 'stream' ? 'Importing from Cloudflare R2' : 'Preparing on the server')),
+          ? (adding ? 'Adding the data failed' : 'Processing failed')
+          : done
+              ? (adding
+                  ? [
+                      '${groupDigits(s?.i('added') ?? 0)} images added',
+                      if ((s?.i('skipped') ?? 0) > 0) '${groupDigits(s!.i('skipped'))} skipped because the batch has them already',
+                    ].join(', ')
+                  : 'Ready to annotate')
+              : (p.s('pipeline') == 'stream' ? 'Importing from Cloudflare R2' : 'Preparing on the server'),
       fab: done
           ? FloatingActionButton.extended(
               heroTag: null,
-              onPressed: () => Navigator.of(context).pushReplacement(
-                SpringRoute(builder: (_) => BatchDetailScreen(batchId: widget.batchId, name: widget.name)),
-              ),
-              icon: const Icon(Icons.arrow_forward_rounded),
-              label: const Text('Open batch'),
+              onPressed: () => adding
+                  ? Navigator.of(context).pop()
+                  : Navigator.of(context).pushReplacement(
+                      SpringRoute(builder: (_) => BatchDetailScreen(batchId: openId, name: widget.name)),
+                    ),
+              icon: Icon(adding ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded),
+              label: Text(adding ? 'Back to the batch' : 'Open batch'),
             )
           : null,
       slivers: [
@@ -431,7 +481,8 @@ class _BatchProgressScreenState extends State<BatchProgressScreen> {
               done: done,
               failed: failed,
               error: s.ns('error_message'),
-              onViewSoFar: () => push(BatchDetailScreen(batchId: widget.batchId, name: widget.name)),
+              // The images of a job join the batch only at the end, so it shows the batch.
+              onViewSoFar: () => push(BatchDetailScreen(batchId: openId, name: widget.name)),
             ),
           )
         else ...[
@@ -468,7 +519,7 @@ class _BatchProgressScreenState extends State<BatchProgressScreen> {
                 StatTile(label: 'Elapsed', value: p.d('elapsed_seconds').round(), icon: Icons.timer_rounded, tone: cs.secondary, sub: duration(p.d('elapsed_seconds'))),
             ]),
           ),
-          if (!done && !failed && p.i('images_ready') > 0)
+          if (!done && !failed && !adding && p.i('images_ready') > 0)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.all(16),

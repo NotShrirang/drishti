@@ -696,6 +696,44 @@ class AITicket {
       };
 }
 
+/// One message under the bell. [kind]: ai_fix, ticket_raised, ticket_resolved,
+/// training_done, training_failed. A tap opens the image, or the training run.
+class AppNotification {
+  final int id;
+  final String kind, text;
+  final int? image, batch, trainingRun;
+  final bool read;
+  final DateTime? createdAt;
+  const AppNotification(
+      {required this.id, this.kind = '', this.text = '', this.image, this.batch, this.trainingRun, this.read = false, this.createdAt});
+
+  factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
+        id: _i(j['id']),
+        kind: _s(j['kind']),
+        text: _s(j['text']),
+        image: j['image'] == null ? null : _i(j['image']),
+        batch: j['batch'] == null ? null : _i(j['batch']),
+        trainingRun: j['training_run'] == null ? null : _i(j['training_run']),
+        read: _b(j['read']),
+        createdAt: DateTime.tryParse(_s(j['created_at']))?.toLocal(),
+      );
+
+  AppNotification asRead() =>
+      AppNotification(id: id, kind: kind, text: text, image: image, batch: batch, trainingRun: trainingRun, read: true, createdAt: createdAt);
+}
+
+/// The bell: the last 30 notifications and how many are unread.
+class NotificationList {
+  final int unread;
+  final List<AppNotification> items;
+  const NotificationList({this.unread = 0, this.items = const []});
+
+  factory NotificationList.fromJson(Map<String, dynamic> j) => NotificationList(
+        unread: _i(j['unread']),
+        items: _list(j['results']).map(AppNotification.fromJson).toList(),
+      );
+}
+
 class AIOverlay {
   /// "flagged", "verified" or "".
   final String tag;

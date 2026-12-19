@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Needed in release builds too. Flutter only adds it to debug builds by itself. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Android 13 and later: asked once after sign in, for the bell's phone notifications. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <!-- usesCleartextTraffic: Drishti servers on office networks are often plain http://10.x.x.x:8000. -->
     <application

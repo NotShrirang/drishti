@@ -19,9 +19,12 @@ import '../widgets/brand.dart';
 import '../widgets/nav_bar.dart';
 import '../widgets/page.dart';
 import 'home_screen.dart';
+import 'notifications_screen.dart';
 import 'projects_screen.dart';
 import 'profile_screen.dart';
+import 'review_screen.dart';
 import 'search_screen.dart';
+import 'training_screen.dart';
 import 'users_screen.dart';
 import 'work_screen.dart';
 
@@ -85,7 +88,17 @@ class Shell extends StatefulWidget {
 }
 
 class ShellState extends State<Shell> with SingleTickerProviderStateMixin {
-  static const _roots = <Widget>[HomeScreen(), ProjectsScreen(), WorkScreen(), UsersScreen()];
+  /// The first screen of tab [i]. The third tab is the role's main job.
+  Widget _root(int i, String role) => switch (i) {
+        Section.home => const HomeScreen(),
+        Section.batches => const ProjectsScreen(),
+        Section.work => switch (Section.main(role)) {
+            'review' => const ReviewScreen(),
+            'training' => const TrainingScreen(),
+            _ => const WorkScreen(),
+          },
+        _ => const UsersScreen(),
+      };
 
   // Per tab: its navigator, how many screens it shows, and whether its content is under
   // the top bar. All made again when the account changes, so every tab starts fresh.
@@ -235,7 +248,7 @@ class ShellState extends State<Shell> with SingleTickerProviderStateMixin {
                             child: Navigator(
                               key: _navs[i],
                               observers: [_depth[i]],
-                              onGenerateRoute: (_) => SpringRoute(builder: (_) => _roots[i]),
+                              onGenerateRoute: (_) => SpringRoute(builder: (_) => _root(i, app.role)),
                             ),
                           ),
                         ),
@@ -304,7 +317,8 @@ class _TopBar extends StatelessWidget {
       child: Row(children: [
         const Padding(padding: EdgeInsets.only(left: 4), child: MenuBtn()),
         const Expanded(child: _SearchField()),
-        const SizedBox(width: 8),
+        const SizedBox(width: 4),
+        const NotesBell(),
         SyncPill(online: app.online, pending: app.pendingCount, compact: true),
         const SizedBox(width: 4),
         const AccountAvatar(),
@@ -604,3 +618,7 @@ Future<void> showAccountSheet(BuildContext context) {
 
 /// Switch to a bottom bar tab.
 void openSection(int i) => shellKey.currentState?.go(i);
+
+/// Open My Work: the tab for annotators, a pushed screen for the other roles.
+void openMyWork(String role) =>
+    Section.main(role) == 'work' ? openSection(Section.work) : push(const WorkScreen(pushed: true));

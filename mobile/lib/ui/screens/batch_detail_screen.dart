@@ -1,7 +1,8 @@
 // Batch Detail. Port of the webapp BatchDetail page:
 //   header, processing banner, QA alert, status tiles,
 //   tabs: Images (filters, selection, assign, delete), Stats, QA issues, Flagged,
-//   admin actions: smart assign, reassign, labels, validate, export, mark completed, delete.
+//   admin actions: smart assign, reassign, labels, validate, export, mark completed, delete,
+//   add data (with its running jobs), move selected images, AI admin, classification crops.
 
 import 'dart:async';
 
@@ -18,6 +19,11 @@ import '../widgets/nav_bar.dart';
 import '../widgets/page.dart';
 import 'annotate_screen.dart';
 import 'batch_actions.dart';
+import 'batch_ai_screen.dart';
+import 'batch_move_sheet.dart';
+import 'batches_screen.dart';
+import 'create_batch_screen.dart';
+import 'crop_dataset_screen.dart';
 import 'projects_screen.dart';
 
 class BatchDetailScreen extends StatefulWidget {
@@ -36,14 +42,14 @@ class GridFilters {
   Set<int> classIds = {};
 
   Map<String, String> get extra => {
-        if (assignment != null) 'assignment': assignment!,
+        'assignment': ?assignment,
         if (assignedTo != null) 'assigned_to': '$assignedTo',
-        if (count != null) 'annotation_count': count!,
+        'annotation_count': ?count,
         if (classIds.isNotEmpty) 'class_ids': (classIds.toList()..sort()).join(','),
-        if (quality != null) 'quality': quality!,
+        'quality': ?quality,
       };
 
-  Map<String, String> get all => {if (status != null) 'status': status!, ...extra};
+  Map<String, String> get all => {'status': ?status, ...extra};
   int get active => all.length;
   void clear() {
     status = assignment = count = quality = null;
@@ -76,6 +82,12 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
 
   Timer? _poll;
 
+  // "Add data" jobs of this batch that still run, or that failed in the last day.
+  List<J> _addJobs = const [];
+  final Set<int> _hiddenJobs = {};
+  Timer? _jobsPoll;
+  bool _jobsRunning = false;
+
   @override
   void initState() {
     super.initState();
@@ -86,6 +98,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
   @override
   void dispose() {
     _poll?.cancel();
+    _jobsPoll?.cancel();
     ValidationRunner.of(widget.batchId)?.removeListener(_onValidation);
     super.dispose();
   }
@@ -110,6 +123,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
         _error = null;
       });
       _schedulePoll();
+      if (app.isAdmin) _loadAddJobs();
       if (app.isAdmin && _annotators.isEmpty) {
         app.fetch('/users/', {'role': 'data_annotator'}).then((v) {
           if (mounted) setState(() => _annotators = listOf(v.$1));
@@ -142,6 +156,33 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
         _schedulePoll();
       }
     });
+  }
+
+  /// While an add job runs, look again every 5 s like the webapp. When the last one ends,
+  /// load the batch again so the new images show up.
+  Future<void> _loadAddJobs() async {
+    _jobsPoll?.cancel();
+    try {
+      final d = await AppScope.read(context).req((a) => a.get('/batches/${widget.batchId}/add_data_jobs/'));
+      if (!mounted) return;
+      final jobs = listOf(d);
+      final running = jobs.any((j) => j.s('status') != 'failed');
+      final ended = _jobsRunning && !running;
+      setState(() {
+        _addJobs = jobs;
+        _jobsRunning = running;
+      });
+      if (ended) {
+        AppScope.read(context).showToast('The new data is in the batch');
+        _loadAll();
+      } else if (running) {
+        _jobsPoll = Timer(const Duration(seconds: 5), () {
+          if (mounted) _loadAddJobs();
+        });
+      }
+    } catch (_) {
+      // An older server has no add data. Nothing to show.
+    }
   }
 
   void _reloadGrid() {
@@ -281,6 +322,22 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
     if (ok == true) _loadAll();
   }
 
+  Future<void> _moveSelected() async {
+    final b = _batch;
+    if (b == null) return;
+    final r = await showMoveImagesSheet(context,
+        batchId: widget.batchId, batchName: b.s('name'), projectName: b.ns('project_name'), imageIds: _selected.toList());
+    if (r == null || !mounted) return;
+    final target = r.o('target');
+    AppScope.read(context).showToast(
+      moveNote(r),
+      actionLabel: 'Open',
+      onAction: () => push(BatchDetailScreen(batchId: target.i('id'), name: target.s('name'))),
+    );
+    // Skipped images stay here, so load the page again instead of guessing.
+    _loadAll();
+  }
+
   Future<void> _filters() async {
     final changed = await showFilterSheet(context, f: _f, classes: _classes, annotators: _annotators, admin: AppScope.read(context).isAdmin);
     if (changed == true) setState(_reloadGrid);
@@ -304,6 +361,26 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
         ValidationRunner.of(widget.batchId)?.addListener(_onValidation);
       case 'export':
         await push(ExportScreen(batchId: widget.batchId, batchName: b.s('name'), filters: _f.all, selected: _selected.toList()));
+      case 'add':
+        await push(CreateBatchScreen(
+          projectId: b.ni('project'),
+          addToId: widget.batchId,
+          addToName: b.s('name'),
+          taskType: b.ns('task_type'),
+        ));
+        if (mounted) _loadAddJobs();
+      case 'ai':
+        await push(BatchAIScreen(
+          batchId: widget.batchId,
+          batchName: b.s('name'),
+          classNames: [for (final c in _classes) c.name],
+        ));
+      case 'crops':
+        await push(CropDatasetScreen(
+          projectId: b.ni('project'),
+          projectName: b.ns('project_name') ?? b.s('name'),
+          batchIds: [widget.batchId],
+        ));
       case 'complete':
         if (await confirm(context, 'Mark as completed?', 'The batch is shown as finished to the whole team.', 'Mark completed') && mounted) {
           if (await act(context, () => app.req((a) => a.post('/batches/${widget.batchId}/mark_completed/')), done: 'Batch marked as completed')) {
@@ -338,6 +415,8 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
     final dist = st?.o('status_distribution') ?? J({});
     final issues = q.i('total_issues');
     final runner = ValidationRunner.of(widget.batchId);
+    final classification = b?.ns('task_type') == 'classification';
+    final canAdd = b != null && !batchBusy(b.s('status')) && b.s('status') != 'failed';
 
     final tabs = <(String, String, IconData)>[
       ('images', 'Images', Icons.grid_view_rounded),
@@ -369,6 +448,12 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
               const PopupMenuItem(value: 'labels', child: ListTile(leading: Icon(Icons.label_rounded), title: Text('Edit classes'))),
               const PopupMenuItem(value: 'validate', child: ListTile(leading: Icon(Icons.fact_check_rounded), title: Text('Check quality'))),
               const PopupMenuItem(value: 'export', child: ListTile(leading: Icon(Icons.archive_rounded), title: Text('Export'))),
+              if (canAdd)
+                const PopupMenuItem(value: 'add', child: ListTile(leading: Icon(Icons.add_photo_alternate_rounded), title: Text('Add data'))),
+              if (!classification) ...[
+                const PopupMenuItem(value: 'ai', child: ListTile(leading: Icon(Icons.smart_toy_rounded), title: Text('AI admin'))),
+                const PopupMenuItem(value: 'crops', child: ListTile(leading: Icon(Icons.content_cut_rounded), title: Text('Make classification data'))),
+              ],
               if (b.has('project'))
                 const PopupMenuItem(value: 'move', child: ListTile(leading: Icon(Icons.drive_file_move_rounded), title: Text('Move to project'))),
               if (b.s('status') != 'completed')
@@ -391,6 +476,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
         onAll: _selectAll,
         onClear: () => setState(_selected.clear),
         onAssign: _assignSelected,
+        onMove: _moveSelected,
         onDelete: _deleteSelected,
       ) : null,
       slivers: [
@@ -411,8 +497,10 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
                     for (final (k, l, i) in [
                       ('smart', 'Assign', Icons.auto_awesome_rounded),
                       ('reassign', 'Reassign', Icons.swap_horiz_rounded),
+                      if (canAdd) ('add', 'Add data', Icons.add_photo_alternate_rounded),
                       ('labels', 'Classes', Icons.label_rounded),
                       ('validate', 'Check quality', Icons.fact_check_rounded),
+                      if (!classification) ('ai', 'AI admin', Icons.smart_toy_rounded),
                       ('export', 'Export', Icons.archive_rounded),
                     ])
                       Padding(
@@ -429,6 +517,17 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
               ),
             ),
           if (batchBusy(b.s('status'))) SliverToBoxAdapter(child: _ProcessingBanner(b: b)),
+          for (final j in _addJobs.where((j) => !_hiddenJobs.contains(j.i('id'))))
+            SliverToBoxAdapter(
+              child: _AddJobBanner(
+                job: j,
+                onOpen: () async {
+                  await push(BatchProgressScreen(batchId: j.i('id'), name: b.s('name'), addTo: widget.batchId));
+                  if (mounted) _loadAddJobs();
+                },
+                onHide: () => setState(() => _hiddenJobs.add(j.i('id'))),
+              ),
+            ),
           if (runner != null && !runner.finished) SliverToBoxAdapter(child: ValidationCard(runner: runner)),
           if (issues > 0)
             SliverToBoxAdapter(
@@ -605,7 +704,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
               : HBars(items: [
                   for (final c in classes)
                     BarItem(c.s('class_name'), c.d('instance_count'), parseColor(c.s('color'), c.i('class_id')),
-                        valueText: '${groupDigits(c.i('instance_count'))}'),
+                        valueText: groupDigits(c.i('instance_count'))),
                 ]),
         ),
       ),
@@ -942,7 +1041,7 @@ class _Tile extends StatelessWidget {
 class _SelectionBar extends StatelessWidget {
   final int count, total;
   final bool admin;
-  final VoidCallback onAll, onClear, onAssign, onDelete;
+  final VoidCallback onAll, onClear, onAssign, onMove, onDelete;
   const _SelectionBar({
     required this.count,
     required this.total,
@@ -950,6 +1049,7 @@ class _SelectionBar extends StatelessWidget {
     required this.onAll,
     required this.onClear,
     required this.onAssign,
+    required this.onMove,
     required this.onDelete,
   });
 
@@ -963,8 +1063,57 @@ class _SelectionBar extends StatelessWidget {
         Expanded(child: Text('$count selected', style: tabular(Theme.of(context).textTheme.titleMedium!))),
         if (count < total) TextButton(onPressed: onAll, child: Text('All $total')),
         if (admin) IconButton(tooltip: 'Assign to someone', onPressed: onAssign, icon: const Icon(Icons.person_add_rounded)),
+        if (admin) IconButton(tooltip: 'Move to another batch', onPressed: onMove, icon: const Icon(Icons.drive_file_move_rounded)),
         IconButton(tooltip: 'Delete', onPressed: onDelete, icon: Icon(Icons.delete_rounded, color: cs.error)),
       ]),
+    );
+  }
+}
+
+/// One "add data" job: running (tap to watch it) or failed (can be hidden).
+class _AddJobBanner extends StatelessWidget {
+  final J job;
+  final VoidCallback onOpen, onHide;
+  const _AddJobBanner({required this.job, required this.onOpen, required this.onHide});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final failed = job.s('status') == 'failed';
+    final bg = failed ? cs.errorContainer : cs.tertiaryContainer;
+    final fg = failed ? cs.onErrorContainer : cs.onTertiaryContainer;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(Corners.xl),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: failed ? null : onOpen,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+            child: Row(children: [
+              if (failed) Icon(Icons.error_rounded, color: fg) else ExpressiveLoader(size: 30, color: fg),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  failed
+                      ? 'Adding data failed: ${job.ns('error_message') ?? 'unknown error'}'
+                      : 'Adding data: ${job.ns('progress_message') ?? 'working'}',
+                  style: tt.bodyMedium!.copyWith(color: fg),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (failed)
+                IconButton(tooltip: 'Hide this message', onPressed: onHide, icon: Icon(Icons.close_rounded, color: fg))
+              else
+                Icon(Icons.chevron_right_rounded, color: fg),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }
