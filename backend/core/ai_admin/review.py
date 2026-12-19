@@ -451,7 +451,9 @@ def overlay(image, user):
     elif image.status == 'verified' and image.verified_by_id == ai_id:
         tag = 'verified'
     out = {'tag': tag, 'ai_status': image.ai_status, 'decision': None, 'verdict': '', 'reason': '',
-           'mode': '', 'boxes': [], 'fixes': [], 'tickets': [], 'current': False, 'can_ticket': False}
+           'mode': '', 'boxes': [], 'fixes': [], 'tickets': [], 'current': False, 'can_ticket': False,
+           # Admins can accept, ignore and take back the results right on the annotation screen.
+           'can_decide': admin}
     if not can_see(user, image):
         return out
     sent_back = tag == 'flagged' or image.ai_status in ('fixed', 'disputed')

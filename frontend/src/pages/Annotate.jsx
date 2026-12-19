@@ -856,7 +856,12 @@ export default function Annotate() {
                   )}
                 </button>
                 <button
-                  onClick={() => setShowFlagModal(true)}
+                  onClick={() => {
+                    // The AI admin's reason is a start for the flag text. The admin can change it.
+                    const ai = aiOverlay.data;
+                    if (!flagReason && ai && ai.verdict === "flagged" && ai.reason) setFlagReason(ai.reason);
+                    setShowFlagModal(true);
+                  }}
                   disabled={isVerifying}
                   className="p-2 rounded bg-red-600/10 text-red-500 hover:bg-red-600/20 transition-colors"
                   title="Flag as Wrong"
@@ -949,6 +954,8 @@ export default function Annotate() {
               visible={showAI}
               onToggle={() => setShowAI(!showAI)}
               onChanged={aiOverlay.reload}
+              unsaved={hasUnsavedChanges}
+              onBoxesChanged={() => loadImage(currentImage.id, true)}
             />
           )}
 

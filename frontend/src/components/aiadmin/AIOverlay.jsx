@@ -21,7 +21,9 @@ const DARK_INPUT =
 
 // A small panel over the picture: what the AI admin says about the image and the chosen
 // box. An annotator can raise a ticket here when they think the AI admin is wrong.
-export function AIOverlayPanel({ data, imageId, selectedId, visible, onToggle, onChanged }) {
+//   unsaved: the page has box edits that are not saved yet. The AI actions wait for the save.
+//   onBoxesChanged: an accepted or reverted fix changed the boxes on the server.
+export function AIOverlayPanel({ data, imageId, selectedId, visible, onToggle, onChanged, unsaved, onBoxesChanged }) {
   const [open, setOpen] = useState(true);
   const [target, setTarget] = useState(null); // what a new ticket is about: { box } or { fix }
   const [reason, setReason] = useState("");
@@ -31,6 +33,25 @@ export function AIOverlayPanel({ data, imageId, selectedId, visible, onToggle, o
   if (!data || (!data.decision && !data.tickets.length)) return null;
   const box = data.boxes.find((b) => b.id === selectedId) || null;
   const openTickets = data.tickets.filter((t) => t.status === "open");
+  const decide = data.can_decide && data.decision;
+  const fixable = data.boxes.filter((b) => b.fix && !b.ignored && !b.fixed);
+  const missed = data.missed || [];
+  const button = "px-2 py-1 rounded font-medium disabled:opacity-50";
+
+  // Accept, ignore or take back a result. The same actions as on the AI Verification page.
+  const act = async (body, boxesChange) => {
+    try {
+      setBusy(true);
+      setError("");
+      await aiAdminAPI.act(data.decision, body);
+      if (boxesChange && onBoxesChanged) await onBoxesChanged();
+      if (onChanged) onChanged();
+    } catch (e) {
+      setError(apiErrorText(e, "That did not work."));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const send = async () => {
     try {
@@ -88,6 +109,27 @@ export function AIOverlayPanel({ data, imageId, selectedId, visible, onToggle, o
               </p>
               {box.suggested_class && !box.fixed && <p>Suggested class: {box.suggested_class}</p>}
               {box.note && <p className="text-slate-400">{box.note}</p>}
+              {box.ignored && <p className="text-slate-400">You ignored this result.</p>}
+              {decide && data.current && box.state === "wrong" && !box.fixed && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {box.fix && !box.ignored && (
+                    <button
+                      onClick={() => act({ action: "fix", box: box.id }, true)}
+                      disabled={busy || unsaved}
+                      className={`${button} bg-sky-500 text-white`}
+                    >
+                      {box.fix === "delete" ? "Delete this box" : `Change class to ${box.suggested_class}`}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => act({ action: box.ignored ? "unignore" : "ignore", box: box.id })}
+                    disabled={busy}
+                    className={`${button} bg-white/10 hover:bg-white/20`}
+                  >
+                    {box.ignored ? "Undo ignore" : "Ignore, the box is fine"}
+                  </button>
+                </div>
+              )}
               {data.can_ticket && (box.state === "wrong" || box.fixed) && (
                 <button
                   onClick={() => setTarget(box.fixed ? { fix: box.fixed.id } : { box: box.id })}
@@ -100,6 +142,36 @@ export function AIOverlayPanel({ data, imageId, selectedId, visible, onToggle, o
             </div>
           )}
           {!box && data.current && data.boxes.length > 0 && <p className="text-slate-500">Click a box to see what the AI admin says about it.</p>}
+          {missed.length > 0 && (
+            <div>
+              <p className="font-semibold text-slate-100">It thinks these are missing</p>
+              <ul className="list-disc pl-4 mt-1 text-slate-300">
+                {missed.map((m, i) => (
+                  <li key={i}>
+                    {m.class_name}
+                    {m.where ? `: ${m.where}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {decide && data.current && (fixable.length > 0 || data.fixes.length > 0 || data.applied) && (
+            <div className="flex flex-wrap gap-1.5">
+              {fixable.length > 0 && (
+                <button onClick={() => act({ action: "fix_all" }, true)} disabled={busy || unsaved} className={`${button} bg-sky-500 text-white`}>
+                  {busy && <Loader2 className="inline w-3 h-3 animate-spin mr-1" />}
+                  Apply {fixable.length} fix{fixable.length === 1 ? "" : "es"}
+                </button>
+              )}
+              {(data.fixes.length > 0 || data.applied) && (
+                <button onClick={() => act({ action: "revert" }, true)} disabled={busy || unsaved} className={`${button} bg-white/10 hover:bg-white/20`}>
+                  Revert AI changes here
+                </button>
+              )}
+            </div>
+          )}
+          {decide && unsaved && <p className="text-amber-300">Save your changes first. Then you can apply or take back fixes.</p>}
+          {decide && <p className="text-slate-500">Verify or flag the image with the normal buttons at the top.</p>}
           {data.fixes.length > 0 && (
             <div>
               <p className="font-semibold text-slate-100">Fixed by AI Admin</p>
@@ -108,6 +180,15 @@ export function AIOverlayPanel({ data, imageId, selectedId, visible, onToggle, o
                   <li key={fix.id}>
                     {fix.kind === "delete" ? `Deleted a "${fix.from}" box.` : `Changed "${fix.from}" to "${fix.to}".`}
                     {fix.note ? ` ${fix.note}` : ""}
+                    {decide && (
+                      <button
+                        onClick={() => act({ action: "revert_fix", fix: fix.id }, true)}
+                        disabled={busy || unsaved}
+                        className="ml-1 text-sky-300 hover:underline disabled:opacity-50"
+                      >
+                        Take back
+                      </button>
+                    )}
                     {data.can_ticket && (
                       <button onClick={() => setTarget({ fix: fix.id })} className="ml-1 text-sky-300 hover:underline">
                         Raise a ticket
