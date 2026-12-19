@@ -81,6 +81,11 @@ export const useAnnotationStore = create((set, get) => ({
   totalImagesCount: 0, // Total images in batch (from API count)
   currentImageIndex: 0,
   currentImage: null,
+  // The fingerprint of the server's boxes that the boxes on screen started from. Sent with
+  // each save, so a save does not overwrite boxes that someone else changed since.
+  baseBoxesHash: null,
+  // Set when the server refused a save for that reason: { imageId, mine, server }.
+  saveConflict: null,
   filterParams: null, // Filter params from URL for filtered annotation navigation
 
   // Annotations for current image
@@ -307,6 +312,12 @@ export const useAnnotationStore = create((set, get) => ({
       return;
     }
 
+    // An open save conflict holds the user's boxes. Moving on would lose them, so stay.
+    const conflict = get().saveConflict;
+    if (conflict && conflict.imageId !== imageId) {
+      return;
+    }
+
     // If already loading, don't start another load (unless it's from navigation which uses isNavigating)
     if (isLoading) {
       console.log('Image load blocked: already loading');
@@ -342,6 +353,8 @@ export const useAnnotationStore = create((set, get) => ({
         currentImage: image,
         currentImageIndex: index >= 0 ? index : 0,
         annotations: annotations,
+        baseBoxesHash: image.boxes_hash || null,
+        saveConflict: null,
         classLabels: image.class_labels || get().classLabels,
         selectedAnnotationId: null,
         hasUnsavedChanges: false,
@@ -727,6 +740,38 @@ export const useAnnotationStore = create((set, get) => ({
     set({ saveError: null, saveRetryCount: 0 });
   },
 
+  // The answer to a refused save. choice: "mine" sends my boxes again over the server's,
+  // "theirs" takes the server's boxes, "both" puts both sets on the image so the user can
+  // delete the doubles and save.
+  resolveConflict: async (choice) => {
+    const { saveConflict, currentImage } = get();
+    if (!saveConflict || currentImage?.id !== saveConflict.imageId) {
+      set({ saveConflict: null });
+      return;
+    }
+    const server = saveConflict.server;
+    const theirs = server.annotations || [];
+    const stamp = Date.now();
+    if (choice === 'theirs') {
+      imagePrefetchCache.invalidate(server.id);
+      get().updateImageInListDirect(server);
+      set({ annotations: theirs, baseBoxesHash: server.boxes_hash, saveConflict: null,
+            selectedAnnotationId: null, hasUnsavedChanges: false });
+      return;
+    }
+    const mine = saveConflict.mine.map((ann, i) => ({ ...ann, id: `temp_${stamp}_${i}` }));
+    set({
+      annotations: choice === 'both' ? [...theirs, ...mine] : saveConflict.mine,
+      // The next save is made on top of the server's version, so it is accepted.
+      baseBoxesHash: server.boxes_hash,
+      saveConflict: null,
+      selectedAnnotationId: null,
+      hasUnsavedChanges: true,
+      imageModified: true,
+    });
+    if (choice === 'mine') await get().saveAnnotations(false);
+  },
+
   // Debounced autosave - batches rapid edits into single API call
   // Returns a promise that resolves when save completes (or is skipped)
   debouncedAutoSave: debouncedSaveManager.debounce(() => {
@@ -751,9 +796,10 @@ export const useAnnotationStore = create((set, get) => ({
   // includeTime: true = send time tracking (for manual save or navigation)
   //              false = skip time (for auto-save during editing)
   saveAnnotations: async (includeTime = true, retryAttempt = 0) => {
-    const { currentImage, annotations, isSaving, hasUnsavedChanges, imageModified, maxRetries } = get();
+    const { currentImage, annotations, isSaving, hasUnsavedChanges, imageModified, maxRetries, baseBoxesHash, saveConflict } = get();
 
-    if (!currentImage || isSaving) return;
+    // While a conflict is open, nothing is sent until the user picks a version.
+    if (!currentImage || isSaving || saveConflict) return;
 
     // Only save if there are unsaved changes OR if the image was modified at all (for time tracking)
     // If neither, we skip the API call.
@@ -792,12 +838,16 @@ export const useAnnotationStore = create((set, get) => ({
         requestData.time_spent_seconds = timeSpentSeconds;
       }
 
-      await imagesAPI.saveAnnotations(currentImage.id, requestData);
+      if (baseBoxesHash) requestData.base_boxes_hash = baseBoxesHash;
+
+      const response = await imagesAPI.saveAnnotations(currentImage.id, requestData);
 
       // Invalidate prefetch cache for this image since annotations changed
       imagePrefetchCache.invalidate(currentImage.id);
 
       set({
+        // The boxes on screen now match the server's.
+        baseBoxesHash: response.data?.boxes_hash || baseBoxesHash,
         hasUnsavedChanges: false,
         isSaving: false,
         imageModified: includeTime ? false : get().imageModified,
@@ -817,6 +867,16 @@ export const useAnnotationStore = create((set, get) => ({
         console.log(`Saved annotations with ${timeSpentSeconds.toFixed(1)}s time spent`);
       }
     } catch (error) {
+      // Someone else changed the boxes since this image was opened. Do not retry: keep both
+      // versions and let the user pick (see MergeConflictDialog).
+      if (error.response?.status === 409 && error.response.data?.server) {
+        set({
+          isSaving: false,
+          saveConflict: { imageId: currentImage.id, mine: annotations, server: error.response.data.server },
+        });
+        return;
+      }
+
       console.error('Failed to save annotations:', error);
 
       const errorMessage = error.response?.data?.detail || error.message || 'Failed to save annotations';

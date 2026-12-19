@@ -37,7 +37,7 @@ from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 
 from core import training
-from core.models import AIAdminState, TrainingRun
+from core.models import AIAdminState, Notification, TrainingRun
 
 MAX_RESTARTS = 3
 # Seconds between "please stop" and a forced kill.
@@ -338,6 +338,33 @@ class Command(BaseCommand):
         if error:
             run.error_message = error
         run.save(update_fields=['status', 'finished_at', 'pid', 'error_message', 'steps'])
+        self.tell_owner(run)
+
+    def tell_owner(self, run):
+        """A notification for the person who started the run, with its result.
+
+        Not for a stopped run: whoever stopped it knows. The number is the best epoch's, from
+        training. The validation step that follows can give a slightly different number.
+        """
+        if run.created_by_id is None or run.status not in ('succeeded', 'failed'):
+            return
+        name = f'"{run.job.name}" run {run.number}'
+        if run.status == 'succeeded':
+            if training.task_of_config(run.config) == 'classify':
+                label, key = 'top-1 accuracy', training.FITNESS_KEY_CLASSIFY
+            else:
+                label, key = 'mAP50-95', training.FITNESS_KEY
+            score = (run.best or {}).get(key)
+            result = f', {label} {score:.3f}' if isinstance(score, (int, float)) else ''
+            kind, text = 'training_done', f'Model ready: {name}{result}.'
+        else:
+            reason = (run.error_message or '').strip().splitlines()
+            kind, text = 'training_failed', f'Training failed: {name}.' + (f' {reason[0][:200]}' if reason else '')
+        try:
+            Notification.objects.create(user_id=run.created_by_id, kind=kind, text=text, training_run=run)
+        except DatabaseError:
+            # The table has no run column yet (the trainer started before the migration).
+            pass
 
     def signal_run(self, proc, sig):
         try:

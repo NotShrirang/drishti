@@ -62,7 +62,8 @@ export default function NotificationBell({ collapsed, isAdmin }) {
   const openOne = (item) => {
     if (!item.read) read({ ids: [item.id] });
     setOpen(false);
-    if (item.image && item.batch) navigate(`/annotate/${item.batch}/${item.image}`);
+    if (item.training_run) navigate(`/training/runs/${item.training_run}`);
+    else if (item.image && item.batch) navigate(`/annotate/${item.batch}/${item.image}`);
   };
 
   return (

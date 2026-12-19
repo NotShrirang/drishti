@@ -7,6 +7,7 @@ import { imagesAPI, batchesAPI } from "../services/api";
 import { getLastImage, setLastImage } from "../utils/lastImage";
 import { imagePrefetchCache } from "../services/imagePrefetchCache";
 import { AIOverlayPanel, AIOverlayTags } from "../components/aiadmin/AIOverlay";
+import MergeConflictDialog from "../components/MergeConflictDialog";
 import { useAIOverlay } from "../components/aiadmin/useAIOverlay";
 import {
   ArrowLeft,
@@ -80,6 +81,8 @@ export default function Annotate() {
     redo,
     canUndo,
     canRedo,
+    saveConflict,
+    resolveConflict,
   } = useAnnotationStore();
 
   const [showLabelPicker, setShowLabelPicker] = useState(false);
@@ -235,6 +238,8 @@ export default function Annotate() {
       const store = useAnnotationStore.getState();
       store.cancelPendingSave();
       await store.flushPendingSave();
+      // The save hit a merge conflict: the user picks a version first.
+      if (useAnnotationStore.getState().saveConflict) return;
 
       const response = await imagesAPI.verify(currentImageId);
 
@@ -401,6 +406,7 @@ export default function Annotate() {
       const store = useAnnotationStore.getState();
       store.cancelPendingSave();
       await store.flushPendingSave();
+      if (useAnnotationStore.getState().saveConflict) return;
 
       const response = await imagesAPI.verify(currentImage.id);
       // Use the verify response directly — no extra fetch needed
@@ -424,6 +430,7 @@ export default function Annotate() {
       const store = useAnnotationStore.getState();
       store.cancelPendingSave();
       await store.flushPendingSave();
+      if (useAnnotationStore.getState().saveConflict) return;
       const response = await imagesAPI.skip(currentImage.id);
       useAnnotationStore.setState({ hasUnsavedChanges: false, imageModified: false });
       if (searchParams.get("status") === "skipped") {
@@ -1463,6 +1470,10 @@ export default function Annotate() {
             </button>
           </div>
         </div>
+      )}
+
+      {saveConflict && saveConflict.imageId === currentImage?.id && (
+        <MergeConflictDialog conflict={saveConflict} onResolve={resolveConflict} />
       )}
 
       {/* Flag Modal */}

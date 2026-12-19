@@ -45,6 +45,7 @@ from .classification import (
 )
 from .r2_import import run_r2_import
 from . import add_data, uploads
+from .box_hash import hash_of_image, hash_of_request
 import time
 import json
 import logging
@@ -3214,7 +3215,25 @@ class ImageViewSet(viewsets.ModelViewSet):
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
             data = serializer.validated_data
-            
+
+            # Save check. A client that sends the fingerprint of the boxes it started from
+            # gets a 409 when someone else (a person or the AI admin) changed them since.
+            # The answer carries the server's image, so the client can show both versions.
+            # A save that brings the same boxes as the server is never a conflict. Old
+            # clients send no fingerprint and are not checked.
+            base_hash = request.data.get('base_boxes_hash')
+            if base_hash:
+                current_hash = hash_of_image(image)
+                if base_hash != current_hash and hash_of_request(data['annotations']) != current_hash:
+                    fresh = Image.objects.select_related(
+                        'batch', 'assigned_to', 'annotated_by', 'verified_by', 'flagged_by', 'rectified_by'
+                    ).prefetch_related('annotations__class_label', 'batch__class_labels').get(pk=pk)
+                    return Response({
+                        'error': 'conflict',
+                        'detail': 'The boxes of this image were changed by someone else after you opened it.',
+                        'server': ImageDetailSerializer(fresh).data,
+                    }, status=status.HTTP_409_CONFLICT)
+
             # Get time spent from request (frontend tracks this)
             time_spent_seconds = float(request.data.get('time_spent_seconds', 0))
             

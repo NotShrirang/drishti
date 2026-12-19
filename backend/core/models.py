@@ -890,11 +890,14 @@ class AITicket(models.Model):
 class Notification(models.Model):
     """A short message for one user, shown under the bell at the top of the app."""
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
-    # 'ai_fix', 'ticket_raised', 'ticket_resolved'.
+    # 'ai_fix', 'ticket_raised', 'ticket_resolved', 'training_done', 'training_failed'.
     kind = models.CharField(max_length=20)
     text = models.TextField()
     image = models.ForeignKey(Image, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     batch = models.ForeignKey(Batch, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    # Set for the training kinds: a click opens the run page.
+    training_run = models.ForeignKey('TrainingRun', on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='+')
     read_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 

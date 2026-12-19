@@ -604,6 +604,7 @@ def notifications(request):
     return Response({
         'unread': mine.filter(read_at__isnull=True).count(),
         'results': [{'id': n.id, 'kind': n.kind, 'text': n.text, 'image': n.image_id, 'batch': n.batch_id,
+                     'training_run': n.training_run_id,
                      'read': n.read_at is not None, 'created_at': n.created_at} for n in mine[:30]],
     })
 

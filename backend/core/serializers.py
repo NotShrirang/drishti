@@ -201,8 +201,17 @@ class ImageDetailSerializer(serializers.ModelSerializer):
                   'rectified_by', 'rectified_by_name', 'flag_reason',
                   'batch', 'batch_name', 'annotations', 'class_labels',
                   'task_type', 'class_label', 'class_id',
-                  'annotated_at', 'verified_at', 'flagged_at', 'rectified_at', 'created_at', 'image_url']
-    
+                  'annotated_at', 'verified_at', 'flagged_at', 'rectified_at', 'created_at', 'image_url',
+                  'boxes_hash']
+
+    # A fingerprint of the boxes. Send it back as "base_boxes_hash" with a save, so a
+    # save does not overwrite boxes that someone else changed since (see core/box_hash.py).
+    boxes_hash = serializers.SerializerMethodField()
+
+    def get_boxes_hash(self, obj):
+        from core.box_hash import hash_of_image
+        return hash_of_image(obj)
+
     def get_ai_review(self, obj):
         # Only images that the AI admin left as they are now. This costs one query, and only
         # for those images: a person's name on the image means there is nothing to look up.
