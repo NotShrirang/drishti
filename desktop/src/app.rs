@@ -174,6 +174,67 @@ pub struct AnnotateState {
     pub autosave_at: Option<f64>,
     /// Flag dialog (admins): the reason being typed.
     pub flag_dialog: Option<String>,
+    /// The user wants to see the AI admin's colours on the boxes.
+    pub ai_visible: bool,
+    /// The boxes changed since the image was opened. The AI admin's colours no longer fit.
+    pub ai_edited: bool,
+    /// The open image has a merge conflict: both versions, until the user picks one.
+    pub conflict: Option<ConflictView>,
+    /// "I think the AI is wrong" dialog.
+    pub ticket_dialog: Option<TicketDialog>,
+}
+
+/// Merge conflict on the open image. The boxes on the canvas are one of the two versions.
+pub struct ConflictView {
+    pub mine: Vec<Annotation>,
+    pub theirs: Vec<Annotation>,
+    pub show_mine: bool,
+    /// Who changed the boxes on the server, when the server says.
+    pub who: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ConflictChoice {
+    Mine,
+    Theirs,
+    Both,
+}
+
+/// A ticket against the AI admin, being written.
+pub struct TicketDialog {
+    pub box_id: Option<i64>,
+    pub fix_id: Option<i64>,
+    /// What the ticket is about, like "Box 3: bus (should be person)".
+    pub what: String,
+    pub reason: String,
+}
+
+/// Disk use per batch: (batch, bytes, images saved), and the size of the whole cache.
+pub type DiskUse = (Vec<(i64, u64, usize)>, u64);
+
+/// The Settings window.
+#[derive(Default)]
+pub struct SettingsState {
+    /// None while measuring.
+    pub disk: Option<DiskUse>,
+    /// The batch whose "Remove" the user clicked, waiting for "Yes".
+    pub confirm_remove: Option<i64>,
+}
+
+pub const AI_GOOD: Color32 = Color32::from_rgb(0x22, 0xc5, 0x5e);
+pub const AI_WRONG: Color32 = Color32::from_rgb(0xef, 0x44, 0x44);
+pub const AI_UNSURE: Color32 = Color32::from_rgb(0xfa, 0xcc, 0x15);
+pub const AI_NONE: Color32 = Color32::from_rgb(0x94, 0xa3, 0xb8);
+
+/// Colour of a box for the AI admin's result: green good, red wrong, yellow not sure,
+/// grey for a box without a result.
+pub fn ai_color(state: Option<&str>) -> Color32 {
+    match state {
+        Some("good") => AI_GOOD,
+        Some("wrong") => AI_WRONG,
+        Some("unsure") => AI_UNSURE,
+        _ => AI_NONE,
+    }
 }
 
 impl Default for AnnotateState {
@@ -208,6 +269,10 @@ impl Default for AnnotateState {
             last_activity: None,
             autosave_at: None,
             flag_dialog: None,
+            ai_visible: true,
+            ai_edited: false,
+            conflict: None,
+            ticket_dialog: None,
         }
     }
 }
@@ -237,6 +302,12 @@ pub struct App {
     pub keys: KeyMap,
     /// The "Keyboard shortcuts" window, when it is open.
     pub keys_dialog: Option<KeysDialog>,
+    /// The last notifications from the server. None on an old server, or before the first answer.
+    pub notifications: Option<NotificationList>,
+    /// The notification list is open.
+    pub notif_open: bool,
+    /// The Settings window, when it is open.
+    pub settings: Option<SettingsState>,
 }
 
 /// State of the "Keyboard shortcuts" window.
@@ -328,6 +399,9 @@ impl App {
             downtime: DowntimeState::default(),
             keys: KeyMap::default(),
             keys_dialog: None,
+            notifications: None,
+            notif_open: false,
+            settings: None,
         };
         app.logo = load_logo(&cc.egui_ctx);
         // Saved session: go straight in, like the webapp does with localStorage.
@@ -363,6 +437,9 @@ impl App {
         // The next user gets their own keys at login.
         self.keys = KeyMap::default();
         self.keys_dialog = None;
+        self.notifications = None;
+        self.notif_open = false;
+        self.settings = None;
         self.login.password.clear();
         self.login.error = None;
         self.screen = Screen::Login;
@@ -663,24 +740,59 @@ impl App {
                 }
                 Msg::Page { batch_id, query, page, around, result, from_cache, cached } => self.on_page(ctx, batch_id, query, page, around, result, from_cache, cached),
                 Msg::Image { image_id, detail, pixels, error, prefetch } => self.on_image(ctx, image_id, detail, pixels, error, prefetch),
-                Msg::Download { batch_id, done, total, failed, finished, error } => {
-                    if let Some(e) = &error {
-                        self.toast(ctx, format!("Download stopped: {e}"), true);
-                    } else if finished {
-                        self.toast(ctx, format!("Download finished: {} images ready offline", done - failed), false);
+                Msg::Download { batch_id, done, total, failed, finished, error, auto } => {
+                    // A download the app started by itself ends quietly.
+                    if !auto {
+                        if let Some(e) = &error {
+                            self.toast(ctx, format!("Download stopped: {e}"), true);
+                        } else if finished {
+                            self.toast(ctx, format!("Download finished: {} images ready offline", done - failed), false);
+                        }
                     }
                     self.work.downloads.insert(batch_id, (done, total, failed, finished, error));
-                    if finished {
+                    if finished && self.screen == Screen::Work {
                         if let Some(b) = &self.backend {
                             self.work.cache_size = b.store.cache_size();
                         }
                         self.refresh_work();
+                    } else if finished {
+                        // The "Offline copy" numbers are counted again when My Work opens.
+                        self.work.offline_counts.insert(batch_id, done.saturating_sub(failed));
+                    }
+                }
+                Msg::Conflict { image_id } => self.on_conflict(ctx, image_id),
+                Msg::TicketSent { image_id, ticket } => {
+                    if self.ann.image_id == Some(image_id) {
+                        if let Some(ai) = self.ann.detail.as_mut().and_then(|d| d.ai.as_mut()) {
+                            ai.tickets.push(ticket.clone());
+                        }
+                    }
+                    if let Some(ai) = self.ann.mem.get_mut(&image_id).and_then(|p| p.detail.ai.as_mut()) {
+                        ai.tickets.push(ticket);
+                    }
+                }
+                Msg::Notifications(list) => self.notifications = Some(list),
+                Msg::DiskUse(list, total) => {
+                    self.work.cache_size = total;
+                    if let Some(s) = self.settings.as_mut() {
+                        s.disk = Some((list, total));
                     }
                 }
                 Msg::Dropped(image_id) => {
                     self.ann.inflight.remove(&image_id);
                 }
                 Msg::Synced { image_id, detail } => {
+                    // The next save of this image builds on what the server has now.
+                    if let Some(h) = detail.as_ref().and_then(|d| d.boxes_hash.clone()) {
+                        if self.ann.image_id == Some(image_id) {
+                            if let Some(cur) = self.ann.detail.as_mut() {
+                                cur.boxes_hash = Some(h.clone());
+                            }
+                        }
+                        if let Some(p) = self.ann.mem.get_mut(&image_id) {
+                            p.detail.boxes_hash = Some(h);
+                        }
+                    }
                     // Update the list row with the server's view, unless the user has newer local edits.
                     let pending = self.backend.as_ref().map(|b| b.outbox.lock().unwrap().has_pending(image_id)).unwrap_or(false);
                     if let (Some(d), false) = (detail, pending) {
@@ -1043,6 +1155,8 @@ impl App {
         self.save_current(true);
         self.ann.index = index;
         self.ann.image_id = Some(id);
+        self.ann.conflict = None;
+        self.ann.ticket_dialog = None;
         self.ann.error = None;
         self.ann.popup = None;
         self.ann.pending_box = None;
@@ -1138,6 +1252,9 @@ impl App {
         self.ann.canvas.reset_view();
         self.ann.active_secs = 0.0;
         self.ann.last_activity = Some(Instant::now());
+        self.ann.ai_edited = false;
+        self.ann.ticket_dialog = None;
+        self.ann.conflict = None;
 
         if !d.class_labels.is_empty() {
             if let Some(l) = self.list.as_mut() {
@@ -1160,6 +1277,15 @@ impl App {
             self.update_row(d.id, |r| r.status = "being_annotated".into());
         }
         self.ann.detail = Some(d);
+        // A save of this image waits for the user's choice in a merge conflict.
+        self.load_conflict();
+        // An annotator works through the batch: save all of it on this PC in the
+        // background, so work goes on when the server goes away.
+        if !self.is_admin() && self.is_online() && self.list.as_ref().map(|l| l.custom.is_none()).unwrap_or(false) {
+            if let Some(b) = &self.backend {
+                worker::start_download(b, self.batch_id(), true);
+            }
+        }
     }
 
     fn update_row(&mut self, id: i64, f: impl FnOnce(&mut ImageListItem)) {
@@ -1196,6 +1322,7 @@ impl App {
     pub fn mark_changed(&mut self, ctx: &egui::Context) {
         self.ann.dirty = true;
         self.ann.modified_since_open = true;
+        self.ann.ai_edited = true;
         self.track_activity();
         if self.cfg.auto_save {
             self.ann.autosave_at = Some(Self::now(ctx) + AUTOSAVE_DELAY);
@@ -1407,15 +1534,16 @@ impl App {
             return false;
         }
         let Some(b) = self.backend.clone() else { return false };
-        let boxes: Vec<SaveBox> = self
-            .ann
-            .boxes
-            .iter()
-            .map(|a| SaveBox { class_label_id: a.class_label, x_center: a.x_center, y_center: a.y_center, width: a.width, height: a.height })
-            .collect();
+        // A merge conflict waits for the user's choice. Nothing is saved over it.
+        if self.ann.conflict.is_some() {
+            return false;
+        }
+        let boxes = self.save_boxes();
         let time = if send_time { self.ann.active_secs } else { 0.0 };
+        // The fingerprint of the server's boxes these edits started from (the save check).
+        let base = self.ann.detail.as_ref().and_then(|d| d.boxes_hash.clone());
         // The backend only accepts "annotated" or "being_annotated" here, and keeps "verified" as is.
-        b.outbox.lock().unwrap().push_save(id, self.batch_id(), boxes, "annotated".into(), time);
+        b.outbox.lock().unwrap().push_save(id, self.batch_id(), boxes, "annotated".into(), time, base);
         b.kick_sync();
         if send_time {
             self.ann.active_secs = 0.0;
@@ -1449,6 +1577,10 @@ impl App {
     /// so an annotator can confirm that the model's boxes are correct.
     pub fn manual_save(&mut self, ctx: &egui::Context) {
         if self.ann.detail.is_none() || self.ann.loading {
+            return;
+        }
+        if self.ann.conflict.is_some() {
+            self.status(ctx, "Pick which boxes to keep first (Merge conflict above the image)");
             return;
         }
         self.ann.dirty = true;
@@ -1518,6 +1650,8 @@ impl App {
         self.ann.image_id = None;
         self.ann.detail = None;
         self.ann.flag_dialog = None;
+        self.ann.conflict = None;
+        self.ann.ticket_dialog = None;
         self.screen = Screen::Images;
         if let Some(l) = self.list.as_mut() {
             if l.custom.take().is_some() {
@@ -1575,6 +1709,264 @@ impl App {
             }
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Merge conflict: a save was refused because someone else changed the boxes
+    // -----------------------------------------------------------------------
+
+    pub fn conflict_count(&self) -> usize {
+        self.backend.as_ref().map(|b| b.outbox.lock().unwrap().conflicts.len()).unwrap_or(0)
+    }
+
+    fn on_conflict(&mut self, ctx: &egui::Context, image_id: i64) {
+        if self.ann.image_id != Some(image_id) || self.screen != Screen::Annotate {
+            self.toast(ctx, "Someone else changed the boxes of an image you edited. It is marked in the image list. Open it to pick which boxes to keep.", true);
+            return;
+        }
+        let Some(b) = self.backend.clone() else { return };
+        // The user went on drawing while the save was on its way. Those boxes are "mine".
+        if self.ann.dirty {
+            b.outbox.lock().unwrap().update_conflict_mine(image_id, self.save_boxes());
+            self.ann.dirty = false;
+            self.ann.autosave_at = None;
+        }
+        // The open image now shows what the server has. The user's boxes are in the conflict.
+        let server = b.outbox.lock().unwrap().conflict_for(image_id).map(|c| c.server.clone());
+        if let (Some(s), Some(d)) = (server, self.ann.detail.as_mut()) {
+            d.annotations = s.annotations;
+            d.boxes_hash = s.boxes_hash;
+            d.annotated_by_name = s.annotated_by_name;
+        }
+        self.load_conflict();
+        self.toast(ctx, "Someone else changed the boxes of this image after you opened it. Pick which boxes to keep.", true);
+    }
+
+    /// The boxes on the canvas, as a save sends them.
+    fn save_boxes(&self) -> Vec<SaveBox> {
+        self.ann
+            .boxes
+            .iter()
+            .map(|a| SaveBox { class_label_id: a.class_label, x_center: a.x_center, y_center: a.y_center, width: a.width, height: a.height })
+            .collect()
+    }
+
+    /// Show the merge conflict of the open image, if it has one.
+    fn load_conflict(&mut self) {
+        let (Some(id), Some(b)) = (self.ann.image_id, self.backend.clone()) else { return };
+        let ob = b.outbox.lock().unwrap();
+        let Some(c) = ob.conflict_for(id) else {
+            self.ann.conflict = None;
+            return;
+        };
+        let labels = if c.server.class_labels.is_empty() { self.classes().to_vec() } else { c.server.class_labels.clone() };
+        let mine = worker::annotations_from_save(c.mine_boxes(), &labels);
+        // The open image came from the server after the conflict, or is the server's copy
+        // saved with it. Either way it is the newest "theirs" this PC knows.
+        let theirs = match self.ann.detail.as_ref().filter(|d| d.id == id) {
+            Some(d) => d.annotations.clone(),
+            None => c.server.annotations.clone(),
+        };
+        let who = c.server.annotated_by_name.clone();
+        drop(ob);
+        self.ann.boxes = mine.clone();
+        self.ann.canvas.selected = None;
+        self.ann.conflict = Some(ConflictView { mine, theirs, show_mine: true, who });
+    }
+
+    /// Switch the canvas between my boxes and the server's boxes.
+    pub fn conflict_show(&mut self, mine: bool) {
+        let Some(c) = self.ann.conflict.as_mut() else { return };
+        c.show_mine = mine;
+        self.ann.boxes = if mine { c.mine.clone() } else { c.theirs.clone() };
+        self.ann.canvas.selected = None;
+    }
+
+    /// The user's answer to a merge conflict.
+    /// Mine: send my boxes again, over the server's. Theirs: take the server's boxes and
+    /// forget mine. Both: put both sets on the image, to delete the doubles and save.
+    pub fn resolve_conflict(&mut self, ctx: &egui::Context, choice: ConflictChoice) {
+        let (Some(id), Some(b)) = (self.ann.image_id, self.backend.clone()) else { return };
+        let Some(c) = b.outbox.lock().unwrap().take_conflict(id) else {
+            self.ann.conflict = None;
+            return;
+        };
+        let view = self.ann.conflict.take();
+        let labels = if c.server.class_labels.is_empty() { self.classes().to_vec() } else { c.server.class_labels.clone() };
+        let mine = view.as_ref().map(|v| v.mine.clone()).unwrap_or_else(|| worker::annotations_from_save(c.mine_boxes(), &labels));
+        let theirs = view.map(|v| v.theirs).unwrap_or_else(|| c.server.annotations.clone());
+        // The fingerprint of the newest server boxes this PC knows. A new save builds on them.
+        let hash = self.ann.detail.as_ref().and_then(|d| d.boxes_hash.clone()).or(c.server.boxes_hash.clone());
+        self.ann.canvas.selected = None;
+        match choice {
+            ConflictChoice::Theirs => {
+                b.outbox.lock().unwrap().drop_save(id);
+                self.ann.boxes = theirs.clone();
+                self.ann.undo.clear();
+                self.ann.redo.clear();
+                self.ann.dirty = false;
+                self.ann.modified_since_open = false;
+                let n = theirs.len() as i64;
+                if let Some(d) = self.ann.detail.as_mut() {
+                    d.annotations = theirs;
+                }
+                self.update_row(id, |r| r.annotation_count = n);
+                self.status(ctx, "Took the server's boxes");
+            }
+            ConflictChoice::Both => {
+                let mut both = theirs;
+                both.extend(mine);
+                self.push_undo();
+                self.ann.boxes = both;
+                self.mark_changed(ctx);
+                self.status(ctx, "Both versions are on the image. Delete the doubles, then save.");
+            }
+            ConflictChoice::Mine => {
+                {
+                    let mut ob = b.outbox.lock().unwrap();
+                    if ob.pending_save(id).is_some() {
+                        // A newer save made after the conflict already holds the latest edits.
+                        ob.rebase(id, hash.as_deref());
+                    } else if let OutboxKind::Save { boxes, status, time_spent, .. } = c.mine.kind {
+                        ob.push_save(id, c.mine.batch_id, boxes, status, time_spent, hash);
+                    }
+                }
+                b.kick_sync();
+                self.ann.boxes = mine.clone();
+                self.ann.ai_edited = true;
+                if let Some(d) = self.ann.detail.as_mut() {
+                    d.annotations = mine;
+                }
+                let online = self.is_online();
+                self.status(ctx, if online { "Your boxes are sent again" } else { "Your boxes are kept. They are sent when the server is back." });
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // AI admin
+    // -----------------------------------------------------------------------
+
+    /// The AI admin's colours are on the boxes: the user wants them, the AI checked exactly
+    /// these boxes, nothing was edited since, and there is no merge conflict.
+    pub fn ai_colours(&self) -> bool {
+        self.ann.ai_visible
+            && !self.ann.ai_edited
+            && self.ann.conflict.is_none()
+            && self.ann.detail.as_ref().and_then(|d| d.ai.as_ref()).map(|a| a.current && !a.boxes.is_empty()).unwrap_or(false)
+    }
+
+    /// Save "I think the AI is wrong" in the outbox. The sync thread sends it.
+    pub fn send_ticket(&mut self, ctx: &egui::Context, t: TicketDialog) {
+        let (Some(id), Some(b)) = (self.ann.image_id, self.backend.clone()) else { return };
+        let reason = t.reason.trim().to_string();
+        if reason.is_empty() {
+            return;
+        }
+        b.outbox.lock().unwrap().push_ticket(id, self.batch_id(), t.box_id, t.fix_id, reason);
+        b.kick_sync();
+        let online = self.is_online();
+        self.status(ctx, if online { "Ticket sent. A data admin will look at it." } else { "Ticket saved on this PC. It is sent when the server is back." });
+    }
+
+    // -----------------------------------------------------------------------
+    // Notifications
+    // -----------------------------------------------------------------------
+
+    pub fn unread(&self) -> i64 {
+        self.notifications.as_ref().map(|n| n.unread).unwrap_or(0)
+    }
+
+    pub fn mark_notifications_read(&mut self, id: Option<i64>) {
+        let Some(list) = self.notifications.as_mut() else { return };
+        let mut ids = vec![];
+        for n in list.results.iter_mut().filter(|n| !n.read && id.map(|i| i == n.id).unwrap_or(true)) {
+            n.read = true;
+            ids.push(n.id);
+        }
+        if ids.is_empty() {
+            return;
+        }
+        list.unread = (list.unread - ids.len() as i64).max(0);
+        if let Some(b) = &self.backend {
+            // An empty list marks all of them on the server.
+            b.mark_read(if id.is_some() { ids } else { vec![] });
+        }
+    }
+
+    /// A click on a notification: mark it read and open its image, if it is in this user's work.
+    pub fn open_notification(&mut self, ctx: &egui::Context, n: &Notification) {
+        self.mark_notifications_read(Some(n.id));
+        let (Some(image), Some(batch)) = (n.image, n.batch) else { return };
+        let mb = if self.is_admin() {
+            self.work.batches.as_ref().and_then(|l| l.iter().find(|b| b.id == batch)).map(|b| MyWorkBatch {
+                batch: b.clone(),
+                total: b.total_images,
+                completed: b.annotated_images,
+                pending: (b.total_images - b.annotated_images).max(0),
+            })
+        } else {
+            self.work.data.as_ref().and_then(|w| w.batches.iter().find(|b| b.batch.id == batch)).cloned()
+        };
+        let Some(mb) = mb else {
+            self.toast(ctx, "That image is not in your work list.", true);
+            return;
+        };
+        self.notif_open = false;
+        if self.screen == Screen::Annotate {
+            self.leave_annotate();
+        }
+        // The plain list, so the image is surely in it.
+        self.queries.remove(&batch);
+        if self.is_admin() {
+            self.open_admin_batch(&mb.batch);
+        } else {
+            self.open_batch(&mb);
+        }
+        if let Some(b) = &self.backend {
+            b.store.save_last_image(batch, image, 1);
+        }
+        if let Some(l) = self.list.as_mut() {
+            l.last_image = Some(image);
+            l.around = Some(image);
+            l.open_after_page = true;
+        }
+        self.request_page();
+    }
+
+    // -----------------------------------------------------------------------
+    // Settings
+    // -----------------------------------------------------------------------
+
+    /// The batches of this user, for Settings: (id, name).
+    pub fn my_batches(&self) -> Vec<(i64, String)> {
+        if self.is_admin() {
+            self.work.batches.as_ref().map(|l| l.iter().map(|b| (b.id, b.name.clone())).collect()).unwrap_or_default()
+        } else {
+            self.work.data.as_ref().map(|w| w.batches.iter().map(|b| (b.batch.id, b.batch.name.clone())).collect()).unwrap_or_default()
+        }
+    }
+
+    pub fn open_settings(&mut self) {
+        self.settings = Some(SettingsState::default());
+        let batches = self.my_batches().into_iter().map(|(id, _)| id).collect();
+        if let Some(b) = &self.backend {
+            b.submit(Job::DiskUse { batches }, true);
+        }
+    }
+
+    /// Delete the PC copy of one batch. Changes that are not on the server yet stay.
+    pub fn remove_batch_copy(&mut self, batch_id: i64) {
+        let batches = self.my_batches().into_iter().map(|(id, _)| id).collect();
+        if let Some(s) = self.settings.as_mut() {
+            s.disk = None;
+            s.confirm_remove = None;
+        }
+        self.work.offline_counts.insert(batch_id, 0);
+        self.work.downloads.remove(&batch_id);
+        if let Some(b) = &self.backend {
+            b.submit(Job::RemoveBatch { batch_id, batches }, true);
+        }
+    }
 }
 
 /// Set DRISHTI_DEBUG_FPS=1 to print frames per second to stderr. Useful on slow PCs.
@@ -1620,12 +2012,15 @@ impl eframe::App for App {
         // Before the screens, so the key the user gives to an action does nothing else.
         self.capture_key(ctx);
         self.ui_downtime(ctx);
+        self.ui_ribbon(ctx);
         match self.screen {
             Screen::Login => self.ui_login(ctx),
             Screen::Work => self.ui_work(ctx),
             Screen::Images => self.ui_images(ctx),
             Screen::Annotate => self.ui_annotate(ctx),
         }
+        self.ui_notifications(ctx);
+        self.ui_settings(ctx);
         self.ui_keys_dialog(ctx);
         self.ui_relogin(ctx);
         self.ui_update_popup(ctx);

@@ -94,6 +94,8 @@ pub struct CanvasInput<'a> {
     /// Block interaction while a modal popup is open.
     pub interactive: bool,
     pub color_of: &'a dyn Fn(&Annotation) -> Color32,
+    /// Extra words after the class name in the label, like "should be person" from the AI admin.
+    pub note_of: &'a dyn Fn(&Annotation) -> Option<String>,
 }
 
 impl Canvas {
@@ -458,10 +460,17 @@ impl Canvas {
                     painter.extend(Shape::dashed_line(&pts, Stroke::new(2.0, qc), 6.0, 4.0));
                 }
                 if inp.labels_visible {
-                    let galley = painter.layout_no_wrap(a.class_name.clone(), font.clone(), Color32::WHITE);
+                    let text = match (inp.note_of)(a) {
+                        Some(n) => format!("{}: {n}", a.class_name),
+                        None => a.class_name.clone(),
+                    };
+                    // Dark text on the light AI colours (yellow, green, grey), white on the rest.
+                    use crate::app::{AI_GOOD, AI_NONE, AI_UNSURE};
+                    let fg = if [AI_GOOD, AI_UNSURE, AI_NONE].contains(&color) { Color32::BLACK } else { Color32::WHITE };
+                    let galley = painter.layout_no_wrap(text, font.clone(), fg);
                     let bg = Rect::from_min_size(Pos2::new(r.min.x, r.min.y - 20.0), Vec2::new(galley.size().x + 6.0, 20.0));
                     painter.rect_filled(bg, 0.0, color);
-                    painter.galley(Pos2::new(bg.min.x + 3.0, bg.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+                    painter.galley(Pos2::new(bg.min.x + 3.0, bg.center().y - galley.size().y / 2.0), galley, fg);
                 }
                 if issue {
                     // "⚠ blurry" tag under the box, in the QA colour.

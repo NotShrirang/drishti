@@ -23,6 +23,8 @@ pub enum Action {
     ClearClass,
     VerifyNext,
     SkipNext,
+    /// Show or hide the AI admin's colours on the boxes.
+    ToggleAi,
     /// Pick the class at this place in the class list. 0 is the first class.
     Class(u8),
 }
@@ -38,7 +40,7 @@ enum Scope {
 impl Action {
     pub fn all() -> Vec<Action> {
         use Action::*;
-        let mut v = vec![Next, Prev, ResetZoom, Save, Delete, Undo, Redo, ToggleBoxes, ShowBoxes, Deselect, ClearClass, VerifyNext, SkipNext];
+        let mut v = vec![Next, Prev, ResetZoom, Save, Delete, Undo, Redo, ToggleBoxes, ShowBoxes, Deselect, ClearClass, VerifyNext, SkipNext, ToggleAi];
         v.extend((0..9).map(Class));
         v
     }
@@ -60,6 +62,7 @@ impl Action {
             ClearClass => "clear_class".into(),
             VerifyNext => "verify_next".into(),
             SkipNext => "skip_next".into(),
+            ToggleAi => "toggle_ai".into(),
             Class(n) => format!("class_{}", n + 1),
         }
     }
@@ -81,6 +84,7 @@ impl Action {
             ClearClass => "Clear the class of the image".into(),
             VerifyNext => "Verify & Next".into(),
             SkipNext => "Skip & Next".into(),
+            ToggleAi => "Show or hide the AI admin's colours".into(),
             Class(n) => format!("Class {}", n + 1),
         }
     }
@@ -89,7 +93,7 @@ impl Action {
         use Action::*;
         match self {
             Next | Prev | ResetZoom | VerifyNext | SkipNext | Class(_) => Scope::Both,
-            Save | Delete | Undo | Redo | ToggleBoxes | ShowBoxes | Deselect => Scope::Boxes,
+            Save | Delete | Undo | Redo | ToggleBoxes | ShowBoxes | Deselect | ToggleAi => Scope::Boxes,
             ClearClass => Scope::Classify,
         }
     }
@@ -117,6 +121,7 @@ impl Action {
             ClearClass => vec![plain(Key::Num0), plain(Key::Delete), plain(Key::Backspace)],
             VerifyNext => vec![ctrl(Key::E)],
             SkipNext => vec![ctrl(Key::K)],
+            ToggleAi => vec![ctrl(Key::I)],
             Class(n) => {
                 let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
                 digits.get(n as usize).map(|k| vec![plain(*k)]).unwrap_or_default()

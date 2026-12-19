@@ -4,6 +4,7 @@ pub mod class_popup;
 pub mod images;
 pub mod keys;
 pub mod login;
+pub mod notice;
 pub mod review;
 pub mod work;
 
@@ -147,21 +148,13 @@ pub fn fmt_wait(secs: f64) -> String {
 }
 
 impl App {
-    /// "● Online" / "● Offline", plus how many changes wait to be sent.
+    /// "● Online", plus how many changes wait to be sent. Offline, the ribbon at the top
+    /// says it instead.
     pub fn connection_badge(&self, ui: &mut egui::Ui) {
         let (pending, failed) = self.outbox_counts();
-        let online = self.is_online();
-        let (c, t) = if online { (EMERALD, "⏺ Online") } else { (RED, "⏺ Offline") };
-        let next = self.backend.as_ref().and_then(|b| b.next_check_in());
-        ui.label(RichText::new(t).color(c).strong()).on_hover_text(if online {
-            "Connected to the server".to_string()
-        } else {
-            let when = match next {
-                Some(s) => format!("Next check for the server in {}.", fmt_wait(s as f64)),
-                None => "Checking for the server now.".to_string(),
-            };
-            format!("Server not reachable. You can keep working. Changes are saved on this PC and sent later.\n{when} Refresh on My Work checks right away.")
-        });
+        if self.is_online() {
+            ui.label(RichText::new("⏺ Online").color(EMERALD).strong()).on_hover_text("Connected to the server");
+        }
         if pending > 0 {
             ui.label(RichText::new(format!("⟳ {pending} to sync")).color(AMBER))
                 .on_hover_text("Changes saved on this PC that are not on the server yet");

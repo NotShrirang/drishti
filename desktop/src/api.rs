@@ -20,6 +20,9 @@ pub enum ApiError {
     Http(u16, String),
     /// Response could not be parsed.
     Parse(String),
+    /// 409 on a save: someone else changed the boxes after this PC loaded them. Holds the
+    /// server's image as it is now.
+    Conflict(Box<ImageDetail>),
 }
 
 impl ApiError {
@@ -42,6 +45,7 @@ impl std::fmt::Display for ApiError {
             ApiError::Unauthorized(m) => write!(f, "Session expired, please log in again ({m})"),
             ApiError::Http(c, m) => write!(f, "Server error {c}: {m}"),
             ApiError::Parse(m) => write!(f, "Bad response from server: {m}"),
+            ApiError::Conflict(_) => write!(f, "Someone else changed the boxes of this image"),
         }
     }
 }
@@ -109,6 +113,14 @@ impl Api {
         match e {
             ureq::Error::Status(code, resp) => {
                 let body = resp.into_string().unwrap_or_default();
+                if code == 409 {
+                    // The save check: {"error": "conflict", "server": <image detail>}.
+                    if let Ok(v) = serde_json::from_str::<Value>(&body) {
+                        if let Some(Ok(d)) = v.get("server").map(|s| serde_json::from_value::<ImageDetail>(s.clone())) {
+                            return ApiError::Conflict(Box::new(d));
+                        }
+                    }
+                }
                 let msg = extract_error_message(&body);
                 if code == 401 {
                     ApiError::Unauthorized(msg)
@@ -221,6 +233,7 @@ impl Api {
         boxes: &[SaveBox],
         status: &str,
         time_spent_seconds: f64,
+        base_hash: Option<&str>,
     ) -> ApiResult<ImageDetail> {
         let mut body = json!({
             "image_id": image_id,
@@ -230,7 +243,41 @@ impl Api {
         if time_spent_seconds > 0.0 {
             body["time_spent_seconds"] = json!(time_spent_seconds);
         }
+        // The save check. The server answers 409 when its boxes are no longer the ones this
+        // save started from. An old server ignores the field.
+        if let Some(h) = base_hash.filter(|h| !h.is_empty()) {
+            body["base_boxes_hash"] = json!(h);
+        }
         self.post_json(&format!("/images/{image_id}/save_annotations/"), body)
+    }
+
+    // ---------- AI admin and notifications ----------
+
+    /// What the AI admin thinks of the boxes of one image.
+    pub fn ai_overlay(&self, image_id: i64) -> ApiResult<AiOverlay> {
+        self.get_json("/ai-admin/overlay/", &[("image", image_id.to_string())])
+    }
+
+    /// "I think the AI is wrong": a ticket about one box, or one fix, of an image.
+    pub fn ai_ticket(&self, image_id: i64, box_id: Option<i64>, fix_id: Option<i64>, reason: &str) -> ApiResult<Value> {
+        let mut body = json!({ "image": image_id, "reason": reason });
+        if let Some(b) = box_id {
+            body["box"] = json!(b);
+        }
+        if let Some(f) = fix_id {
+            body["fix"] = json!(f);
+        }
+        self.post_json("/ai-admin/tickets/", body)
+    }
+
+    pub fn notifications(&self) -> ApiResult<NotificationList> {
+        self.get_json("/notifications/", &[])
+    }
+
+    /// Mark notifications as read. Empty `ids` marks all of them.
+    pub fn mark_read(&self, ids: &[i64]) -> ApiResult<NotificationList> {
+        let body = if ids.is_empty() { json!({ "all": true }) } else { json!({ "ids": ids }) };
+        self.post_json("/notifications/", body)
     }
 
     /// Classification batches: set the one class of an image. `None` clears it.

@@ -12,6 +12,8 @@
 //!       keys.json                   (keyboard shortcuts this user changed)
 //!       outbox.json                 (unsynced changes)
 //!       failed.json                 (changes the server rejected)
+//!       conflicts.json              (saves refused because someone else changed the boxes)
+//!       downloads.json              (batches being saved on this PC, to go on after a restart)
 
 use std::fs;
 use std::io::Write;
@@ -314,6 +316,81 @@ impl Store {
             .unwrap_or(0)
     }
 
+    // ----- batches that are downloaded by themselves -----
+    /// Batches the app is saving on this PC, so the download goes on after a restart.
+    pub fn auto_downloads(&self) -> Vec<i64> {
+        read_json(&self.root.join("downloads.json")).unwrap_or_default()
+    }
+    pub fn set_auto_download(&self, batch: i64, on: bool) {
+        let mut list = self.auto_downloads();
+        let had = list.contains(&batch);
+        if on && !had {
+            list.push(batch);
+        } else if !on && had {
+            list.retain(|b| *b != batch);
+        } else {
+            return;
+        }
+        write_json(&self.root.join("downloads.json"), &list);
+    }
+
+    /// Image ids of a batch, from the saved list pages. Empty if the list was never saved.
+    pub fn batch_image_ids(&self, batch: i64) -> Vec<i64> {
+        let Some(first) = self.load_page(batch, "all", 1) else { return vec![] };
+        let pages = ((first.total_count + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
+        let mut ids: Vec<i64> = first.results.iter().map(|i| i.id).collect();
+        for p in 2..=pages {
+            if let Some(pg) = self.load_page(batch, "all", p) {
+                ids.extend(pg.results.iter().map(|i| i.id));
+            }
+        }
+        ids
+    }
+
+    /// Disk space a batch uses on this PC: (bytes, images saved).
+    pub fn batch_disk_use(&self, batch: i64) -> (u64, usize) {
+        let mut bytes = 0;
+        let mut images = 0;
+        for id in self.batch_image_ids(batch) {
+            let img = fs::metadata(self.image_file(id)).map(|m| m.len()).ok();
+            let json = fs::metadata(self.root.join("images").join(format!("{id}.json"))).map(|m| m.len()).unwrap_or(0);
+            if let Some(n) = img {
+                images += 1;
+                bytes += n;
+            }
+            bytes += json;
+        }
+        if let Ok(rd) = fs::read_dir(self.root.join("pages")) {
+            let prefix = format!("b{batch}_");
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with(&prefix) {
+                    bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
+                }
+            }
+        }
+        (bytes, images)
+    }
+
+    /// Delete what is saved of a batch. Images in `keep` (changes not on the server yet) stay.
+    pub fn remove_batch(&self, batch: i64, keep: &std::collections::HashSet<i64>) {
+        for id in self.batch_image_ids(batch) {
+            if keep.contains(&id) {
+                continue;
+            }
+            let _ = fs::remove_file(self.image_file(id));
+            let _ = fs::remove_file(self.root.join("images").join(format!("{id}.json")));
+        }
+        if let Ok(rd) = fs::read_dir(self.root.join("pages")) {
+            let prefix = format!("b{batch}_");
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with(&prefix) {
+                    let _ = fs::remove_file(e.path());
+                }
+            }
+        }
+        self.set_auto_download(batch, false);
+    }
+
     pub fn outbox_path(&self) -> PathBuf {
         self.root.join("outbox.json")
     }
@@ -328,7 +405,15 @@ impl Store {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum OutboxKind {
-    Save { boxes: Vec<SaveBox>, status: String, time_spent: f64 },
+    /// `base_hash`: the fingerprint of the server's boxes these edits started from. None for
+    /// saves made by older versions, and on an old server: then the server does not check.
+    Save {
+        boxes: Vec<SaveBox>,
+        status: String,
+        time_spent: f64,
+        #[serde(default)]
+        base_hash: Option<String>,
+    },
     SetStatus { status: String },
     Rectify,
     /// Admin review. Saved like the rest, so review also works offline.
@@ -340,6 +425,8 @@ pub enum OutboxKind {
     Unskip,
     /// Classification batches: the class of the image (class_id). None clears it.
     Classify { class_id: Option<i64>, time_spent: f64 },
+    /// "I think the AI is wrong": a ticket about one box or one fix of the AI admin.
+    Ticket { box_id: Option<i64>, fix_id: Option<i64>, reason: String },
 }
 
 impl OutboxKind {
@@ -359,6 +446,7 @@ impl OutboxKind {
             OutboxKind::Unskip => "Unskip".into(),
             OutboxKind::Classify { class_id: Some(c), .. } => format!("Set class {c}"),
             OutboxKind::Classify { class_id: None, .. } => "Clear class".into(),
+            OutboxKind::Ticket { reason, .. } => format!("Ticket: {reason}"),
         }
     }
 }
@@ -381,11 +469,33 @@ pub struct FailedItem {
     pub at: u64,
 }
 
+/// A save the server refused because someone else changed the boxes meanwhile. Both
+/// versions are kept until the user picks one (Merge Conflict on the annotate screen).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConflictItem {
+    /// The refused save. Always an `OutboxKind::Save`.
+    pub mine: OutboxItem,
+    /// The server's image when it refused the save.
+    pub server: ImageDetail,
+    pub at: u64,
+}
+
+impl ConflictItem {
+    pub fn mine_boxes(&self) -> &[SaveBox] {
+        match &self.mine.kind {
+            OutboxKind::Save { boxes, .. } => boxes,
+            _ => &[],
+        }
+    }
+}
+
 pub struct Outbox {
     pub items: Vec<OutboxItem>,
     pub failed: Vec<FailedItem>,
+    pub conflicts: Vec<ConflictItem>,
     path: PathBuf,
     failed_path: PathBuf,
+    conflicts_path: PathBuf,
     next_rev: u64,
 }
 
@@ -395,10 +505,12 @@ impl Outbox {
     pub fn open(store: &Store) -> SharedOutbox {
         let path = store.outbox_path();
         let failed_path = store.failed_path();
+        let conflicts_path = store.root.join("conflicts.json");
         let items: Vec<OutboxItem> = read_json(&path).unwrap_or_default();
         let failed: Vec<FailedItem> = read_json(&failed_path).unwrap_or_default();
-        let next_rev = items.iter().map(|i| i.rev).max().unwrap_or(0) + 1;
-        Arc::new(Mutex::new(Self { items, failed, path, failed_path, next_rev }))
+        let conflicts: Vec<ConflictItem> = read_json(&conflicts_path).unwrap_or_default();
+        let next_rev = items.iter().chain(conflicts.iter().map(|c| &c.mine)).map(|i| i.rev).max().unwrap_or(0) + 1;
+        Arc::new(Mutex::new(Self { items, failed, conflicts, path, failed_path, conflicts_path, next_rev }))
     }
 
     fn persist(&self) {
@@ -409,12 +521,18 @@ impl Outbox {
         write_json(&self.failed_path, &self.failed);
     }
 
+    fn persist_conflicts(&self) {
+        write_json(&self.conflicts_path, &self.conflicts);
+    }
+
     fn bump(&mut self) -> u64 {
         self.next_rev += 1;
         self.next_rev
     }
 
-    pub fn push_save(&mut self, image_id: i64, batch_id: i64, boxes: Vec<SaveBox>, status: String, time_spent: f64) {
+    /// `base_hash`: the fingerprint of the server's boxes the edits started from. A save that
+    /// is still waiting keeps the fingerprint it started with: the newer edits build on it.
+    pub fn push_save(&mut self, image_id: i64, batch_id: i64, boxes: Vec<SaveBox>, status: String, time_spent: f64, base_hash: Option<String>) {
         let rev = self.bump();
         // A queued "being_annotated" status for this image is pointless once a save exists.
         self.items.retain(|i| {
@@ -425,22 +543,107 @@ impl Outbox {
             .iter_mut()
             .find(|i| i.image_id == image_id && matches!(i.kind, OutboxKind::Save { .. }))
         {
-            let prev_time = match &existing.kind {
-                OutboxKind::Save { time_spent, .. } => *time_spent,
-                _ => 0.0,
+            let (prev_time, prev_hash) = match &mut existing.kind {
+                OutboxKind::Save { time_spent, base_hash, .. } => (*time_spent, base_hash.take()),
+                _ => (0.0, None),
             };
-            existing.kind = OutboxKind::Save { boxes, status, time_spent: prev_time + time_spent };
+            existing.kind = OutboxKind::Save { boxes, status, time_spent: prev_time + time_spent, base_hash: prev_hash };
             existing.rev = rev;
         } else {
             self.items.push(OutboxItem {
                 image_id,
                 batch_id,
-                kind: OutboxKind::Save { boxes, status, time_spent },
+                kind: OutboxKind::Save { boxes, status, time_spent, base_hash },
                 created_at: now_secs(),
                 rev,
             });
         }
         self.persist();
+    }
+
+    /// After a save reached the server: a newer save of the same image that is still waiting
+    /// now builds on what the server has, so it gets the server's new fingerprint.
+    pub fn rebase(&mut self, image_id: i64, hash: Option<&str>) {
+        let Some(hash) = hash else { return };
+        let mut changed = false;
+        for i in self.items.iter_mut().filter(|i| i.image_id == image_id) {
+            if let OutboxKind::Save { base_hash, .. } = &mut i.kind {
+                if base_hash.as_deref() != Some(hash) {
+                    *base_hash = Some(hash.to_string());
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.persist();
+        }
+    }
+
+    /// The server refused a save because its boxes changed. The save leaves the queue and
+    /// waits, with the server's version, until the user picks one. Returns false when the
+    /// item changed while it was being sent: then the loop sends the newer one first.
+    pub fn conflict(&mut self, image_id: i64, rev: u64, server: ImageDetail) -> bool {
+        let Some(pos) = self.items.iter().position(|i| i.image_id == image_id && i.rev == rev) else { return false };
+        let mine = self.items.remove(pos);
+        self.conflicts.retain(|c| c.mine.image_id != image_id);
+        self.conflicts.push(ConflictItem { mine, server, at: now_secs() });
+        self.persist();
+        self.persist_conflicts();
+        true
+    }
+
+    pub fn conflict_for(&self, image_id: i64) -> Option<&ConflictItem> {
+        self.conflicts.iter().find(|c| c.mine.image_id == image_id)
+    }
+
+    /// The user went on editing while the conflict came in. Their newest boxes are "mine".
+    pub fn update_conflict_mine(&mut self, image_id: i64, new_boxes: Vec<SaveBox>) {
+        if let Some(c) = self.conflicts.iter_mut().find(|c| c.mine.image_id == image_id) {
+            if let OutboxKind::Save { boxes, .. } = &mut c.mine.kind {
+                *boxes = new_boxes;
+            }
+            self.persist_conflicts();
+        }
+    }
+
+    /// The user picked a version. Returns the conflict, so the caller can act on it.
+    pub fn take_conflict(&mut self, image_id: i64) -> Option<ConflictItem> {
+        let pos = self.conflicts.iter().position(|c| c.mine.image_id == image_id)?;
+        let c = self.conflicts.remove(pos);
+        self.persist_conflicts();
+        Some(c)
+    }
+
+    /// Forget a waiting save of an image (the user took the server's boxes instead).
+    pub fn drop_save(&mut self, image_id: i64) {
+        let before = self.items.len();
+        self.items.retain(|i| !(i.image_id == image_id && matches!(i.kind, OutboxKind::Save { .. })));
+        if self.items.len() != before {
+            self.persist();
+        }
+    }
+
+    /// "I think the AI is wrong". The same ticket twice is kept once.
+    pub fn push_ticket(&mut self, image_id: i64, batch_id: i64, box_id: Option<i64>, fix_id: Option<i64>, reason: String) {
+        let kind = OutboxKind::Ticket { box_id, fix_id, reason };
+        if self.items.iter().any(|i| i.image_id == image_id && i.kind == kind) {
+            return;
+        }
+        let rev = self.bump();
+        self.items.push(OutboxItem { image_id, batch_id, kind, created_at: now_secs(), rev });
+        self.persist();
+    }
+
+    /// Tickets of an image that are not sent yet: (box id, fix id, reason).
+    pub fn pending_tickets(&self, image_id: i64) -> Vec<(Option<i64>, Option<i64>, String)> {
+        self.items
+            .iter()
+            .filter(|i| i.image_id == image_id)
+            .filter_map(|i| match &i.kind {
+                OutboxKind::Ticket { box_id, fix_id, reason } => Some((*box_id, *fix_id, reason.clone())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Classification: the class of an image. A newer choice replaces an unsent one for the
@@ -560,10 +763,15 @@ impl Outbox {
 
     /// Latest unsynced save for an image, if any. Local edits always win over server data.
     pub fn pending_save(&self, image_id: i64) -> Option<(Vec<SaveBox>, String)> {
-        self.items.iter().find(|i| i.image_id == image_id).and_then(|i| match &i.kind {
+        self.items.iter().filter(|i| i.image_id == image_id).find_map(|i| match &i.kind {
             OutboxKind::Save { boxes, status, .. } => Some((boxes.clone(), status.clone())),
             _ => None,
         })
+    }
+
+    /// Images whose save waits for the user to solve a merge conflict.
+    pub fn conflict_ids(&self) -> std::collections::HashSet<i64> {
+        self.conflicts.iter().map(|c| c.mine.image_id).collect()
     }
 
     pub fn has_pending(&self, image_id: i64) -> bool {
@@ -576,5 +784,87 @@ impl Outbox {
 
     pub fn pending_count_for_batch(&self, batch_id: i64) -> usize {
         self.items.iter().filter(|i| i.batch_id == batch_id).count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outbox(name: &str) -> Outbox {
+        let dir = std::env::temp_dir().join(format!("drishti-test-{}-{name}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        Outbox {
+            items: vec![],
+            failed: vec![],
+            conflicts: vec![],
+            path: dir.join("outbox.json"),
+            failed_path: dir.join("failed.json"),
+            conflicts_path: dir.join("conflicts.json"),
+            next_rev: 1,
+        }
+    }
+
+    fn bx(x: f32) -> Vec<SaveBox> {
+        vec![SaveBox { class_label_id: 1, x_center: x, y_center: 0.5, width: 0.1, height: 0.1 }]
+    }
+
+    fn base(ob: &Outbox, image: i64) -> Option<String> {
+        ob.items.iter().find_map(|i| match &i.kind {
+            OutboxKind::Save { base_hash, .. } if i.image_id == image => base_hash.clone(),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_newer_save_keeps_the_first_base_hash() {
+        let mut ob = outbox("keep");
+        ob.push_save(7, 1, bx(0.2), "annotated".into(), 1.0, Some("aaa".into()));
+        ob.push_save(7, 1, bx(0.3), "annotated".into(), 2.0, Some("bbb".into()));
+        assert_eq!(ob.items.len(), 1);
+        assert_eq!(base(&ob, 7).as_deref(), Some("aaa"));
+        // After the first one reached the server, the waiting one builds on the server's boxes.
+        ob.rebase(7, Some("ccc"));
+        assert_eq!(base(&ob, 7).as_deref(), Some("ccc"));
+    }
+
+    #[test]
+    fn a_conflict_moves_the_save_out_of_the_queue() {
+        let mut ob = outbox("conflict");
+        ob.push_status(7, 1, "being_annotated");
+        ob.push_rectify(7, 1);
+        ob.push_save(7, 1, bx(0.2), "annotated".into(), 0.0, Some("aaa".into()));
+        // pending_save finds the save even behind other changes of the same image.
+        assert!(ob.pending_save(7).is_some());
+        let rev = ob.items.iter().find(|i| matches!(i.kind, OutboxKind::Save { .. })).unwrap().rev;
+        // A stale rev (the save changed while it was on its way) is not a conflict yet.
+        assert!(!ob.conflict(7, rev + 100, ImageDetail::default()));
+        assert!(ob.conflict(7, rev, ImageDetail { id: 7, boxes_hash: Some("zzz".into()), ..Default::default() }));
+        assert!(ob.pending_save(7).is_none());
+        assert_eq!(ob.conflict_ids().len(), 1);
+        assert_eq!(ob.conflict_for(7).unwrap().mine_boxes(), bx(0.2).as_slice());
+        ob.update_conflict_mine(7, bx(0.4));
+        let c = ob.take_conflict(7).unwrap();
+        assert_eq!(c.mine_boxes(), bx(0.4).as_slice());
+        assert_eq!(c.server.boxes_hash.as_deref(), Some("zzz"));
+        assert!(ob.conflicts.is_empty());
+    }
+
+    #[test]
+    fn the_same_ticket_is_kept_once() {
+        let mut ob = outbox("ticket");
+        ob.push_ticket(3, 1, Some(10), None, "it is a car".into());
+        ob.push_ticket(3, 1, Some(10), None, "it is a car".into());
+        ob.push_ticket(3, 1, None, Some(4), "the fix is wrong".into());
+        assert_eq!(ob.items.len(), 2);
+        assert_eq!(ob.pending_tickets(3).len(), 2);
+    }
+
+    #[test]
+    fn an_old_outbox_file_still_reads() {
+        // Saved by an older version: no base_hash.
+        let old = r#"[{"image_id":5,"batch_id":2,"kind":{"Save":{"boxes":[],"status":"annotated","time_spent":0.0}},"created_at":1,"rev":3}]"#;
+        let items: Vec<OutboxItem> = serde_json::from_str(old).unwrap();
+        assert!(matches!(&items[0].kind, OutboxKind::Save { base_hash: None, .. }));
     }
 }

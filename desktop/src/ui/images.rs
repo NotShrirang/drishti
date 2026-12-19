@@ -104,6 +104,7 @@ impl App {
         let mut refresh = false;
         let mut continue_clicked = false;
         let mut new_tab: Option<BatchTab> = None;
+        let mut bell = false;
         let admin = self.is_admin();
 
         let total_pages = l.data.as_ref().map(|d| ((d.total_count + PAGE_SIZE - 1) / PAGE_SIZE).max(1)).unwrap_or(1);
@@ -131,6 +132,7 @@ impl App {
                     continue_clicked = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    bell = self.notif_button(ui);
                     self.connection_badge(ui);
                 });
             });
@@ -171,6 +173,9 @@ impl App {
             });
         });
 
+        if bell {
+            self.toggle_notifications();
+        }
         if let Some(t) = new_tab {
             self.set_tab(t);
         }
@@ -407,7 +412,14 @@ impl App {
 
             let class_names: HashMap<i64, &str> = l.classes.iter().map(|c| (c.class_id, c.name.as_str())).collect();
             let classification = l.batch.is_classification();
-            let pending: HashSet<i64> = self.backend.as_ref().map(|b| b.outbox.lock().unwrap().items.iter().map(|i| i.image_id).collect()).unwrap_or_default();
+            let (pending, conflicts): (HashSet<i64>, HashSet<i64>) = self
+                .backend
+                .as_ref()
+                .map(|b| {
+                    let ob = b.outbox.lock().unwrap();
+                    (ob.items.iter().map(|i| i.image_id).collect(), ob.conflict_ids())
+                })
+                .unwrap_or_default();
             let selected = l.selected_row;
             let offset = (l.page - 1) * PAGE_SIZE;
             let mut clicked_row: Option<usize> = None;
@@ -485,6 +497,17 @@ impl App {
                                 "verified" => ui.colored_label(VIOLET, t),
                                 _ => ui.colored_label(MUTED, t),
                             };
+                            // The AI admin did this, or changed boxes of this image.
+                            let ai = match (it.ai_tag.as_str(), it.ai_status.as_str()) {
+                                ("flagged", _) => Some("Flagged by the AI admin"),
+                                ("verified", _) => Some("Verified by the AI admin"),
+                                (_, "fixed") => Some("The AI admin fixed boxes of this image"),
+                                (_, "disputed") => Some("You raised a ticket against the AI admin"),
+                                _ => None,
+                            };
+                            if let Some(tip) = ai {
+                                ui.label(RichText::new("AI").small().strong().color(BLUE_INFO)).on_hover_text(tip);
+                            }
                         });
                         row.col(|ui| {
                             // A classification image has a class (next column), not boxes.
@@ -524,7 +547,10 @@ impl App {
                             };
                         });
                         row.col(|ui| {
-                            if pending.contains(&it.id) {
+                            if conflicts.contains(&it.id) {
+                                ui.colored_label(AMBER, RichText::new("⚠ Merge conflict").strong())
+                                    .on_hover_text("Someone else changed the boxes. Open the image to pick which boxes to keep.");
+                            } else if pending.contains(&it.id) {
                                 ui.colored_label(AMBER, "⟳ Not synced");
                             } else if l.cached.get(i).copied().unwrap_or(false) {
                                 ui.colored_label(EMERALD, "✔ Saved");

@@ -206,6 +206,12 @@ pub struct ImageListItem {
     /// Classification batches: the class of the image (its class_id). None = no class yet.
     #[serde(default)]
     pub class_id: Option<i64>,
+    /// "flagged" or "verified" when the AI admin left the image that way. Empty on an old server.
+    #[serde(default)]
+    pub ai_tag: String,
+    /// "fixed" or "disputed" while an AI fix or a ticket stands. Empty otherwise.
+    #[serde(default)]
+    pub ai_status: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -482,6 +488,217 @@ pub struct ImageDetail {
     /// Presigned R2 URL. Short lived. Never cache it.
     #[serde(default, skip_serializing)]
     pub image_url: Option<String>,
+    /// A fingerprint of the boxes on the server. Sent back with a save as "base_boxes_hash",
+    /// so the server can refuse a save when someone else changed the boxes since.
+    /// None on an old server: then saves are not checked.
+    #[serde(default)]
+    pub boxes_hash: Option<String>,
+    /// Set when the AI admin verified or flagged this image.
+    #[serde(default)]
+    pub ai_review: Option<AiReview>,
+    /// "fixed" or "disputed" while an AI fix or a ticket stands. Empty otherwise.
+    #[serde(default)]
+    pub ai_status: String,
+    /// What the AI admin thinks of each box (GET /ai-admin/overlay/). Not part of the
+    /// server's image. The app keeps it here so it is saved with the image and shows offline.
+    #[serde(default)]
+    pub ai: Option<AiOverlay>,
+}
+
+impl ImageDetail {
+    /// The AI admin has a result for this image that the annotator may see. Only then the
+    /// app asks for the overlay. An old server sends none of these fields.
+    pub fn has_ai_result(&self) -> bool {
+        self.ai_review.is_some() || !self.ai_status.is_empty()
+    }
+
+    /// Who flagged the image, in words. The AI admin flags like a person does.
+    pub fn flagged_by_text(&self) -> String {
+        let by_ai = self.ai_review.as_ref().map(|r| r.label.starts_with("Flagged")).unwrap_or(false) || self.ai.as_ref().map(|a| a.tag == "flagged").unwrap_or(false);
+        if by_ai {
+            "the AI admin".into()
+        } else {
+            self.flagged_by_name.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "a reviewer".into())
+        }
+    }
+}
+
+/// ImageDetailSerializer.ai_review: what the AI admin did to the image.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct AiReview {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub verdict: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// GET /ai-admin/overlay/?image=<id>. See backend/core/ai_admin/review.py `overlay()`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiOverlay {
+    /// "flagged", "verified" or "".
+    pub tag: String,
+    /// "", "fixed" or "disputed".
+    pub ai_status: String,
+    pub decision: Option<i64>,
+    pub verdict: String,
+    pub reason: String,
+    pub summary: String,
+    /// False when the boxes changed after the AI admin checked the image. Then the colours
+    /// would point at the wrong boxes, so they are not shown.
+    pub current: bool,
+    pub can_ticket: bool,
+    pub boxes: Vec<AiBox>,
+    pub fixes: Vec<AiFix>,
+    pub tickets: Vec<AiTicket>,
+    pub missed: Vec<AiMissed>,
+}
+
+impl AiOverlay {
+    /// Nothing to show: no result and no tickets.
+    pub fn is_empty(&self) -> bool {
+        self.decision.is_none() && self.tickets.is_empty() && self.tag.is_empty() && self.ai_status.is_empty()
+    }
+
+    /// The words for the tag, or "".
+    pub fn tag_text(&self) -> &'static str {
+        let t = if self.tag.is_empty() { self.ai_status.as_str() } else { self.tag.as_str() };
+        match t {
+            "flagged" => "Flagged by the AI admin",
+            "verified" => "Verified by the AI admin",
+            "fixed" => "Fixed by the AI admin",
+            "disputed" => "Disputed: a ticket is open",
+            _ => "",
+        }
+    }
+
+    pub fn box_by_id(&self, id: Option<i64>) -> Option<&AiBox> {
+        let id = id?;
+        self.boxes.iter().find(|b| b.id == id)
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiBox {
+    /// The annotation id of the box on the server.
+    pub id: i64,
+    pub number: i64,
+    pub class_name: String,
+    pub verdict: String,
+    pub verdict_text: String,
+    pub note: String,
+    pub suggested_class: String,
+    /// "good", "wrong", "unsure" or "" (no result for this box).
+    pub state: String,
+    pub ignored: bool,
+    /// Set when the AI admin already changed this box.
+    pub fixed: Option<AiFixed>,
+}
+
+impl AiBox {
+    /// The colour group. An ignored result counts as good, a "not sure" verdict as unsure.
+    pub fn shown_state(&self) -> &str {
+        if self.ignored {
+            "good"
+        } else if self.state.is_empty() && self.verdict == "unsure" {
+            "unsure"
+        } else {
+            &self.state
+        }
+    }
+
+    /// The few words written next to the class name on the image.
+    pub fn tag(&self) -> String {
+        if self.fixed.is_some() {
+            return "fixed".into();
+        }
+        if self.ignored {
+            return "ignored".into();
+        }
+        match self.verdict.as_str() {
+            "wrong_class" if !self.suggested_class.is_empty() => format!("should be {}", self.suggested_class),
+            "wrong_class" => "wrong class".into(),
+            "not_an_object" => "not an object".into(),
+            "bad_box" => "bad box".into(),
+            "unsure" => "not sure".into(),
+            _ => String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiFixed {
+    pub id: i64,
+    pub from: String,
+    pub to: String,
+}
+
+/// A change the AI admin made to the boxes.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiFix {
+    pub id: i64,
+    /// "class" or "delete".
+    pub kind: String,
+    pub from: String,
+    pub to: String,
+    pub note: String,
+}
+
+/// An annotator's complaint that the AI admin got something wrong.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiTicket {
+    pub id: i64,
+    pub raised_by: String,
+    pub reason: String,
+    pub status: String,
+    pub note: String,
+}
+
+impl AiTicket {
+    pub fn status_text(&self) -> &str {
+        match self.status.as_str() {
+            "open" => "open",
+            "annotator_right" => "you were right",
+            "ai_right" => "the AI admin was right",
+            s => s,
+        }
+    }
+}
+
+/// An object the AI admin thinks has no box.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiMissed {
+    pub class_name: String,
+    #[serde(rename = "where")]
+    pub place: String,
+}
+
+/// One message of GET /notifications/.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Notification {
+    pub id: i64,
+    /// ai_fix, ticket_raised, ticket_resolved, training_done, training_failed.
+    pub kind: String,
+    pub text: String,
+    pub image: Option<i64>,
+    pub batch: Option<i64>,
+    pub read: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct NotificationList {
+    pub unread: i64,
+    pub results: Vec<Notification>,
 }
 
 /// One box in the body of POST /images/{id}/save_annotations/.
@@ -782,5 +999,46 @@ mod tests {
                 ProjectRow { key: 7, name: "Roads".into(), batches: 2, total: 30, done: 10, verified: 3, classification: false },
             ]
         );
+    }
+
+    #[test]
+    fn ai_overlay_reads_the_server_answer() {
+        // Shaped like backend/core/ai_admin/review.py overlay(), with fields the app ignores.
+        let o: AiOverlay = serde_json::from_str(
+            r#"{"tag": "flagged", "ai_status": "", "decision": 12, "verdict": "flagged", "reason": "Two boxes are wrong.",
+                "mode": "live", "applied": true, "current": true, "can_ticket": true, "can_decide": false, "summary": "",
+                "boxes": [
+                  {"id": 101, "number": 1, "class_name": "bus", "corners": [0.1, 0.1, 0.2, 0.2], "verdict": "wrong_class",
+                   "state": "wrong", "note": "It is a person.", "suggested_class": "person", "fix": "class", "fixed": null,
+                   "ignored": false, "verdict_text": "Wrong class"},
+                  {"id": 102, "number": 2, "class_name": "car", "verdict": "correct", "state": "good", "fixed": null, "ignored": false},
+                  {"id": 103, "number": 3, "class_name": "car", "verdict": "", "state": "", "ignored": false},
+                  {"id": 104, "number": 4, "class_name": "car", "verdict": "unsure", "state": "", "ignored": false},
+                  {"id": 105, "number": 5, "class_name": "dog", "verdict": "correct", "state": "good",
+                   "fixed": {"id": 9, "from": "cat", "to": "dog"}, "ignored": false}
+                ],
+                "fixes": [{"id": 9, "kind": "class", "annotation": 105, "from": "cat", "to": "dog", "corners": [0, 0, 1, 1], "note": ""}],
+                "tickets": [{"id": 1, "raised_by": "ann", "reason": "no", "status": "open", "note": "", "box": {}}],
+                "missed": [{"class_name": "person", "where": "on the left"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(o.tag_text(), "Flagged by the AI admin");
+        assert_eq!(o.box_by_id(Some(101)).unwrap().tag(), "should be person");
+        let states: Vec<&str> = o.boxes.iter().map(|b| b.shown_state()).collect();
+        assert_eq!(states, ["wrong", "good", "", "unsure", "good"]);
+        assert_eq!(o.boxes[4].tag(), "fixed");
+        assert_eq!(o.missed[0].place, "on the left");
+        assert!(!o.is_empty());
+        assert!(o.box_by_id(None).is_none());
+    }
+
+    #[test]
+    fn image_detail_from_an_old_server_has_no_ai_and_no_hash() {
+        let d: ImageDetail = serde_json::from_str(r#"{"id": 3, "annotations": []}"#).unwrap();
+        assert!(!d.has_ai_result());
+        assert!(d.boxes_hash.is_none());
+        let d: ImageDetail = serde_json::from_str(r#"{"id": 3, "ai_status": "fixed", "boxes_hash": "abc", "ai_review": null}"#).unwrap();
+        assert!(d.has_ai_result());
+        assert_eq!(d.boxes_hash.as_deref(), Some("abc"));
     }
 }

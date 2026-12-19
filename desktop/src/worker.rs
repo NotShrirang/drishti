@@ -2,8 +2,11 @@
 //!
 //! 1. Two job workers. They serve a high priority queue (things the user is waiting for)
 //!    before a low priority queue (prefetch of the next/previous images).
-//! 2. One sync thread that sends the offline outbox to the server, oldest first.
-//! 3. One download thread, only while "Download for offline" is running.
+//! 2. One sync thread that sends the offline outbox to the server, oldest first. It also
+//!    asks for new notifications once a minute.
+//! 3. One download thread, only while a batch is being saved on this PC: by "Download for
+//!    offline", or by itself once an annotator opens an image of the batch. It runs at low
+//!    priority, one file at a time, and waits while the user waits for an image.
 //!
 //! Results come back to the UI as `Msg` values over a channel.
 
@@ -36,6 +39,10 @@ pub enum Job {
     Page { batch_id: i64, query: ImageQuery, page: i64, around: Option<i64> },
     Image { image_id: i64, batch_id: i64, prefetch: bool },
     Review { batch_id: i64, call: ReviewCall },
+    /// How much disk each of these batches uses on this PC (for Settings).
+    DiskUse { batches: Vec<i64> },
+    /// Delete the PC copy of a batch, then measure `batches` again.
+    RemoveBatch { batch_id: i64, batches: Vec<i64> },
 }
 
 /// Review screens. These need the server. Nothing here is cached on this PC.
@@ -68,7 +75,16 @@ pub enum Msg {
     Validate { batch_id: i64, done: usize, total: usize, issues: usize, finished: bool, error: Option<String> },
     Page { batch_id: i64, query: ImageQuery, page: i64, around: Option<i64>, result: Result<ImagePage, String>, from_cache: bool, cached: Vec<bool> },
     Image { image_id: i64, detail: Option<ImageDetail>, pixels: Option<Arc<egui::ColorImage>>, error: Option<String>, prefetch: bool },
-    Download { batch_id: i64, done: usize, total: usize, failed: usize, finished: bool, error: Option<String> },
+    /// `auto`: the app started it by itself. Then it ends without a message to the user.
+    Download { batch_id: i64, done: usize, total: usize, failed: usize, finished: bool, error: Option<String>, auto: bool },
+    /// The server refused a save of this image: someone else changed its boxes.
+    Conflict { image_id: i64 },
+    /// A ticket against the AI admin reached the server.
+    TicketSent { image_id: i64, ticket: AiTicket },
+    /// New notifications. Sent only when they changed.
+    Notifications(NotificationList),
+    /// Disk use per batch: (batch, bytes, images saved), and the size of the whole cache.
+    DiskUse(Vec<(i64, u64, usize)>, u64),
     /// A queued prefetch was thrown away to keep the queue short.
     Dropped(i64),
     Synced { image_id: i64, detail: Option<ImageDetail> },
@@ -111,6 +127,8 @@ struct Queues {
     /// Image ids a worker is loading right now. Kept under the same lock as the queues,
     /// so a job is never both "popped" and "not running" at the same time.
     running: HashSet<i64>,
+    /// Images the user waits for that a worker is loading now. The download waits meanwhile.
+    running_hi: usize,
     stop: bool,
 }
 
@@ -128,8 +146,27 @@ pub struct Shared {
     pub online: AtomicBool,
     /// Set when the server answered 401. Sync pauses until the user logs in again.
     pub auth_failed: AtomicBool,
+    /// Changed only under the `dl_queue` lock.
     pub downloading: AtomicBool,
+    /// The user pressed "Cancel download", or the app closes.
     pub cancel_download: AtomicBool,
+    /// The batch being downloaded now, and whether the app started it by itself.
+    pub dl_batch: AtomicI64,
+    pub dl_auto: AtomicBool,
+    /// Stop the running download for another batch. The stopped one goes on later.
+    dl_switch: AtomicBool,
+    /// Batches to download next: (batch, started by the app itself).
+    dl_queue: Mutex<VecDeque<(i64, bool)>>,
+    /// Batches downloaded in this session. The app does not start them again by itself.
+    dl_done: Mutex<HashSet<i64>>,
+    /// The server has no notifications (an old server). Stop asking.
+    pub notif_off: AtomicBool,
+    /// Ask for notifications now (the user opened the list).
+    notif_now: AtomicBool,
+    /// Notifications to mark as read on the server. Empty list = all of them.
+    mark_read: Mutex<Option<Vec<i64>>>,
+    /// The server has no AI admin overlay (an old server). Stop asking.
+    ai_off: AtomicBool,
     pub validating: AtomicBool,
     pub cancel_validate: AtomicBool,
     /// Unix time of the last successful contact with the server.
@@ -265,6 +302,51 @@ impl Shared {
         }
     }
 
+    /// The user waits for an image right now. Background downloads pause meanwhile.
+    fn user_waiting(&self) -> bool {
+        let q = self.queues.lock().unwrap();
+        q.running_hi > 0 || q.hi.iter().any(|j| matches!(j, Job::Image { .. }))
+    }
+
+    /// The user cancelled the download. The app does not start it again by itself.
+    pub fn stop_download(&self) {
+        let b = self.dl_batch.load(Ordering::SeqCst);
+        if b != 0 {
+            self.dl_done.lock().unwrap().insert(b);
+            self.store.set_auto_download(b, false);
+        }
+        self.cancel_download.store(true, Ordering::SeqCst);
+    }
+
+    /// The user removed the PC copy of a batch in Settings. Stop saving it.
+    pub fn forget_download(&self, batch: i64) {
+        self.dl_done.lock().unwrap().insert(batch);
+        self.store.set_auto_download(batch, false);
+        self.dl_queue.lock().unwrap().retain(|(b, _)| *b != batch);
+        if self.dl_batch.load(Ordering::SeqCst) == batch {
+            self.dl_switch.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Ask for notifications now, not at the next minute.
+    pub fn refresh_notifications(&self) {
+        self.notif_now.store(true, Ordering::Relaxed);
+        self.kick_sync();
+    }
+
+    /// Mark notifications as read. An empty list marks all of them. Sent by the sync thread.
+    pub fn mark_read(&self, ids: Vec<i64>) {
+        {
+            let mut m = self.mark_read.lock().unwrap();
+            match (m.as_mut(), ids.is_empty()) {
+                (Some(cur), false) if !cur.is_empty() => cur.extend(ids),
+                (Some(_), false) => {}
+                _ => *m = Some(ids),
+            }
+        }
+        self.kick_sync();
+    }
+
     pub fn set_token(&self, token: String) {
         let base = self.api.read().unwrap().base().to_string();
         *self.api.write().unwrap() = Api::new(&base, Some(token));
@@ -317,6 +399,15 @@ pub fn start(session: &Session, tx: Sender<Msg>, ctx: egui::Context) -> Arc<Shar
         auth_failed: AtomicBool::new(false),
         downloading: AtomicBool::new(false),
         cancel_download: AtomicBool::new(false),
+        dl_batch: AtomicI64::new(0),
+        dl_auto: AtomicBool::new(false),
+        dl_switch: AtomicBool::new(false),
+        dl_queue: Mutex::new(VecDeque::new()),
+        dl_done: Mutex::new(HashSet::new()),
+        notif_off: AtomicBool::new(false),
+        notif_now: AtomicBool::new(false),
+        mark_read: Mutex::new(None),
+        ai_off: AtomicBool::new(false),
         validating: AtomicBool::new(false),
         cancel_validate: AtomicBool::new(false),
         last_contact: AtomicU64::new(0),
@@ -327,7 +418,7 @@ pub fn start(session: &Session, tx: Sender<Msg>, ctx: egui::Context) -> Arc<Shar
         is_admin: session.user.is_admin(),
         tx,
         ctx,
-        queues: Mutex::new(Queues { hi: VecDeque::new(), lo: VecDeque::new(), running: HashSet::new(), stop: false }),
+        queues: Mutex::new(Queues { hi: VecDeque::new(), lo: VecDeque::new(), running: HashSet::new(), running_hi: 0, stop: false }),
         cv: Condvar::new(),
         sync_cv: Condvar::new(),
         sync_lock: Mutex::new(false),
@@ -345,6 +436,12 @@ pub fn start(session: &Session, tx: Sender<Msg>, ctx: egui::Context) -> Arc<Shar
     thread::Builder::new().name("drishti-sync".into()).spawn(move || sync_loop(s)).expect("spawn sync");
     let s = shared.clone();
     thread::Builder::new().name("drishti-downtime".into()).spawn(move || downtime_loop(s)).expect("spawn downtime");
+    // Batches whose download was running when the app closed go on where they stopped.
+    if !shared.is_admin {
+        for b in shared.store.auto_downloads() {
+            start_download(&shared, b, true);
+        }
+    }
     shared
 }
 
@@ -511,8 +608,7 @@ fn prepare_for_downtime(s: &Shared, deadline: Instant) {
             break;
         }
         let r = (|| -> Result<(), ApiError> {
-            let d = api.image_detail(id)?;
-            s.store.save_image_detail(&d);
+            let d = fetch_detail(s, &api, id)?;
             if !s.store.has_image_file(id) {
                 let bytes = api.image_bytes(id, d.image_url.as_deref())?;
                 s.store.save_image_bytes(id, &bytes);
@@ -547,15 +643,25 @@ fn worker_loop(s: Arc<Shared>) {
                     if let Some(id) = image_id_of(&j) {
                         q.running.insert(id);
                     }
+                    if matches!(j, Job::Image { prefetch: false, .. }) {
+                        q.running_hi += 1;
+                    }
                     break j;
                 }
                 q = s.cv.wait(q).unwrap();
             }
         };
         let id = image_id_of(&job);
+        let waited_for = matches!(job, Job::Image { prefetch: false, .. });
         run_job(&s, job);
-        if let Some(id) = id {
-            s.queues.lock().unwrap().running.remove(&id);
+        if id.is_some() || waited_for {
+            let mut q = s.queues.lock().unwrap();
+            if let Some(id) = id {
+                q.running.remove(&id);
+            }
+            if waited_for {
+                q.running_hi -= 1;
+            }
         }
     }
 }
@@ -568,6 +674,7 @@ fn run_job(s: &Shared, job: Job) {
             let (work, from_cache) = match r {
                 Ok(w) => {
                     s.store.save_my_work(&w);
+                    clear_finished_batches(s, &w);
                     (Ok(w), false)
                 }
                 Err(e) => match s.store.load_my_work() {
@@ -683,6 +790,42 @@ fn run_job(s: &Shared, job: Job) {
             let (detail, pixels, error) = load_image(s, image_id, batch_id);
             s.send(Msg::Image { image_id, detail, pixels, error, prefetch });
         }
+        Job::RemoveBatch { batch_id, batches } => {
+            s.forget_download(batch_id);
+            // Images with changes that are not on the server yet stay.
+            let keep: HashSet<i64> = {
+                let ob = s.outbox.lock().unwrap();
+                ob.items.iter().map(|i| i.image_id).chain(ob.conflicts.iter().map(|c| c.mine.image_id)).collect()
+            };
+            s.store.remove_batch(batch_id, &keep);
+            run_job(s, Job::DiskUse { batches });
+        }
+        Job::DiskUse { batches } => {
+            let list = batches.into_iter().map(|b| {
+                let (bytes, n) = s.store.batch_disk_use(b);
+                (b, bytes, n)
+            });
+            let list = list.collect();
+            s.send(Msg::DiskUse(list, s.store.cache_size()));
+        }
+    }
+}
+
+/// The PC copy of a batch is kept after the work is sent. It goes away by itself only when
+/// every image of the batch is done and verified, and nothing of it waits to be sent.
+fn clear_finished_batches(s: &Shared, w: &MyWork) {
+    for b in &w.batches {
+        let bs = &b.batch;
+        let finished = b.pending == 0 && bs.total_images > 0 && bs.verified_images >= bs.total_images;
+        if !finished || s.store.load_page(bs.id, "all", 1).is_none() {
+            continue;
+        }
+        let ob = s.outbox.lock().unwrap();
+        if ob.pending_count_for_batch(bs.id) > 0 || ob.conflicts.iter().any(|c| c.mine.batch_id == bs.id) {
+            continue;
+        }
+        drop(ob);
+        s.store.remove_batch(bs.id, &HashSet::new());
     }
 }
 
@@ -704,14 +847,13 @@ fn load_image(s: &Shared, image_id: i64, batch_id: i64) -> (Option<ImageDetail>,
     let api = s.api();
     let mut presigned = None;
     let mut detail = {
-        let r = if s.is_online() || !s.store.is_cached(image_id) { Some(api.image_detail(image_id)) } else { None };
+        let r = if s.is_online() || !s.store.is_cached(image_id) { Some(fetch_detail(s, &api, image_id)) } else { None };
         if let Some(r) = &r {
             s.note(r);
         }
         match r {
             Some(Ok(d)) => {
                 presigned = d.image_url.clone();
-                s.store.save_image_detail(&d);
                 Some(d)
             }
             Some(Err(e)) => match s.store.load_image_detail(image_id) {
@@ -758,30 +900,49 @@ fn load_image(s: &Shared, image_id: i64, batch_id: i64) -> (Option<ImageDetail>,
     }
 }
 
+/// Get an image's detail from the server and save it on this PC. When the AI admin has a
+/// result for the image, also get what it thinks of each box (one more request, only for
+/// those images), so the colours show offline too.
+fn fetch_detail(s: &Shared, api: &Api, id: i64) -> Result<ImageDetail, ApiError> {
+    let mut d = api.image_detail(id)?;
+    if d.has_ai_result() && d.task_type != "classification" && !s.ai_off.load(Ordering::Relaxed) {
+        match api.ai_overlay(id) {
+            Ok(o) => d.ai = (!o.is_empty()).then_some(o),
+            // A server without the AI admin: stop asking. "Image not found" is about the image.
+            Err(ApiError::Http(404, m)) if !m.contains("Image not found") => s.ai_off.store(true, Ordering::Relaxed),
+            // The colours are an extra. Keep the last copy when the server has trouble.
+            Err(_) => keep_ai(s, &mut d),
+        }
+    }
+    s.store.save_image_detail(&d);
+    Ok(d)
+}
+
+/// A newer copy of an image from the server, without the AI admin's overlay: keep the overlay
+/// saved on this PC. When the boxes changed since, its colours no longer fit the boxes.
+fn keep_ai(s: &Shared, d: &mut ImageDetail) {
+    if d.ai.is_some() || !d.has_ai_result() {
+        return;
+    }
+    if let Some(old) = s.store.load_image_detail(d.id) {
+        if let Some(mut ai) = old.ai {
+            if old.boxes_hash != d.boxes_hash {
+                ai.current = false;
+            }
+            d.ai = Some(ai);
+        }
+    }
+}
+
 /// Unsynced saves and rectify actions in the outbox are newer than anything the server has.
 fn apply_local_edits(s: &Shared, d: &mut ImageDetail) {
     let ob = s.outbox.lock().unwrap();
     if let Some((boxes, status)) = ob.pending_save(d.id) {
-        let labels: HashMap<i64, &ClassLabel> = d.class_labels.iter().map(|c| (c.id, c)).collect();
-        d.annotations = boxes
-            .iter()
-            .map(|b| {
-                let c = labels.get(&b.class_label_id);
-                Annotation {
-                    id: None,
-                    class_label: b.class_label_id,
-                    class_id: c.map(|c| c.class_id).unwrap_or(0),
-                    class_name: c.map(|c| c.name.clone()).unwrap_or_else(|| "?".into()),
-                    class_color: c.map(|c| c.color.clone()).unwrap_or_default(),
-                    x_center: b.x_center,
-                    y_center: b.y_center,
-                    width: b.width,
-                    height: b.height,
-                    quality_status: String::new(),
-                    quality_issue_suppressed: false,
-                }
-            })
-            .collect();
+        // The AI admin checked the server's boxes, not these.
+        if let Some(ai) = d.ai.as_mut() {
+            ai.current = false;
+        }
+        d.annotations = annotations_from_save(&boxes, &d.class_labels);
         if d.status != "verified" && d.status != "skipped" {
             d.status = status;
         }
@@ -793,6 +954,30 @@ fn apply_local_edits(s: &Shared, d: &mut ImageDetail) {
         d.verification_status = "rectified".into();
     }
     apply_review(d, ob.pending_review(d.id).as_ref());
+}
+
+/// Boxes of a save, as boxes to draw. The class names and colours come from `labels`.
+pub fn annotations_from_save(boxes: &[SaveBox], labels: &[ClassLabel]) -> Vec<Annotation> {
+    let labels: HashMap<i64, &ClassLabel> = labels.iter().map(|c| (c.id, c)).collect();
+    boxes
+        .iter()
+        .map(|b| {
+            let c = labels.get(&b.class_label_id);
+            Annotation {
+                id: None,
+                class_label: b.class_label_id,
+                class_id: c.map(|c| c.class_id).unwrap_or(0),
+                class_name: c.map(|c| c.name.clone()).unwrap_or_else(|| "?".into()),
+                class_color: c.map(|c| c.color.clone()).unwrap_or_default(),
+                x_center: b.x_center,
+                y_center: b.y_center,
+                width: b.width,
+                height: b.height,
+                quality_status: String::new(),
+                quality_issue_suppressed: false,
+            }
+        })
+        .collect()
 }
 
 /// What the server does when the class of an image is set or cleared (classification).
@@ -852,40 +1037,167 @@ fn decode(bytes: &[u8]) -> Result<egui::ColorImage, String> {
 // Offline download
 // ---------------------------------------------------------------------------
 
-pub fn start_download(s: &Arc<Shared>, batch_id: i64) {
-    if s.downloading.swap(true, Ordering::SeqCst) {
-        return;
+/// Save a whole batch on this PC: the image list, the boxes and the image files.
+/// `auto`: the app starts it by itself when an annotator opens an image. It is remembered
+/// on disk, so it goes on after a restart, and it gives way to a download the user asked for.
+pub fn start_download(s: &Arc<Shared>, batch_id: i64, auto: bool) {
+    {
+        let mut q = s.dl_queue.lock().unwrap();
+        if auto {
+            if s.dl_done.lock().unwrap().contains(&batch_id) {
+                return;
+            }
+            s.store.set_auto_download(batch_id, true);
+        }
+        if s.downloading.load(Ordering::SeqCst) {
+            let (cur, cur_auto) = (s.dl_batch.load(Ordering::SeqCst), s.dl_auto.load(Ordering::SeqCst));
+            if cur == batch_id {
+                // Already running. A click on "Download for offline" makes it a normal one.
+                if !auto {
+                    s.dl_auto.store(false, Ordering::SeqCst);
+                }
+                return;
+            }
+            q.retain(|(b, _)| *b != batch_id);
+            if !auto || cur_auto {
+                // The batch the user works on, or asked for, goes first. A download the app
+                // started by itself stops and goes on after it.
+                q.push_front((batch_id, auto));
+                if cur_auto {
+                    s.dl_switch.store(true, Ordering::SeqCst);
+                }
+            } else {
+                q.push_back((batch_id, auto));
+            }
+            return;
+        }
+        s.downloading.store(true, Ordering::SeqCst);
+        s.cancel_download.store(false, Ordering::SeqCst);
+        q.push_back((batch_id, auto));
     }
-    s.cancel_download.store(false, Ordering::SeqCst);
     let s = s.clone();
     thread::Builder::new()
         .name("drishti-download".into())
         .spawn(move || {
-            let r = download_batch(&s, batch_id);
-            s.downloading.store(false, Ordering::SeqCst);
-            if let Err(e) = r {
-                s.send(Msg::Download { batch_id, done: 0, total: 0, failed: 0, finished: true, error: Some(e) });
+            lower_priority();
+            loop {
+                let next = {
+                    let mut q = s.dl_queue.lock().unwrap();
+                    let n = if s.cancel_download.load(Ordering::SeqCst) { None } else { q.pop_front() };
+                    if n.is_none() {
+                        q.clear();
+                        s.downloading.store(false, Ordering::SeqCst);
+                        s.dl_batch.store(0, Ordering::SeqCst);
+                    }
+                    n
+                };
+                let Some((batch_id, auto)) = next else { break };
+                s.dl_batch.store(batch_id, Ordering::SeqCst);
+                s.dl_auto.store(auto, Ordering::SeqCst);
+                s.dl_switch.store(false, Ordering::SeqCst);
+                // Let the screen the user opened load first.
+                if auto && !s.sleep_unless_stopped(Duration::from_secs(2)) {
+                    continue;
+                }
+                match download_batch(&s, batch_id) {
+                    Ok(Ended::Done) => {
+                        s.dl_done.lock().unwrap().insert(batch_id);
+                        s.store.set_auto_download(batch_id, false);
+                    }
+                    // Another batch goes first. This one goes on after it.
+                    Ok(Ended::Switched) => {
+                        if !s.dl_done.lock().unwrap().contains(&batch_id) {
+                            s.dl_queue.lock().unwrap().push_back((batch_id, true));
+                        }
+                    }
+                    Ok(Ended::Cancelled) => {}
+                    Err((e, down)) => {
+                        let auto = s.dl_auto.load(Ordering::SeqCst);
+                        s.send(Msg::Download { batch_id, done: 0, total: 0, failed: 0, finished: true, error: Some(e), auto });
+                        // Without the server the other batches fail too. They go on next time.
+                        if down {
+                            s.dl_queue.lock().unwrap().clear();
+                        } else {
+                            // The server said no (for example the batch is gone): don't try again.
+                            s.dl_done.lock().unwrap().insert(batch_id);
+                            s.store.set_auto_download(batch_id, false);
+                        }
+                    }
+                }
             }
         })
         .expect("spawn download");
 }
 
-fn download_batch(s: &Shared, batch_id: i64) -> Result<(), String> {
+enum Ended {
+    Done,
+    Cancelled,
+    Switched,
+}
+
+/// Run the download thread below normal priority, so drawing and loading the image the
+/// user looks at always come first on a slow PC.
+fn lower_priority() {
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn nice(inc: i32) -> i32;
+        }
+        // On Linux this changes only the calling thread.
+        unsafe {
+            nice(10);
+        }
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        // -1 is THREAD_PRIORITY_BELOW_NORMAL.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), -1);
+        }
+    }
+}
+
+/// `Err((message, server down))`.
+fn download_batch(s: &Shared, batch_id: i64) -> Result<Ended, (String, bool)> {
     let api = s.api();
+    let auto = || s.dl_auto.load(Ordering::SeqCst);
+    let fail = |e: ApiError| (e.to_string(), e.is_down());
+    // Stop for the user's cancel, for the app closing, or for another batch.
+    let stop = || {
+        if s.cancel_download.load(Ordering::Relaxed) || s.stopped() {
+            Some(Ended::Cancelled)
+        } else if s.dl_switch.load(Ordering::Relaxed) {
+            Some(Ended::Switched)
+        } else {
+            None
+        }
+    };
+    // Wait while the user waits for an image, so it loads at full speed.
+    let pause = || {
+        while s.user_waiting() && stop().is_none() {
+            thread::sleep(Duration::from_millis(150));
+        }
+    };
     let b = api.batch_detail(batch_id);
     s.note(&b);
-    s.store.save_batch(&b.map_err(|e| e.to_string())?);
+    s.store.save_batch(&b.map_err(fail)?);
 
     // 1. All list pages, so the list works offline.
     let mut ids = Vec::new();
     let mut page = 1;
     loop {
-        if s.cancel_download.load(Ordering::Relaxed) {
-            return Err("Download cancelled".into());
+        pause();
+        if let Some(e) = stop() {
+            return Ok(e);
         }
         let r = api.batch_images(batch_id, page, PAGE_SIZE, &ImageQuery::default(), None);
         s.note(&r);
-        let p = r.map_err(|e| e.to_string())?;
+        let p = r.map_err(fail)?;
         s.store.save_page(batch_id, "all", page, &p);
         ids.extend(p.results.iter().map(|i| i.id));
         if !p.has_next {
@@ -894,20 +1206,21 @@ fn download_batch(s: &Shared, batch_id: i64) -> Result<(), String> {
         page += 1;
     }
 
-    // 2. Detail + image file for every image we do not have yet.
+    // 2. Detail + image file for every image we do not have yet, one at a time.
     let total = ids.len();
     let mut done = 0;
     let mut failed = 0;
     let mut last_msg = Instant::now();
     for id in ids {
-        if s.cancel_download.load(Ordering::Relaxed) {
-            s.send(Msg::Download { batch_id, done, total, failed, finished: true, error: Some("Download cancelled".into()) });
-            return Ok(());
+        pause();
+        if let Some(e) = stop() {
+            let error = matches!(e, Ended::Cancelled).then(|| "Download cancelled".to_string());
+            s.send(Msg::Download { batch_id, done, total, failed, finished: true, error, auto: auto() });
+            return Ok(e);
         }
         if !s.store.is_cached(id) {
             let ok = (|| -> Result<(), ApiError> {
-                let d = api.image_detail(id)?;
-                s.store.save_image_detail(&d);
+                let d = fetch_detail(s, &api, id)?;
                 if !s.store.has_image_file(id) {
                     let bytes = api.image_bytes(id, d.image_url.as_deref())?;
                     s.store.save_image_bytes(id, &bytes);
@@ -918,19 +1231,23 @@ fn download_batch(s: &Shared, batch_id: i64) -> Result<(), String> {
             if let Err(e) = ok {
                 failed += 1;
                 if e.is_down() {
-                    s.send(Msg::Download { batch_id, done, total, failed, finished: true, error: Some(e.to_string()) });
-                    return Ok(());
+                    s.send(Msg::Download { batch_id, done, total, failed, finished: true, error: Some(e.to_string()), auto: auto() });
+                    s.dl_queue.lock().unwrap().clear();
+                    return Ok(Ended::Cancelled);
                 }
             }
         }
         done += 1;
-        if last_msg.elapsed() > Duration::from_millis(300) {
+        // Each message redraws the screen. A download the app started by itself reports
+        // rarely, so a slow PC does not spend its time drawing a counter.
+        let every = if auto() { Duration::from_secs(5) } else { Duration::from_millis(300) };
+        if last_msg.elapsed() > every {
             last_msg = Instant::now();
-            s.send(Msg::Download { batch_id, done, total, failed, finished: false, error: None });
+            s.send(Msg::Download { batch_id, done, total, failed, finished: false, error: None, auto: auto() });
         }
     }
-    s.send(Msg::Download { batch_id, done, total, failed, finished: true, error: None });
-    Ok(())
+    s.send(Msg::Download { batch_id, done, total, failed, finished: true, error: None, auto: auto() });
+    Ok(Ended::Done)
 }
 
 // ---------------------------------------------------------------------------
@@ -1034,8 +1351,46 @@ fn wait_for_probe(s: &Shared, wait: Duration) -> bool {
     cut_short
 }
 
+/// How often the sync thread asks for new notifications.
+const NOTIF_POLL: Duration = Duration::from_secs(60);
+
+/// Ask the server for notifications. The UI hears about them only when they changed.
+fn poll_notifications(s: &Shared, last: &mut Option<NotificationList>) {
+    let api = s.api();
+    // Marking as read first: the answer is the new list.
+    let ids = s.mark_read.lock().unwrap().take();
+    let r = match ids {
+        Some(ids) => {
+            let r = api.mark_read(&ids);
+            if r.as_ref().err().map(|e| e.is_down()).unwrap_or(false) {
+                // Try again next time.
+                s.mark_read(ids);
+            }
+            r
+        }
+        None => api.notifications(),
+    };
+    // No s.note() here: a background question must not open the "Session expired" box.
+    match r {
+        Ok(list) => {
+            s.mark_up();
+            if last.as_ref() != Some(&list) {
+                *last = Some(list.clone());
+                s.send(Msg::Notifications(list));
+            }
+        }
+        Err(e) if e.is_down() => s.mark_down(),
+        // An old server has no notifications. Stop asking; the bell stays hidden.
+        Err(ApiError::Http(404, _)) => s.notif_off.store(true, Ordering::Relaxed),
+        Err(_) => {}
+    }
+}
+
 fn sync_loop(s: Arc<Shared>) {
     let mut backoff = FIRST_BACKOFF;
+    // The first question comes a few seconds after the start, when the first screen is up.
+    let mut next_notif = Instant::now() + Duration::from_secs(4);
+    let mut last_notif: Option<NotificationList> = None;
     loop {
         if s.queues.lock().unwrap().stop {
             return;
@@ -1059,15 +1414,35 @@ fn sync_loop(s: Arc<Shared>) {
             continue;
         }
 
-        let item = if s.auth_failed.load(Ordering::Relaxed) { None } else { s.outbox.lock().unwrap().front() };
+        let auth_failed = s.auth_failed.load(Ordering::Relaxed);
+        let notif_on = !auth_failed && !s.notif_off.load(Ordering::Relaxed);
+        if notif_on && (Instant::now() >= next_notif || s.notif_now.swap(false, Ordering::Relaxed) || s.mark_read.lock().unwrap().is_some()) {
+            poll_notifications(&s, &mut last_notif);
+            next_notif = Instant::now() + NOTIF_POLL;
+        }
+
+        let item = if auth_failed { None } else { s.outbox.lock().unwrap().front() };
 
         let wait = match item {
             Some(item) => {
                 let api = s.api();
                 let r = match &item.kind {
-                    OutboxKind::Save { boxes, status, time_spent } => {
-                        api.save_annotations(item.image_id, boxes, status, *time_spent).map(Some)
+                    OutboxKind::Save { boxes, status, time_spent, base_hash } => {
+                        api.save_annotations(item.image_id, boxes, status, *time_spent, base_hash.as_deref()).map(Some)
                     }
+                    OutboxKind::Ticket { box_id, fix_id, reason } => api.ai_ticket(item.image_id, *box_id, *fix_id, reason).map(|v| {
+                        // Show the new ticket with the image's AI results, also offline later.
+                        if let Ok(t) = serde_json::from_value::<AiTicket>(v) {
+                            if let Some(mut d) = s.store.load_image_detail(item.image_id) {
+                                if let Some(ai) = d.ai.as_mut() {
+                                    ai.tickets.push(t.clone());
+                                    s.store.save_image_detail(&d);
+                                }
+                            }
+                            s.send(Msg::TicketSent { image_id: item.image_id, ticket: t });
+                        }
+                        None
+                    }),
                     OutboxKind::SetStatus { status } => api.update_status(item.image_id, status).map(Some),
                     OutboxKind::Rectify => api.rectify(item.image_id).map(Some),
                     OutboxKind::Verify => api.verify(item.image_id).map(Some),
@@ -1078,16 +1453,38 @@ fn sync_loop(s: Arc<Shared>) {
                 };
                 s.note(&r);
                 match r {
-                    Ok(detail) => {
+                    Ok(mut detail) => {
                         backoff = FIRST_BACKOFF;
-                        s.outbox.lock().unwrap().complete(item.image_id, item.rev);
-                        if let Some(d) = &detail {
-                            // Keep the cache in step with the server, but only if no newer edit is waiting.
-                            if !s.outbox.lock().unwrap().has_pending(item.image_id) {
+                        let pending = {
+                            let mut ob = s.outbox.lock().unwrap();
+                            ob.complete(item.image_id, item.rev);
+                            // A newer save of this image, made while this one was on its way,
+                            // builds on what the server has now.
+                            if let Some(d) = &detail {
+                                ob.rebase(item.image_id, d.boxes_hash.as_deref());
+                            }
+                            ob.has_pending(item.image_id)
+                        };
+                        if let Some(d) = detail.as_mut() {
+                            // Keep the cache in step with the server, but only if no newer edit
+                            // is waiting. This PC keeps its copy after the send.
+                            if !pending {
+                                keep_ai(&s, d);
                                 s.store.save_image_detail(d);
                             }
                         }
                         s.send(Msg::Synced { image_id: item.image_id, detail });
+                        Duration::ZERO
+                    }
+                    Err(ApiError::Conflict(server)) => {
+                        // Someone else changed the boxes. Keep both versions until the user
+                        // picks one. Nothing is overwritten.
+                        let mut server = *server;
+                        keep_ai(&s, &mut server);
+                        if s.outbox.lock().unwrap().conflict(item.image_id, item.rev, server.clone()) {
+                            s.store.save_image_detail(&server);
+                            s.send(Msg::Conflict { image_id: item.image_id });
+                        }
                         Duration::ZERO
                     }
                     // First miss: try once more after a second. A second miss in a row puts
@@ -1110,7 +1507,9 @@ fn sync_loop(s: Arc<Shared>) {
                     }
                 }
             }
-            // Nothing to send. A local save or a change of mode wakes this thread.
+            // Nothing to send. A local save or a change of mode wakes this thread, and the
+            // next question about notifications.
+            None if notif_on => next_notif.saturating_duration_since(Instant::now()).max(Duration::from_millis(100)),
             None => Duration::from_secs(60),
         };
 

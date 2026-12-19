@@ -72,7 +72,7 @@ impl App {
         };
         let mut groups: Vec<(&str, Vec<Action>)> = vec![
             ("Move", vec![Action::Next, Action::Prev, Action::ResetZoom]),
-            ("Boxes", vec![Action::Save, Action::Delete, Action::Undo, Action::Redo, Action::ToggleBoxes, Action::ShowBoxes, Action::Deselect]),
+            ("Boxes", vec![Action::Save, Action::Delete, Action::Undo, Action::Redo, Action::ToggleBoxes, Action::ShowBoxes, Action::Deselect, Action::ToggleAi]),
             ("Classification", vec![Action::ClearClass]),
         ];
         if self.is_admin() {

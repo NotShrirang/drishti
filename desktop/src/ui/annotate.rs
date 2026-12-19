@@ -7,18 +7,35 @@ use super::canvas::{CanvasEvent, CanvasInput};
 use crate::keys::{Action, KeyMap};
 use super::class_popup::{ClassPopup, PopupResult, PopupTarget};
 use super::*;
-use crate::app::{parse_color, App};
+use crate::app::{ai_color, parse_color, App, ConflictChoice, TicketDialog, AI_GOOD, AI_NONE, AI_UNSURE, AI_WRONG};
 use crate::models::*;
+use std::collections::HashMap;
 
 impl App {
     fn handle_annotate_keys(&mut self, ctx: &egui::Context) {
         if self.ann.popup.is_some()
             || self.ann.confirm_clear
             || self.ann.flag_dialog.is_some()
+            || self.ann.ticket_dialog.is_some()
             || self.relogin.is_some()
             || self.keys_dialog.is_some()
             || ctx.wants_keyboard_input()
         {
+            return;
+        }
+        // Merge conflict: the boxes can't be changed until the user picks a version.
+        // Moving to another image and zooming still work.
+        if self.ann.conflict.is_some() {
+            let keys = &self.keys;
+            let (zoom, next, prev) = ctx.input_mut(|i| (keys.pressed(i, Action::ResetZoom), keys.pressed(i, Action::Next), keys.pressed(i, Action::Prev)));
+            if zoom {
+                self.ann.canvas.reset_zoom();
+            }
+            if next {
+                self.next_image(ctx);
+            } else if prev {
+                self.prev_image(ctx);
+            }
             return;
         }
         // The keys below are the user's own (see keys.rs). The defaults are named here.
@@ -80,7 +97,7 @@ impl App {
         }
 
         let keys = &self.keys;
-        let (digit, zoom, next, prev, save, del, hide, show, undo, redo, esc) = ctx.input_mut(|i| {
+        let (digit, zoom, next, prev, save, del, hide, show, undo, redo, esc, ai) = ctx.input_mut(|i| {
             (
                 keys.class_pressed(i),
                 keys.pressed(i, Action::ResetZoom),
@@ -93,10 +110,15 @@ impl App {
                 keys.pressed(i, Action::Undo),
                 keys.pressed(i, Action::Redo),
                 keys.pressed(i, Action::Deselect),
+                keys.pressed(i, Action::ToggleAi),
             )
         });
         if zoom {
             self.ann.canvas.reset_zoom();
+        }
+        if ai && self.ann.detail.as_ref().map(|d| d.ai.is_some()).unwrap_or(false) {
+            self.ann.ai_visible = !self.ann.ai_visible;
+            self.status(ctx, if self.ann.ai_visible { "AI colours: shown" } else { "AI colours: hidden" });
         }
 
         if let Some(d) = digit {
@@ -157,7 +179,15 @@ impl App {
 
         self.ui_status_bar(ctx);
         self.ui_right_panel(ctx, &classes);
+        self.ui_conflict_bar(ctx);
         self.ui_problem_banner(ctx);
+
+        // The AI admin's result per box id: (colour group, words for the label).
+        let ai_map: Option<HashMap<i64, (String, String)>> = if self.ai_colours() {
+            self.ann.detail.as_ref().and_then(|d| d.ai.as_ref()).map(|a| a.boxes.iter().map(|b| (b.id, (b.shown_state().to_string(), b.tag()))).collect())
+        } else {
+            None
+        };
 
         // ---------- canvas ----------
         let mut events = Vec::new();
@@ -176,8 +206,19 @@ impl App {
                 return;
             }
             // No box drawing on a classification image.
-            let interactive = self.ann.popup.is_none() && !self.ann.confirm_clear && self.ann.flag_dialog.is_none() && self.relogin.is_none() && !self.is_classification();
-            let color_of = |a: &Annotation| parse_color(&a.class_color, a.class_id);
+            let interactive = self.ann.popup.is_none()
+                && !self.ann.confirm_clear
+                && self.ann.flag_dialog.is_none()
+                && self.ann.ticket_dialog.is_none()
+                && self.ann.conflict.is_none()
+                && self.relogin.is_none()
+                && !self.is_classification();
+            let ai_of = |a: &Annotation| ai_map.as_ref().map(|m| a.id.and_then(|id| m.get(&id)));
+            let color_of = |a: &Annotation| match ai_of(a) {
+                Some(r) => ai_color(r.map(|(s, _)| s.as_str())),
+                None => parse_color(&a.class_color, a.class_id),
+            };
+            let note_of = |a: &Annotation| ai_of(a).flatten().map(|(_, t)| t.clone()).filter(|t| !t.is_empty());
             let ann = &mut self.ann;
             events = ann.canvas.show(
                 ui,
@@ -192,6 +233,7 @@ impl App {
                     draw_color,
                     interactive,
                     color_of: &color_of,
+                    note_of: &note_of,
                 },
             );
         });
@@ -272,6 +314,188 @@ impl App {
         }
 
         self.ui_flag_dialog(ctx);
+        self.ui_ticket_dialog(ctx);
+    }
+
+    /// Merge conflict, git style: my boxes or the server's boxes on the image, a switch
+    /// between them, and three ways to solve it.
+    fn ui_conflict_bar(&mut self, ctx: &egui::Context) {
+        let Some(c) = self.ann.conflict.as_ref() else { return };
+        let (n_mine, n_theirs, show_mine) = (c.mine.len(), c.theirs.len(), c.show_mine);
+        let who = c.who.clone().map(|w| format!(" (last saved by {w})")).unwrap_or_default();
+        let mut show: Option<bool> = None;
+        let mut pick: Option<ConflictChoice> = None;
+        egui::TopBottomPanel::top("conflict_bar").frame(egui::Frame::new().fill(Color32::from_rgb(0x45, 0x32, 0x0c)).inner_margin(egui::Margin::symmetric(10, 6))).show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("⚠ Merge conflict").color(AMBER).strong().size(15.0));
+                ui.label(format!("Someone else changed the boxes of this image after you opened it{who}. Your boxes are kept on this PC. Pick which version to keep."));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Showing:");
+                let tab = |ui: &mut egui::Ui, on: bool, text: String| ui.add(egui::Button::new(if on { RichText::new(text).strong() } else { RichText::new(text) }).fill(if on { SELECTION } else { BUTTON })).clicked();
+                if tab(ui, show_mine, format!("Mine ({n_mine})")) {
+                    show = Some(true);
+                }
+                if tab(ui, !show_mine, format!("Server ({n_theirs})")) {
+                    show = Some(false);
+                }
+                ui.separator();
+                if ui.button(RichText::new("Keep mine").color(EMERALD).strong()).on_hover_text("Send your boxes again. They replace the server's boxes.").clicked() {
+                    pick = Some(ConflictChoice::Mine);
+                }
+                if ui.button(RichText::new("Take theirs").strong()).on_hover_text("Use the server's boxes. Your changes to this image are dropped.").clicked() {
+                    pick = Some(ConflictChoice::Theirs);
+                }
+                if ui.button(RichText::new("Keep both").color(BLUE_INFO).strong()).on_hover_text("Put both sets on the image. Delete the doubles, then save.").clicked() {
+                    pick = Some(ConflictChoice::Both);
+                }
+            });
+        });
+        if let Some(m) = show {
+            self.conflict_show(m);
+        }
+        if let Some(p) = pick {
+            self.resolve_conflict(ctx, p);
+        }
+    }
+
+    /// "I think the AI is wrong": a short reason, saved in the outbox and sent like a save.
+    fn ui_ticket_dialog(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.ann.ticket_dialog.as_mut() else { return };
+        let (mut go, mut close) = (false, false);
+        egui::Modal::new(egui::Id::new("ticket_dialog")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("I think the AI is wrong");
+            ui.label(RichText::new(&t.what).strong());
+            ui.label("Say why in a few words. A data admin reads it and decides.");
+            ui.add_space(4.0);
+            let r = ui.add(egui::TextEdit::multiline(&mut t.reason).hint_text("For example: this is a pothole, not a crack").desired_rows(3).desired_width(f32::INFINITY));
+            if t.reason.is_empty() && !r.has_focus() {
+                r.request_focus();
+            }
+            ui.horizontal(|ui| {
+                go = ui.add_enabled(!t.reason.trim().is_empty(), egui::Button::new(RichText::new("Send ticket").strong())).clicked();
+                close = ui.button("Cancel").clicked();
+            });
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                close = true;
+            }
+        });
+        if go {
+            if let Some(t) = self.ann.ticket_dialog.take() {
+                self.send_ticket(ctx, t);
+            }
+        } else if close {
+            self.ann.ticket_dialog = None;
+        }
+    }
+
+    /// The AI admin's result for this image: its tag and reason, a switch for the colours,
+    /// the selected box, its fixes, and tickets.
+    fn ui_ai_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(ai) = self.ann.detail.as_ref().and_then(|d| d.ai.clone()) else { return };
+        let ctx = ui.ctx().clone();
+        let colours = self.ai_colours();
+        let pending = self.ann.image_id.and_then(|id| self.backend.as_ref().map(|b| b.outbox.lock().unwrap().pending_tickets(id))).unwrap_or_default();
+        let sel = self.ann.canvas.selected.and_then(|i| self.ann.boxes.get(i)).and_then(|a| ai.box_by_id(a.id)).filter(|_| colours).cloned();
+        let mut ticket: Option<TicketDialog> = None;
+        egui::Frame::new().fill(BG_DARK).stroke(egui::Stroke::new(1.0, BLUE_INFO)).inner_margin(6.0).corner_radius(3.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let tag = ai.tag_text();
+            ui.label(RichText::new(if tag.is_empty() { "AI admin" } else { tag }).color(BLUE_INFO).strong());
+            if !ai.reason.trim().is_empty() {
+                ui.label(ai.reason.trim());
+            }
+            if !ai.summary.trim().is_empty() && ai.summary.trim() != ai.reason.trim() {
+                ui.label(RichText::new(ai.summary.trim()).small().color(MUTED));
+            }
+            if !ai.boxes.is_empty() {
+                let mut on = self.ann.ai_visible;
+                let key = self.keys.label(Action::ToggleAi);
+                if ui.checkbox(&mut on, format!("Show AI colours ({key})")).changed() {
+                    self.ann.ai_visible = on;
+                }
+                if !ai.current {
+                    ui.label(RichText::new("The boxes changed after the AI admin checked this image, so its colours are not shown.").small().color(MUTED));
+                } else if self.ann.ai_edited {
+                    ui.label(RichText::new("You changed the boxes. The colours come back when the image is opened again after saving.").small().color(MUTED));
+                } else if colours {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for (c, t) in [(AI_GOOD, "good"), (AI_WRONG, "wrong"), (AI_UNSURE, "not sure"), (AI_NONE, "no result")] {
+                            ui.label(RichText::new("■").color(c));
+                            ui.label(RichText::new(t).small());
+                        }
+                    });
+                    let wrong = ai.boxes.iter().filter(|b| b.shown_state() == "wrong").count();
+                    let unsure = ai.boxes.iter().filter(|b| b.shown_state() == "unsure").count();
+                    if wrong + unsure > 0 {
+                        ui.label(RichText::new(format!("{wrong} wrong, {unsure} not sure. Click a box to see why.")).small());
+                    }
+                }
+            }
+            // The selected box.
+            if let Some(b) = &sel {
+                ui.separator();
+                ui.label(RichText::new(format!("Box {}: {}", b.number, b.class_name)).strong().color(ai_color(Some(b.shown_state()))));
+                let what = match &b.fixed {
+                    Some(f) => format!("Fixed: was \"{}\", now \"{}\"", f.from, f.to),
+                    None if b.verdict_text.is_empty() => "No result for this box".to_string(),
+                    None => b.verdict_text.clone(),
+                };
+                ui.label(what);
+                if !b.suggested_class.is_empty() && b.fixed.is_none() {
+                    ui.label(format!("Suggested class: {}", b.suggested_class));
+                }
+                if !b.note.trim().is_empty() {
+                    ui.label(RichText::new(b.note.trim()).small().color(MUTED));
+                }
+                if ai.can_ticket && (b.shown_state() == "wrong" || b.fixed.is_some()) && full_button(ui, "I think the AI is wrong…", true).clicked() {
+                    let tag = b.tag();
+                    let what = if tag.is_empty() { format!("Box {}: {}", b.number, b.class_name) } else { format!("Box {}: {} ({tag})", b.number, b.class_name) };
+                    ticket = Some(TicketDialog { box_id: Some(b.id), fix_id: None, what, reason: String::new() });
+                }
+            }
+            if !ai.missed.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("It thinks these have no box:").small().strong());
+                for m in &ai.missed {
+                    ui.label(RichText::new(format!("• {} {}", m.class_name, m.place)).small());
+                }
+            }
+            // Changes the AI admin made to the boxes.
+            if !ai.fixes.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Changed by the AI admin:").small().strong());
+                for f in &ai.fixes {
+                    ui.horizontal_wrapped(|ui| {
+                        let text = if f.kind == "delete" { format!("Deleted a \"{}\" box.", f.from) } else { format!("Changed \"{}\" to \"{}\".", f.from, f.to) };
+                        ui.label(RichText::new(&text).small());
+                        if ai.can_ticket && ui.small_button("Wrong?").on_hover_text("Raise a ticket: you think this change is wrong").clicked() {
+                            ticket = Some(TicketDialog { box_id: None, fix_id: Some(f.id), what: text, reason: String::new() });
+                        }
+                    });
+                }
+            }
+            // Tickets: from the server, and the ones still waiting on this PC.
+            if !ai.tickets.is_empty() || !pending.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Your tickets:").small().strong());
+                for t in &ai.tickets {
+                    ui.label(RichText::new(format!("• {} ({})", t.reason, t.status_text())).small());
+                    if !t.note.trim().is_empty() {
+                        ui.label(RichText::new(format!("  Admin: {}", t.note.trim())).small().color(MUTED));
+                    }
+                }
+                for (_, _, reason) in &pending {
+                    ui.label(RichText::new(format!("• {reason} (waiting to send)")).small().color(AMBER));
+                }
+            }
+        });
+        if let Some(t) = ticket {
+            self.ann.ticket_dialog = Some(t);
+            ctx.request_repaint();
+        }
     }
 
     /// Admins: "Flag as wrong" with a reason. The annotator sees the reason on the image.
@@ -347,7 +571,7 @@ impl App {
             return;
         }
         let reason = d.flag_reason.clone().filter(|s| !s.trim().is_empty());
-        let by = d.flagged_by_name.clone().unwrap_or_else(|| "a reviewer".into());
+        let by = d.flagged_by_text();
         let admin = self.is_admin();
         let kinds: Vec<(String, usize)> = kinds.into_iter().map(|(k, n)| (k.to_string(), n)).collect();
         let fill = if flagged { Color32::from_rgb(0x4a, 0x1c, 0x1c) } else { Color32::from_rgb(0x45, 0x32, 0x0c) };
@@ -489,7 +713,7 @@ impl App {
                 }
 
                 // ---------- flagged ----------
-                let flagged = self.ann.detail.as_ref().filter(|d| d.verification_status == "flagged").map(|d| (d.flag_reason.clone().unwrap_or_default(), d.flagged_by_name.clone().unwrap_or_default()));
+                let flagged = self.ann.detail.as_ref().filter(|d| d.verification_status == "flagged").map(|d| (d.flag_reason.clone().unwrap_or_default(), d.flagged_by_text()));
                 if let Some((reason, by)) = flagged {
                     egui::Frame::new().fill(Color32::from_rgb(0x4a, 0x1c, 0x1c)).stroke(egui::Stroke::new(1.0, RED)).inner_margin(6.0).corner_radius(3.0).show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -503,6 +727,11 @@ impl App {
                     });
                 } else if self.ann.detail.as_ref().map(|d| d.verification_status == "rectified").unwrap_or(false) {
                     ui.vertical_centered(|ui| ui.label(RichText::new("✔ Rectified, waiting for review").color(ORANGE).small()));
+                }
+
+                // ---------- AI admin ----------
+                if !classification {
+                    self.ui_ai_panel(ui);
                 }
 
                 ui.add_space(6.0);
@@ -534,6 +763,9 @@ impl App {
                 let avail = ui.available_height();
                 let list_h = ((avail - 150.0) / 2.0).max(80.0);
                 let visible_idx: Vec<usize> = (0..self.ann.boxes.len()).filter(|&i| self.ann.filter_class.map(|c| c == self.ann.boxes[i].class_label).unwrap_or(true)).collect();
+                // With the AI colours on, the list uses them too, with the AI's few words.
+                let ai = if self.ai_colours() { self.ann.detail.as_ref().and_then(|d| d.ai.clone()) } else { None };
+                let editable = self.ann.conflict.is_none();
                 egui::Frame::new().stroke(egui::Stroke::new(1.0, BORDER)).fill(BG).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -541,19 +773,26 @@ impl App {
                         for &i in &visible_idx[range] {
                             let a = &self.ann.boxes[i];
                             let issue = a.has_quality_issue();
+                            let ai_box = ai.as_ref().map(|o| o.box_by_id(a.id));
                             let text = if issue {
                                 RichText::new(format!("{}. {}   ⚠ {}", i + 1, a.class_name, qa_text(&a.quality_status))).color(super::review::qa_color(&a.quality_status))
+                            } else if let Some(t) = ai_box.flatten().map(|b| b.tag()).filter(|t| !t.is_empty()) {
+                                RichText::new(format!("{}. {}   {t}", i + 1, a.class_name))
                             } else {
                                 RichText::new(format!("{}. {}", i + 1, a.class_name))
                             };
-                            let mut r = list_row(ui, self.ann.canvas.selected == Some(i), Some(parse_color(&a.class_color, a.class_id)), text, 20.0);
+                            let swatch = match ai_box {
+                                Some(b) => ai_color(b.map(|b| b.shown_state())),
+                                None => parse_color(&a.class_color, a.class_id),
+                            };
+                            let mut r = list_row(ui, self.ann.canvas.selected == Some(i), Some(swatch), text, 20.0);
                             if issue {
                                 r = r.on_hover_text(qa_hint(&a.quality_status));
                             }
-                            if r.clicked() {
+                            if r.clicked() && editable {
                                 self.ann.canvas.selected = Some(i);
                             }
-                            if r.double_clicked() || r.secondary_clicked() {
+                            if editable && (r.double_clicked() || r.secondary_clicked()) {
                                 let pre = classes.iter().position(|c| c.id == self.ann.boxes[i].class_label);
                                 self.ann.popup = Some(ClassPopup::new(PopupTarget::Edit(i), pre));
                             }
@@ -564,10 +803,10 @@ impl App {
                 if let Some(a) = self.ann.canvas.selected.and_then(|i| self.ann.boxes.get(i)).filter(|a| a.has_quality_issue()) {
                     ui.label(RichText::new(format!("⚠ {}", qa_hint(&a.quality_status))).color(super::review::qa_color(&a.quality_status)).small());
                 }
-                if full_button(ui, format!("Delete Box ({})", self.keys.label(Action::Delete)), self.ann.canvas.selected.is_some()).clicked() {
+                if full_button(ui, format!("Delete Box ({})", self.keys.label(Action::Delete)), editable && self.ann.canvas.selected.is_some()).clicked() {
                     self.delete_selected(ctx);
                 }
-                if full_button(ui, "Clear All", !self.ann.boxes.is_empty()).clicked() {
+                if full_button(ui, "Clear All", editable && !self.ann.boxes.is_empty()).clicked() {
                     self.ann.confirm_clear = true;
                 }
                 }
@@ -577,7 +816,14 @@ impl App {
                 // ---------- images on this page ----------
                 ui.label(RichText::new("Images:").strong());
                 let items: Vec<(i64, String, String, String)> = self.page_items().iter().map(|i| (i.id, i.filename.clone(), i.status.clone(), i.verification_status.clone())).collect();
-                let pending: std::collections::HashSet<i64> = self.backend.as_ref().map(|b| b.outbox.lock().unwrap().items.iter().map(|i| i.image_id).collect()).unwrap_or_default();
+                let (pending, conflicts): (std::collections::HashSet<i64>, std::collections::HashSet<i64>) = self
+                    .backend
+                    .as_ref()
+                    .map(|b| {
+                        let ob = b.outbox.lock().unwrap();
+                        (ob.items.iter().map(|i| i.image_id).collect(), ob.conflict_ids())
+                    })
+                    .unwrap_or_default();
                 let mut open: Option<usize> = None;
                 let cur = self.ann.index;
                 egui::Frame::new().stroke(egui::Stroke::new(1.0, BORDER)).fill(BG).show(ui, |ui| {
@@ -598,7 +844,9 @@ impl App {
                         for i in range {
                             let (id, name, st, rv) = &items[i];
                             let mut t = name.clone();
-                            if pending.contains(id) {
+                            if conflicts.contains(id) {
+                                t.push_str("  ⚠ conflict");
+                            } else if pending.contains(id) {
                                 t.push_str("  ⟳");
                             }
                             if list_row(ui, i == cur, Some(status_color(st, rv)), t, 20.0).clicked() {
@@ -653,6 +901,7 @@ impl App {
     }
 
     fn ui_status_bar(&mut self, ctx: &egui::Context) {
+        let mut bell = false;
         egui::TopBottomPanel::bottom("status_bar").frame(egui::Frame::new().fill(BG_DARK).inner_margin(egui::Margin::symmetric(8, 4))).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let msg = match &self.ann.status_msg {
@@ -708,8 +957,12 @@ impl App {
                     ui.label(RichText::new(format!("Progress: {done}/{total} ({:.0}%)", pct * 100.0)).color(BLUE_INFO).strong());
                     ui.separator();
                     self.connection_badge(ui);
+                    bell = self.notif_button(ui);
                 });
             });
         });
+        if bell {
+            self.toggle_notifications();
+        }
     }
 }

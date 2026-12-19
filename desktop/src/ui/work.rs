@@ -67,8 +67,14 @@ impl App {
                     if ui.add_enabled(!self.work.loading, egui::Button::new("⟳ Refresh")).clicked() {
                         self.refresh_work();
                     }
+                    if ui.button("⚙ Settings").on_hover_text("Disk space each batch uses on this PC").clicked() {
+                        self.open_settings();
+                    }
                     if ui.button("Shortcuts").on_hover_text("See the keyboard shortcuts and set your own").clicked() {
                         self.open_keys_dialog();
+                    }
+                    if self.notif_button(ui) {
+                        self.toggle_notifications();
                     }
                     if let Some(s) = &self.session {
                         ui.label(RichText::new(format!("{}  ·  {}", s.user.display_name(), s.user.role.replace('_', " "))).color(MUTED));
@@ -124,8 +130,8 @@ impl App {
                 ui.add(egui::ProgressBar::new(pct).desired_width(220.0).text(format!("{:.0}%", pct * 100.0)).fill(Color32::from_rgb(0, 0xaa, 0)));
                 ui.separator();
                 ui.label(RichText::new(format!("Offline cache: {}", human_bytes(self.work.cache_size))).color(MUTED));
-                if ui.small_button("Clear cache").on_hover_text("Delete downloaded images from this PC. Unsynced work is kept.").clicked() {
-                    self.work.confirm_clear_cache = true;
+                if ui.small_button("Manage").on_hover_text("See and remove what is saved on this PC, per batch").clicked() {
+                    self.open_settings();
                 }
                 let (_, failed) = self.outbox_counts();
                 if failed > 0 && ui.small_button(RichText::new(format!("⚠ {failed} rejected changes")).color(RED)).clicked() {
@@ -147,7 +153,8 @@ impl App {
             }
 
             // ---------- table ----------
-            let downloading = self.backend.as_ref().map(|b| b.downloading.load(Ordering::Relaxed)).unwrap_or(false);
+            // A download the app started by itself gives way to one the user asks for.
+            let downloading = self.backend.as_ref().map(|b| b.downloading.load(Ordering::Relaxed) && !b.dl_auto.load(Ordering::Relaxed)).unwrap_or(false);
             let outbox = self.backend.as_ref().map(|b| b.outbox.clone());
             TableBuilder::new(ui)
                 .striped(true)
@@ -245,12 +252,12 @@ impl App {
             Action::Download(id) => {
                 if let Some(b) = &self.backend {
                     self.work.downloads.insert(id, (0, 0, 0, false, None));
-                    crate::worker::start_download(b, id);
+                    crate::worker::start_download(b, id, false);
                 }
             }
             Action::Cancel => {
                 if let Some(b) = &self.backend {
-                    b.cancel_download.store(true, Ordering::Relaxed);
+                    b.stop_download();
                 }
             }
             Action::OpenProject(k) => self.work.project = Some(k),
@@ -299,8 +306,8 @@ impl App {
             ui.label(RichText::new(format!("Done: {done}")).color(EMERALD).strong());
             ui.separator();
             ui.label(RichText::new(format!("Offline cache: {}", human_bytes(self.work.cache_size))).color(MUTED));
-            if ui.small_button("Clear cache").on_hover_text("Delete downloaded images from this PC. Unsynced work is kept.").clicked() {
-                self.work.confirm_clear_cache = true;
+            if ui.small_button("Manage").on_hover_text("See and remove what is saved on this PC, per batch").clicked() {
+                self.open_settings();
             }
             let (_, failed) = self.outbox_counts();
             if failed > 0 && ui.small_button(RichText::new(format!("⚠ {failed} rejected changes")).color(RED)).clicked() {
@@ -425,8 +432,8 @@ impl App {
             ui.label(RichText::new(format!("QA issues: {qa}")).color(if qa > 0 { AMBER } else { MUTED }).strong());
             ui.separator();
             ui.label(RichText::new(format!("Offline cache: {}", human_bytes(self.work.cache_size))).color(MUTED));
-            if ui.small_button("Clear cache").on_hover_text("Delete downloaded images from this PC. Unsynced work is kept.").clicked() {
-                self.work.confirm_clear_cache = true;
+            if ui.small_button("Manage").on_hover_text("See and remove what is saved on this PC, per batch").clicked() {
+                self.open_settings();
             }
             let (_, failed) = self.outbox_counts();
             if failed > 0 && ui.small_button(RichText::new(format!("⚠ {failed} rejected changes")).color(RED)).clicked() {
@@ -444,7 +451,7 @@ impl App {
             return;
         }
 
-        let downloading = self.backend.as_ref().map(|b| b.downloading.load(Ordering::Relaxed)).unwrap_or(false);
+        let downloading = self.backend.as_ref().map(|b| b.downloading.load(Ordering::Relaxed) && !b.dl_auto.load(Ordering::Relaxed)).unwrap_or(false);
         let outbox = self.backend.as_ref().map(|b| b.outbox.clone());
         TableBuilder::new(ui)
             .striped(true)
@@ -593,9 +600,15 @@ impl App {
             });
             if go {
                 if let Some(b) = &self.backend {
+                    // Stop saving batches in the background too. A batch starts again when
+                    // one of its images is opened after the next start of the app.
+                    for batch in b.store.auto_downloads() {
+                        b.forget_download(batch);
+                    }
                     b.store.clear_cache();
                     self.work.cache_size = b.store.cache_size();
                 }
+                self.work.downloads.clear();
                 self.work.confirm_clear_cache = false;
                 self.refresh_work();
             } else if close {

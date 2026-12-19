@@ -11,6 +11,9 @@ A small native app for data annotators and reviewers, for Linux and Windows 10/1
 1. **Needs fixing tab** in each batch. It lists their images a reviewer flagged, with the reason.
 2. **A red bar over the image** with the flag reason and who flagged it. After fixing, they click "Mark as Rectified".
 3. **Quality check problems on the boxes.** Boxes the quality check found blurry, pixelated or too small get a dashed outline and a "⚠ blurry" tag. Clicking the box in the list says what to check. Moving or resizing the box clears the tag.
+4. **AI admin results.** On an image the AI admin flagged back, the boxes get its colours: green is good, red is wrong (with a short note like "should be person"), yellow is not sure, grey has no result. The right panel shows "Flagged by the AI admin", its reason, and what it thinks is missing. Ctrl+I or the checkbox hides the colours. The app asks the server for these results only for images that have one, and keeps them with the image for offline use. The colours go away once the boxes change.
+5. **"I think the AI is wrong".** Select a red or fixed box (or use "Wrong?" next to a change the AI admin made) and give a short reason. The ticket is saved on the PC first and sent like a save.
+6. **Notifications.** The 🔔 in the top bar shows the unread count. The list opens on click. A message about an image opens that image. The app asks the server once a minute, on the sync thread.
 
 ## Review (admins)
 
@@ -134,9 +137,25 @@ To roll back, publish the old code with a higher version number. Apps never move
 
 ### Offline
 
-- Use **Download for offline** on My Work before going offline. It saves the image list, boxes and image files of the whole batch.
-- Without network you can open any image that was downloaded or opened before. Saves pile up in the outbox. The status bar shows "Offline" and "N to sync".
-- When the server is back, the outbox is sent by itself. Nothing needs to be clicked.
+- When an annotator opens an image, the app starts saving the whole batch on the PC by itself (image list, boxes, image files). It uses the one download thread at low priority, gets one file at a time, and pauses while the annotator waits for an image. After a restart it goes on where it stopped (`downloads.json`).
+- **Download for offline** on My Work still does the same thing at once, with progress.
+- Without network you can open any image that was downloaded or opened before. Saves pile up in the outbox. A red ribbon says "Server not reachable. Your changes are saved on this PC (N waiting)".
+- When the server is back, the outbox is sent by itself, oldest first. Nothing needs to be clicked.
+- The PC copy of a batch stays after the saves are sent. It is removed by itself when the batch is done and fully verified. **Settings** (on My Work) shows the disk use per batch and can remove one. Images with changes not sent yet are always kept.
+
+### Merge conflict
+
+- When an image opens, the app notes a short fingerprint of its boxes (`boxes_hash`). Each save sends it back.
+- If someone else changed the boxes since, the server refuses the save. Nothing is overwritten.
+- The image then shows a "Merge conflict" bar. "Mine" and "Server" switch between the two sets of boxes. Pick one:
+  1. **Keep mine**: send my boxes again. They replace the server's boxes.
+  2. **Take theirs**: drop my changes to this image.
+  3. **Keep both**: put both sets on the image. Delete the doubles, then save.
+- Until it is solved, the image list marks the image and the ribbon counts it. My boxes are kept in `conflicts.json`, so a restart does not lose them.
+
+### Older servers
+
+The app checks for each new feature. If the server has no AI admin, no notifications or no save check, that part is hidden and the rest works as before.
 - If the server refuses a change for good (for example, the image was reassigned to someone else), the change is moved to a "rejected" list on My Work. It is never dropped silently.
 - Logging out with unsynced changes is allowed. They are kept and sent the next time the same user logs in on that PC.
 
@@ -147,7 +166,9 @@ To roll back, publish the old code with a higher version number. Apps never move
 | `~/.config/drishti-desktop/config.json` | Server address, last username, settings, login token (mode 600) |
 | `~/.local/share/drishti-desktop/<server>/u<user_id>/outbox.json` | Changes not sent yet |
 | `~/.local/share/drishti-desktop/<server>/u<user_id>/failed.json` | Changes the server rejected |
-| `~/.local/share/drishti-desktop/<server>/u<user_id>/images/` | Cached images and boxes. "Clear cache" on My Work empties it. |
+| `~/.local/share/drishti-desktop/<server>/u<user_id>/conflicts.json` | Saves waiting for a merge conflict choice |
+| `~/.local/share/drishti-desktop/<server>/u<user_id>/downloads.json` | Batches the app is saving on the PC by itself |
+| `~/.local/share/drishti-desktop/<server>/u<user_id>/images/` | Cached images, boxes and AI admin results. Settings on My Work shows and removes it. |
 | `~/.local/share/drishti-desktop/app/` | Downloaded update (binary + `current` version file) |
 
 ## Controls
@@ -168,6 +189,7 @@ Same as the PyQt tool, plus redo and a zoom reset.
 | Undo / redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 | Copy / paste boxes | Ctrl+C (selected box, or all) / Ctrl+V (replaces boxes) |
 | Hide / show boxes | Ctrl+H toggles, Ctrl+A shows |
+| Hide / show AI admin colours | Ctrl+I |
 | Zoom | Mouse wheel at the cursor. Ctrl+0 or "Fit" resets. |
 | Pan | Right or middle drag while zoomed in |
 
