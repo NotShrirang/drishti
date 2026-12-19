@@ -14,6 +14,7 @@ import {
   formatDuration,
 } from "../services/upload";
 import { ProjectFormModal } from "./Projects";
+import CropDatasetDialog from "../components/CropDatasetDialog";
 import { apiErrorText } from "../utils/apiError";
 import { AuthImage } from "../hooks/useAuthImage.jsx";
 import StreamImportProgress, { formatBytes as formatSize } from "../components/StreamImportProgress";
@@ -57,6 +58,7 @@ export default function Batches() {
   const [isLoading, setIsLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditProject, setShowEditProject] = useState(false);
+  const [showCrops, setShowCrops] = useState(false);
   const [movingBatch, setMovingBatch] = useState(null);
   const [addingTo, setAddingTo] = useState(null); // the batch that gets new data
   const [downloadingBatch, setDownloadingBatch] = useState(null);
@@ -203,15 +205,28 @@ export default function Batches() {
           </p>
         </div>
         {hasAdminAccess() && (
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors w-full md:w-auto flex-shrink-0"
-          >
-            <Plus className="w-5 h-5" />
-            <span>New Batch</span>
-          </button>
+          <div className="flex flex-col md:flex-row gap-2 w-full md:w-auto flex-shrink-0">
+            {project.task_type !== "classification" && batches.length > 0 && (
+              <button
+                onClick={() => setShowCrops(true)}
+                className="flex items-center justify-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-4 py-2.5 rounded-lg transition-colors"
+                title="Cut the boxes out of the images and save them as a classification batch"
+              >
+                <Scissors className="w-5 h-5" />
+                <span>Make classification data</span>
+              </button>
+            )}
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg transition-colors"
+            >
+              <Plus className="w-5 h-5" />
+              <span>New Batch</span>
+            </button>
+          </div>
         )}
       </div>
+      {showCrops && <CropDatasetDialog project={project} onClose={() => setShowCrops(false)} />}
 
       {/* Batches Grid */}
       {batches.length === 0 ? (

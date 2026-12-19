@@ -1,7 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from . import (views, desktop_views, dashboard_views, downtime_views, project_views, training_views,
-               uploads, ai_admin_views)
+               uploads, ai_admin_views, crop_views)
 
 router = DefaultRouter()
 router.register(r'users', views.UserViewSet)
@@ -69,5 +69,9 @@ urlpatterns = [
     path('ai-admin/undo/', ai_admin_views.undo, name='ai-admin-undo'),
     path('ai-admin/recheck/', ai_admin_views.recheck, name='ai-admin-recheck'),
     path('ai-admin/compare/', ai_admin_views.compare, name='ai-admin-compare'),
+    # Make a classification batch from the boxes of detection batches. See crops.py.
+    path('crops/options/', crop_views.options, name='crops-options'),
+    path('crops/preview/', crop_views.preview, name='crops-preview'),
+    path('crops/', crop_views.create, name='crops-create'),
 ]
 

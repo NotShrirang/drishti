@@ -59,6 +59,27 @@ You can re-assign later via **Reallocate** — Drishti will show a "Load Balance
    - Include images, annotations, or both.
    - Server-side zipping runs async — track progress and download when ready.
 
+### Admin: make classification data from boxes
+
+A detection project can be turned into data for a classifier. Each box is cut out of its image and saved as one small image (a "crop") with the class of the box.
+
+1. Open the detection project and click **Make classification data**.
+2. Pick the batches and the image statuses to read.
+3. Pick where the boxes come from:
+   - **The boxes on the images.** Use this for annotated images.
+   - **Run a model.** Use this for images that are not annotated. A detection model from the Models page finds the boxes. The source images are not changed.
+4. Pick how to cut:
+   - **Tight**: exactly the box.
+   - **Padding**: the box and some of the picture around it.
+   - **Square**: a square around the box, filled with the real picture.
+   - **Letterbox**: the box in a square with grey bars, so the object keeps its shape.
+5. Click **Preview** to see the counts and a few sample crops. Untick a class to leave it out.
+6. Pick a new classification project or an existing one, name the new batch, and click **Make crops**.
+
+The new batch shows its progress and becomes "ready" when all crops are made. The file name of a crop ends with the id of its source image and the number of the box, so a crop can be traced back.
+
+The work runs inside the web server. A restart of the backend while crops are being made stops the job, and the batch stays "processing". Delete that batch and start again.
+
 ## Annotate view
 
 The canvas is the heart of the product. Key interactions:

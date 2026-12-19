@@ -262,6 +262,15 @@ export const trainingAPI = {
 };
 
 // The AI admin: checks annotated images by itself (admins only).
+// Make a classification batch from the boxes of detection batches.
+export const cropsAPI = {
+  options: () => api.get('/crops/options/'),
+  // options: which batches, the crop style and so on. Gives counts and a few sample crops.
+  preview: (options) => api.post('/crops/preview/', { options }),
+  // body: { options, project_id or project_name, batch_name }
+  create: (body) => api.post('/crops/', body),
+};
+
 export const aiAdminAPI = {
   status: () => api.get('/ai-admin/status/'),
   // Turns the judge model on or off. The worker starts or stops it within seconds.
