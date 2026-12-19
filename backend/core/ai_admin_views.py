@@ -327,8 +327,16 @@ def decisions(request):
     rows = _filtered(request.query_params).select_related('image', 'batch')
     start = (page - 1) * PAGE_SIZE
     items = list(rows[start:start + PAGE_SIZE + 1])
+    # How many images have each result, for the buttons above the list. The chosen result
+    # is left out of this filter, so the other buttons keep their numbers.
+    wide = request.query_params.copy()
+    wide.pop('verdict', None)
+    counts = {'total': 0}
+    for row in _filtered(wide).order_by().values('verdict').annotate(n=Count('id')):
+        counts[row['verdict']] = row['n']
+        counts['total'] += row['n']
     return Response({'results': [decision_json(d) for d in items[:PAGE_SIZE]],
-                     'page': page, 'has_more': len(items) > PAGE_SIZE})
+                     'page': page, 'has_more': len(items) > PAGE_SIZE, 'counts': counts})
 
 
 @api_view(['GET'])

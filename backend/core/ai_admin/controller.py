@@ -63,7 +63,7 @@ def command(fraction, shared=False):
         '--gpu-memory-utilization', str(fraction),
         '--max-model-len', str(config.QWEN_MAX_TOKENS_SHARED if shared else config.QWEN_MAX_TOKENS),
         # One frame, plus the pictures the tools send back. No video.
-        '--limit-mm-per-prompt', '{"image": 6, "video": 0}',
+        '--limit-mm-per-prompt', '{"image": %d, "video": 0}' % config.QWEN_MAX_IMAGES,
         '--enable-auto-tool-choice',
         '--tool-call-parser', config.QWEN_TOOL_PARSER,
         '--api-key', config.JUDGE_API_KEY,

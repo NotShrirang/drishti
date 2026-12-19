@@ -10,7 +10,7 @@ It works on detection projects. Classification projects are planned for later.
 | --- | --- | --- |
 | Worker | container `drishti-ai-admin` (`manage.py ai_admin`) | Picks waiting frames, runs the checks, saves decisions. Also starts and stops the judge model. |
 | Judge model | container `drishti-qwen` (vLLM with Qwen3-VL 4B, fp16) | Looks at one frame with its boxes and gives a verdict per box. |
-| Page | web app, "AI Verification" in the sidebar (admins only) | On/off switch, live view, decisions, per-project mode, comparison with people. |
+| Page | web app, "AI Verification" in the sidebar (admins only) | On/off switch and per-project mode at the top. Two tabs: Results (what it decided, and how it compares with people) and Watch it work (live view). |
 
 The worker talks to the web app only through the database. The web server never touches Docker.
 
@@ -46,17 +46,17 @@ Each frame also gets a 64-bit fingerprint of its picture. Two frames whose finge
 
 ## Modes, per project
 
-Set on the Projects tab of the page.
+Set in the "Projects" box at the top of the page. The page calls shadow mode "Test run".
 
 | Mode | What happens |
 | --- | --- |
 | Off | The AI admin does not look at the project. |
-| Shadow | It decides and stores its decisions, but changes no image. Use this first. |
+| Test run (shadow) | It decides and stores its decisions, but changes no image. Use this first. |
 | Live | It verifies and flags images by itself, as the user `ai_admin`. Annotators get its flags like flags from a person. |
 
 In both modes the AI admin only takes annotated images that nobody reviewed yet. It never checks an image that a person already verified or flagged.
 
-Start every project in Shadow. When your reviewers later verify or flag images that the AI admin already looked at, the Compare tab shows how often the two agree. Go Live when "auto-verify precision" is high enough (aim for 99%). For a number right away, without waiting for reviewers, use the eval command below.
+Start every project with a test run. When your reviewers later verify or flag images that the AI admin already looked at, "Does it agree with your reviewers?" at the bottom of the Results tab shows how often the two agree. Go Live when "When it verifies, is it right?" is high enough (aim for 99%). For a number right away, without waiting for reviewers, use the eval command below.
 
 ## The judge model and the GPUs
 
@@ -75,7 +75,7 @@ The first start downloads the model (about 9 GB) into the Docker volume `drishti
 ## Guardrails
 
 - **Kill switch.** Set a project to Off, or turn the judge model off.
-- **Revert.** The "Revert AI changes" button at the top of the page puts images back to how they were before the AI admin changed them. Choose a project, and if you want one batch and a time range. It counts first, then asks. A single image can be reverted from its decision (open it in the Decisions tab, "Revert this change"). Images that a person changed since are skipped. The AI admin does not check a reverted image again unless its boxes change.
+- **Revert.** The "Revert AI changes" button at the top of the page puts images back to how they were before the AI admin changed them. Choose a project, and if you want one batch and a time range. It counts first, then asks. A single image can be reverted from its decision (open it in the Results tab, "Revert this change"). Images that a person changed since are skipped. The AI admin does not check a reverted image again unless its boxes change.
 - **Auto pause.** If more than 60% of the last 200 live decisions of a project are flags, the AI admin pauses its live work on that project and the page shows why.
 - **Audit of copies.** 2% of the similar frames go to the judge anyway. The page warns when the judge disagrees with the copy too often.
 - **Flag rate alert.** The page warns when the flag rate of the last hour is far above the last day.

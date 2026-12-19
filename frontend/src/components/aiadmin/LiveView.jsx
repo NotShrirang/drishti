@@ -169,7 +169,7 @@ function StepList({ slot }) {
         <li className="pt-2 border-t border-slate-200">
           <VerdictBadge verdict={slot.verdict.verdict} source={slot.verdict.source} />
           {slot.verdict.mode === "shadow" && slot.verdict.decision && (
-            <span className="ml-2 text-xs text-slate-500">shadow mode, the image is not changed</span>
+            <span className="ml-2 text-xs text-slate-500">test run, the image is not changed</span>
           )}
           {slot.verdict.reason && <p className="mt-1 text-slate-700">{slot.verdict.reason}</p>}
           {slot.verdict.source && (
@@ -401,31 +401,26 @@ export default function LiveView({ workerAlive, judgeStatus, onOpenDecision }) {
               </button>
             ))}
           </div>
-          {active.map((n) => (
-            <button
-              key={n}
-              onClick={() => {
-                setFollowSlot(n);
-                setFollow(true);
-              }}
-              className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs border transition-colors ${
-                follow && followed === n
-                  ? "bg-violet-600 text-white border-violet-600"
-                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
-              }`}
-              title={slots[n]?.facts?.filename}
-            >
-              <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-violet-100 text-violet-700 font-semibold">
-                {n === 0 ? <Bot className="w-3 h-3" /> : n}
-              </span>
-              {n === 0 ? "Fast lane" : `AI ${n}`}
-              {slots[n]?.verdict ? (
-                <span className={`w-2 h-2 rounded-full ${verdictOf(slots[n].verdict.verdict).dot}`} />
-              ) : (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              )}
-            </button>
-          ))}
+          {/* The AI admin works on several frames at once. One of them is shown. */}
+          {active.length > 1 && (
+            <label className="inline-flex items-center gap-1.5 text-sm text-slate-600">
+              It works on {active.length} frames at once. Showing
+              <select
+                value={followed ?? ""}
+                onChange={(e) => {
+                  setFollowSlot(Number(e.target.value));
+                  setFollow(true);
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800"
+              >
+                {active.map((n) => (
+                  <option key={n} value={n}>
+                    {n === 0 ? "quick checks" : `number ${n}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {idle && (
             <span className="text-sm text-slate-500">
               {!workerAlive
@@ -440,7 +435,7 @@ export default function LiveView({ workerAlive, judgeStatus, onOpenDecision }) {
           <p className="text-xs text-slate-500 mb-2">
             The AI admin works faster than a person can read, on several frames at the same time. This view
             shows one frame at a time and then jumps to the newest one
-            {skipped ? ` (${skipped} frames not shown so far)` : ""}. Every decision is in the Decisions tab.
+            {skipped ? ` (${skipped} frames not shown so far)` : ""}. Every result is in the Results tab.
           </p>
         )}
 

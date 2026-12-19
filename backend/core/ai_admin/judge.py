@@ -290,12 +290,18 @@ def _corner_iou(box, corners):
 
 # ---------------------------------------------------------------- the agent graph
 
+# The tools that answer with a picture.
+PICTURE_TOOLS = ('view_neighbor_frame', 'zoom_box')
+
+
 class JudgeState(TypedDict, total=False):
     messages: Annotated[list, operator.add]
     # How many times tools were used.
     rounds: int
     # How many model calls were made.
     calls: int
+    # How many pictures the tools sent back so far. The model server takes only a few per frame.
+    pictures: int
     verdict: Optional[dict]
     error: str
     # True when the model server failed. Then the frame has no verdict at all, good or bad.
@@ -333,8 +339,17 @@ def build_judge_graph(llm, ctx_of):
                     'rounds': state.get('rounds', 0) + 1}
         out, pictures = [], []
         verdict, used_tool = None, False
+        # The model may ask for several pictures in one go (zoom into every box). The server
+        # refuses a conversation with too many pictures, so there is a budget per frame.
+        shown = state.get('pictures', 0)
         for call in calls:
             name, args = call.get('name', ''), call.get('args') or {}
+            if name in PICTURE_TOOLS and shown + len(pictures) >= cfg.JUDGE_TOOL_PICTURES:
+                used_tool = True
+                out.append(ToolMessage('No more pictures can be shown for this frame. Decide with what you have '
+                                       'seen. A box you could not look at closely counts as correct.',
+                                       tool_call_id=call['id']))
+                continue
             if name == 'submit_verdict':
                 cleaned, problem = clean_verdict(args, ctx.frame)
                 if cleaned is not None:
@@ -355,7 +370,7 @@ def build_judge_graph(llm, ctx_of):
         if pictures and verdict is None:
             out.append(HumanMessage(content=[{'type': 'text', 'text': 'Here is what you asked to see.'}]
                                     + [{'type': 'image_url', 'image_url': {'url': url}} for url in pictures]))
-        update = {'messages': out, 'verdict': verdict}
+        update = {'messages': out, 'verdict': verdict, 'pictures': shown + len(pictures)}
         if used_tool or verdict is None:
             update['rounds'] = state.get('rounds', 0) + 1
         return update

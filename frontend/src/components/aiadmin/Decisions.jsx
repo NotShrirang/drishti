@@ -8,15 +8,14 @@ import { formatDateTime } from "../training/status";
 import { usePolling } from "../training/usePolling";
 import FrameView from "./FrameView";
 import { VerdictBadge } from "./parts";
-import { SOURCE_LABELS, toolText } from "./verdicts";
+import { SOURCE_LABELS, VERDICTS, toolText } from "./verdicts";
 
 const VERDICT_FILTERS = [
-  { value: "", label: "All decisions" },
-  { value: "verified", label: "Verified" },
-  { value: "flagged", label: "Flagged" },
-  { value: "unsure", label: "Recheck asked" },
-  { value: "needs_human", label: "Needs a human" },
-  { value: "similar", label: "Copied from a similar frame" },
+  { value: "", label: "All", help: "Every image it checked" },
+  { value: "verified", label: "Verified", help: "It found nothing wrong" },
+  { value: "flagged", label: "Flagged", help: "It found a mistake" },
+  { value: "unsure", label: "Recheck", help: "It is not sure" },
+  { value: "needs_human", label: "Needs a human", help: "Flagged twice, still wrong" },
 ];
 
 // One decision with everything behind it: the checks, and each step of the judge model.
@@ -105,7 +104,7 @@ export function DecisionDialog({ id, onClose, onReverted }) {
                     : decision.applied
                       ? "live, applied"
                       : "live, not applied"
-                  : "shadow, nothing changed"}
+                  : "test run, the image was not changed"}
               </span>
             </div>
             {decision.reason && <p className="text-slate-800">{decision.reason}</p>}
@@ -216,6 +215,8 @@ export function DecisionDialog({ id, onClose, onReverted }) {
 export default function Decisions({ projects, onOpen }) {
   const [filters, setFilters] = useState({ project: "", batch: "", verdict: "", mode: "" });
   const [rows, setRows] = useState(null);
+  const [counts, setCounts] = useState(null);
+  const [more, setMore] = useState(false);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState("");
@@ -230,6 +231,7 @@ export default function Decisions({ projects, onOpen }) {
       });
       const { data } = await aiAdminAPI.decisions(params);
       setRows(data.results);
+      setCounts(data.counts || null);
       setHasMore(data.has_more);
       setError("");
     } catch (e) {
@@ -248,53 +250,92 @@ export default function Decisions({ projects, onOpen }) {
 
   return (
     <div>
-      <div className="flex flex-wrap items-end gap-3 mb-3">
-        <label className="text-sm text-slate-600">
-          Project
-          <select value={filters.project} onChange={change("project")} className={`${INPUT} mt-1 min-w-[10rem]`}>
-            <option value="">All projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-sm text-slate-600">
-          Batch id
-          <input
-            value={filters.batch}
-            onChange={change("batch")}
-            inputMode="numeric"
-            placeholder="any"
-            className={`${INPUT} mt-1 w-24`}
-          />
-        </label>
-        <label className="text-sm text-slate-600">
-          Decision
-          <select value={filters.verdict} onChange={change("verdict")} className={`${INPUT} mt-1 min-w-[12rem]`}>
-            {VERDICT_FILTERS.map((v) => (
-              <option key={v.value} value={v.value}>
+      {/* The four answers the AI admin can give, as big buttons with their counts. */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 mb-3">
+        {VERDICT_FILTERS.map((v) => {
+          const on = filters.verdict === v.value;
+          const look = v.value ? VERDICTS[v.value] : null;
+          return (
+            <button
+              key={v.value}
+              onClick={() => change("verdict")({ target: { value: v.value } })}
+              aria-pressed={on}
+              title={v.help}
+              className={`text-left rounded-xl border px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                on ? "border-slate-800 bg-slate-800 text-white" : "border-slate-200 bg-white hover:bg-slate-50 text-slate-800"
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-sm font-medium">
+                {look && <span className={`w-2 h-2 rounded-full ${look.dot}`} />}
                 {v.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-sm text-slate-600">
-          Mode
-          <select value={filters.mode} onChange={change("mode")} className={`${INPUT} mt-1`}>
-            <option value="">Shadow and live</option>
-            <option value="shadow">Shadow</option>
-            <option value="live">Live</option>
-          </select>
-        </label>
+              </div>
+              <div className="text-xl font-bold leading-tight">
+                {counts ? (v.value ? counts[v.value] || 0 : counts.total || 0) : "–"}
+              </div>
+              <div className={`text-xs ${on ? "text-slate-300" : "text-slate-500"}`}>{v.help}</div>
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap items-end gap-3 mb-3">
+        {projects.length > 1 && (
+          <label className="text-sm text-slate-600">
+            Project
+            <select value={filters.project} onChange={change("project")} className={`${INPUT} mt-1 min-w-[10rem]`}>
+              <option value="">All projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {more && (
+          <>
+            <label className="text-sm text-slate-600">
+              Batch id
+              <input
+                value={filters.batch}
+                onChange={change("batch")}
+                inputMode="numeric"
+                placeholder="any"
+                className={`${INPUT} mt-1 w-24`}
+              />
+            </label>
+            <label className="text-sm text-slate-600">
+              From
+              <select value={filters.mode} onChange={change("mode")} className={`${INPUT} mt-1`}>
+                <option value="">Test runs and live</option>
+                <option value="shadow">Test runs only</option>
+                <option value="live">Live only</option>
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-2 text-sm text-slate-600 pb-2">
+              <input
+                type="checkbox"
+                checked={filters.verdict === "similar"}
+                onChange={(e) => change("verdict")({ target: { value: e.target.checked ? "similar" : "" } })}
+              />
+              Only verdicts copied from a similar frame
+            </label>
+          </>
+        )}
+        <button onClick={() => setMore(!more)} className="text-sm text-blue-700 hover:underline pb-2">
+          {more ? "Fewer filters" : "More filters"}
+        </button>
         {busy && <Loader2 className="w-4 h-4 animate-spin text-slate-400 mb-2.5" />}
+        <span className="text-sm text-slate-500 pb-2 ml-auto">Click a row to see why the AI admin decided that.</span>
       </div>
       <ErrorNote className="mb-3">{error}</ErrorNote>
       {rows === null ? (
         <Spinner />
       ) : rows.length === 0 ? (
-        <div className={`${CARD} p-8 text-center text-slate-500`}>No decisions yet.</div>
+        <div className={`${CARD} p-8 text-center text-slate-500`}>
+          {counts && counts.total
+            ? "No image has this result."
+            : "Nothing checked yet. Turn the judge on and set a project to Test run."}
+        </div>
       ) : (
         <div className={`${CARD} divide-y divide-slate-100`}>
           {rows.map((row) => (
@@ -307,7 +348,7 @@ export default function Decisions({ projects, onOpen }) {
               <span className="text-sm font-medium text-slate-800 break-all">{row.filename}</span>
               <span className="text-xs text-slate-500">{row.batch_name}</span>
               {row.mode === "shadow" && (
-                <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">shadow</span>
+                <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">test run</span>
               )}
               {row.reverted && (
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">reverted</span>

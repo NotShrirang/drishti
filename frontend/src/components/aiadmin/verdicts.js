@@ -32,6 +32,13 @@ export function decisionLabel(verdict, source) {
   );
 }
 
+// What the AI admin does in a project. The server calls a test run "shadow".
+export const MODES = [
+  { value: "off", label: "Off", does: "The AI admin does not look at this project." },
+  { value: "shadow", label: "Test run", does: "It checks images and shows you its results. It changes nothing." },
+  { value: "live", label: "Live", does: "It verifies and flags images by itself." },
+];
+
 export const SOURCE_LABELS = {
   rules: "Rule checks",
   tracks: "Track checks",

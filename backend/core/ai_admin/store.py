@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, OuterRef, Q, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -303,9 +303,17 @@ def save_tracks(window):
              for frame in window.frames for box in frame.boxes if box.track is not None]
     if not links:
         return
-    with transaction.atomic():
-        BoxTrack.objects.filter(annotation_id__in=[link.annotation_id for link in links]).delete()
-        BoxTrack.objects.bulk_create(links, batch_size=2000, ignore_conflicts=True)
+    # An annotator can delete a box while the AI admin looks at the frame. The tracks are
+    # only a helper table, so a box that is gone is left out, and a failure here must
+    # never stop the check of the frames.
+    alive = set(Annotation.objects.filter(id__in=[link.annotation_id for link in links]).values_list('id', flat=True))
+    links = [link for link in links if link.annotation_id in alive]
+    try:
+        with transaction.atomic():
+            BoxTrack.objects.filter(annotation_id__in=alive).delete()
+            BoxTrack.objects.bulk_create(links, batch_size=2000, ignore_conflicts=True)
+    except IntegrityError:
+        pass
 
 
 # ---------------------------------------------------------------- the detector tool

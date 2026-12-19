@@ -66,6 +66,10 @@ JUDGE_API_KEY = os.environ.get('AI_ADMIN_JUDGE_API_KEY', 'drishti')
 SLOTS_FULL = _int('AI_ADMIN_SLOTS_FULL', 8)
 # A 12 GB share has room for about 9,200 tokens in total, which is two frames at a time.
 SLOTS_SHARED = _int('AI_ADMIN_SLOTS_SHARED', 2)
+# How many pictures vLLM takes in one conversation (its --limit-mm-per-prompt).
+QWEN_MAX_IMAGES = _int('AI_ADMIN_QWEN_MAX_IMAGES', 6)
+# How many of them the tools may send back for one frame. One is the frame itself.
+JUDGE_TOOL_PICTURES = max(0, QWEN_MAX_IMAGES - 1)
 # How many times the judge may use a tool for one frame before it must give its verdict.
 TOOL_ROUNDS = _int('AI_ADMIN_TOOL_ROUNDS', 3)
 # The longest side of a picture sent to the judge, in pixels. Bigger pictures are scaled down.

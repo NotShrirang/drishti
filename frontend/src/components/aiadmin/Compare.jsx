@@ -45,19 +45,19 @@ export default function Compare({ projects }) {
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <div className={`${CARD} p-4`}>
-              <div className="text-sm text-slate-500">Auto-verify precision</div>
+              <div className="text-sm text-slate-500">When it verifies, is it right?</div>
               <div className="text-2xl font-bold text-slate-800">{percent(data.verify_precision)}</div>
               <p className="text-xs text-slate-500 mt-1">
-                Of the images the AI admin would verify, how many did a person verify too. This is the number
-                to watch before going live. Aim for 99%.
+                Of the images the AI admin verified in a test run, the share that a reviewer verified too.
+                This is the number to watch before going live. Aim for 99%.
               </p>
             </div>
             <div className={`${CARD} p-4`}>
-              <div className="text-sm text-slate-500">Flag recall</div>
+              <div className="text-sm text-slate-500">Does it catch the wrong ones?</div>
               <div className="text-2xl font-bold text-slate-800">{percent(data.flag_recall)}</div>
               <p className="text-xs text-slate-500 mt-1">
-                Of the images a person flagged (and that are not fixed yet), how many the AI admin would also
-                not let through.
+                Of the images a reviewer flagged (and that are not fixed yet), the share that the AI admin
+                did not verify.
               </p>
             </div>
           </div>
@@ -88,11 +88,10 @@ export default function Compare({ projects }) {
             </table>
           </div>
           <p className="text-xs text-slate-500 mt-3">
-            {data.compared} images compared. Only shadow decisions count, and only when the boxes did not
-            change since{data.stale ? ` (${data.stale} left out for that reason)` : ""}. An image that was
-            flagged and then fixed cannot be compared: its wrong boxes are gone. The AI admin only checks
-            images that nobody reviewed yet, so an image is counted here after a reviewer verifies or flags
-            it later.
+            {data.compared} images compared so far. An image is counted when the AI admin checked it in a
+            test run and a reviewer verified or flagged it afterwards, with the same boxes
+            {data.stale ? ` (${data.stale} left out because the boxes changed)` : ""}. So these numbers fill
+            up as your reviewers work.
           </p>
         </>
       )}
