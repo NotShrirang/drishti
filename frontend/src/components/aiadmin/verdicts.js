@@ -32,6 +32,51 @@ export function decisionLabel(verdict, source) {
   );
 }
 
+// The colour of a box by what the AI admin thinks of it. Green = correct, red = wrong,
+// yellow = not sure.
+export const BOX_COLOURS = { good: "#22c55e", wrong: "#ef4444", unsure: "#facc15" };
+
+export const BOX_STATE_WORDS = { good: "Correct", wrong: "Wrong", unsure: "Not sure" };
+
+// The few words written next to the class name on a coloured box.
+function boxTag(box) {
+  if (box.fixed) return "fixed";
+  if (box.ignored) return "ignored";
+  if (box.verdict === "wrong_class") return box.suggested_class ? `should be ${box.suggested_class}` : "wrong class";
+  if (box.verdict === "not_an_object") return "not an object";
+  if (box.verdict === "bad_box") return "bad box";
+  if (box.verdict === "unsure") return "not sure";
+  return "";
+}
+
+// For the annotation canvas: the colour of each box, and the boxes a fix deleted.
+//   boxes: the "box_states" of a decision, fixes: its accepted fixes.
+export function canvasStyles(boxes = [], fixes = []) {
+  const boxStyles = {};
+  boxes.forEach((box) => {
+    const state = box.ignored ? "good" : box.state;
+    if (state) boxStyles[box.id] = { color: BOX_COLOURS[state], tag: boxTag(box) };
+  });
+  const ghosts = fixes
+    .filter((fix) => fix.kind === "delete" && !fix.reverted)
+    .map((fix) => ({ key: `fix${fix.id}`, corners: fix.corners, color: BOX_COLOURS.wrong, label: `${fix.from}: deleted` }));
+  return { boxStyles, ghosts };
+}
+
+// A box of the AI admin API in the shape the annotation canvas draws.
+export function toCanvasBox(box) {
+  const [x1, y1, x2, y2] = box.corners;
+  return {
+    id: box.id,
+    class_name: `${box.number} ${box.class_name}`,
+    class_color: "#94a3b8",
+    x_center: (x1 + x2) / 2,
+    y_center: (y1 + y2) / 2,
+    width: x2 - x1,
+    height: y2 - y1,
+  };
+}
+
 // What the AI admin does in a project. The server calls a test run "shadow".
 export const MODES = [
   { value: "off", label: "Off", does: "The AI admin does not look at this project." },

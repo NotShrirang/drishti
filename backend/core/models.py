@@ -292,6 +292,12 @@ class Image(models.Model):
         related_name='verified_images'
     )
     
+    # What the AI admin did to the boxes of this image. A status next to the review status:
+    # 'fixed' = an admin accepted a box fix of the AI admin, 'disputed' = the annotator raised
+    # a ticket against the AI admin that is still open.
+    AI_STATUS_CHOICES = [('', 'None'), ('fixed', 'Fixed by AI Admin'), ('disputed', 'Disputed')]
+    ai_status = models.CharField(max_length=10, choices=AI_STATUS_CHOICES, blank=True, default='')
+
     # Timestamps
     assigned_at = models.DateTimeField(null=True, blank=True)
     annotated_at = models.DateTimeField(null=True, blank=True)
@@ -773,6 +779,8 @@ class ReviewDecision(models.Model):
     # A hash of the boxes at the time of the decision. A changed hash means the decision is old.
     boxes_hash = models.CharField(max_length=32, blank=True, default='')
     applied = models.BooleanField(default=False)
+    # The admin who accepted this result by hand. Empty when the AI admin applied it itself (live).
+    applied_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     previous = models.JSONField(default=dict, blank=True)
     reverted_at = models.DateTimeField(null=True, blank=True)
     reverted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
@@ -808,3 +816,75 @@ class AIAdminEvent(models.Model):
     class Meta:
         db_table = 'ai_admin_events'
         ordering = ['id']
+
+
+class BoxFix(models.Model):
+    """One box that an admin let the AI admin fix: a changed class or a deleted box.
+
+    Box ids are not stable (every save of an image makes new boxes), so the box is stored by
+    its content. "before" is enough to put the box back.
+    """
+    KINDS = [('class', 'Class changed'), ('delete', 'Box deleted')]
+    decision = models.ForeignKey(ReviewDecision, on_delete=models.CASCADE, related_name='fixes')
+    image = models.ForeignKey(Image, on_delete=models.CASCADE, related_name='ai_fixes')
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='+')
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='+')
+    kind = models.CharField(max_length=10, choices=KINDS)
+    # {'class_label_id', 'class_name', 'x_center', 'y_center', 'width', 'height', 'created_by_id'}
+    before = models.JSONField(default=dict)
+    # For a changed class: {'class_label_id', 'class_name'}. Empty for a deleted box.
+    after = models.JSONField(default=dict, blank=True)
+    # The box as it is now. Empty for a deleted box, and wrong after a person saved the image.
+    annotation_id = models.IntegerField(null=True, blank=True)
+    # Why the AI admin called the box wrong.
+    note = models.TextField(blank=True, default='')
+    # Who drew the box, and the admin who accepted the fix.
+    annotator = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='ai_fixes')
+    applied_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    reverted_at = models.DateTimeField(null=True, blank=True)
+    reverted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        db_table = 'ai_box_fixes'
+        ordering = ['-id']
+
+
+class AITicket(models.Model):
+    """An annotator says the AI admin was wrong about a box. A data admin decides."""
+    STATUSES = [('open', 'Open'), ('annotator_right', 'The annotator was right'), ('ai_right', 'The AI admin was right')]
+    image = models.ForeignKey(Image, on_delete=models.CASCADE, related_name='ai_tickets')
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='+')
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='+')
+    decision = models.ForeignKey(ReviewDecision, on_delete=models.SET_NULL, null=True, blank=True, related_name='tickets')
+    fix = models.ForeignKey(BoxFix, on_delete=models.SET_NULL, null=True, blank=True, related_name='tickets')
+    # The box the ticket is about, as it was when raised: {'class_name', 'corners'}. Can be empty.
+    box = models.JSONField(default=dict, blank=True)
+    raised_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='ai_tickets')
+    reason = models.TextField()
+    status = models.CharField(max_length=16, choices=STATUSES, default='open', db_index=True)
+    note = models.TextField(blank=True, default='')
+    resolved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        db_table = 'ai_tickets'
+        ordering = ['-id']
+
+
+class Notification(models.Model):
+    """A short message for one user, shown under the bell at the top of the app."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
+    # 'ai_fix', 'ticket_raised', 'ticket_resolved'.
+    kind = models.CharField(max_length=20)
+    text = models.TextField()
+    image = models.ForeignKey(Image, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    batch = models.ForeignKey(Batch, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'notifications'
+        ordering = ['-id']
+        indexes = [models.Index(fields=['user', '-id'], name='notifications_user_idx')]

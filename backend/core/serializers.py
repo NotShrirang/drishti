@@ -127,14 +127,20 @@ class ImageListSerializer(serializers.ModelSerializer):
     class_ids = serializers.SerializerMethodField()
     quality_issues = serializers.SerializerMethodField()
     image_url = serializers.SerializerMethodField()
-    
+    # 'flagged' or 'verified' when the AI admin left the image that way. Else ''.
+    ai_tag = serializers.SerializerMethodField()
+
+    def get_ai_tag(self, obj):
+        from core.ai_admin.store import ai_tag
+        return ai_tag(obj)
+
     class Meta:
         model = Image
         fields = ['id', 'filename', 'status', 'verification_status', 'assigned_to', 'assigned_to_name', 
                   'annotated_by', 'annotated_by_name', 'flagged_by', 'flagged_by_name', 
                   'flagged_at', 'flag_reason', 'rectified_at',
                   'annotation_count', 'width', 'height', 'class_ids', 'quality_issues', 'image_url',
-                  'class_label', 'class_id']
+                  'class_label', 'class_id', 'ai_tag', 'ai_status']
 
     # Classification projects: the class of the image (its class_id), or None.
     class_id = serializers.IntegerField(source='class_label.class_id', read_only=True, default=None)
@@ -189,6 +195,7 @@ class ImageDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = Image
         fields = ['id', 'filename', 'file_path', 'width', 'height', 'status', 'verification_status', 'ai_review',
+                  'ai_status',
                   'assigned_to', 'assigned_to_name', 'annotated_by', 'annotated_by_name',
                   'verified_by', 'verified_by_name', 'flagged_by', 'flagged_by_name',
                   'rectified_by', 'rectified_by_name', 'flag_reason',
@@ -206,14 +213,12 @@ class ImageDetailSerializer(serializers.ModelSerializer):
                  and obj.flagged_by.username == AI_USERNAME)
         if not by_ai:
             return None
-        decision = (obj.ai_reviews.filter(mode='live', applied=True, reverted_at__isnull=True)
+        decision = (obj.ai_reviews.filter(applied=True, reverted_at__isnull=True)
                     .select_related('key_frame').order_by('-id').first())
         if decision is None:
             return None
-        if decision.source == 'similarity':
-            label = 'Verified by similarity' if decision.verdict == 'verified' else 'Flagged by similarity'
-        else:
-            label = 'Verified by AI' if decision.verdict == 'verified' else 'Flagged by AI'
+        # An admin can accept a result by hand, so the image says what was done, not the verdict.
+        label = 'Verified by AI Admin' if obj.status == 'verified' else 'Flagged by AI Admin'
         return {'label': label, 'verdict': decision.verdict, 'source': decision.source, 'reason': decision.reason,
                 'key_frame': decision.key_frame_id,
                 'key_frame_name': decision.key_frame.filename if decision.key_frame else ''}

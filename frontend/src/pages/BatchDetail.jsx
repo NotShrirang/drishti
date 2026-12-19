@@ -55,7 +55,7 @@ import {
   FolderInput,
 } from "lucide-react";
 import MoveImagesModal from "../components/MoveImagesModal";
-import { AIMarker } from "../components/aiadmin/parts";
+import { AIMarker, AITag } from "../components/aiadmin/parts";
 import { useAIPresence } from "../components/aiadmin/useAIPresence";
 import { CreateBatchModal, DownloadProgressModal } from "./Batches";
 
@@ -1796,10 +1796,14 @@ export default function BatchDetail() {
                         <strong>Issue:</strong> {image.flag_reason}
                       </p>
                     )}
-                    {image.flagged_by_name && (
-                      <p className="text-[10px] text-slate-500 mt-1">
-                        Flagged by {image.flagged_by_name}
-                      </p>
+                    {image.ai_tag === "flagged" ? (
+                      <AITag kind="flagged" className="mt-1" />
+                    ) : (
+                      image.flagged_by_name && (
+                        <p className="text-[10px] text-slate-500 mt-1">
+                          Flagged by {image.flagged_by_name}
+                        </p>
+                      )
                     )}
                   </div>
                 </div>
@@ -2433,11 +2437,12 @@ export default function BatchDetail() {
                         loading="lazy"
                       />
 
-                      {/* The AI admin is on this image right now. */}
-                      <AIMarker
-                        slots={aiPresence[image.id]}
-                        className="absolute bottom-2 left-2 z-10"
-                      />
+                      {/* The AI admin is on this image right now, or it flagged, verified or fixed it. */}
+                      <div className="absolute bottom-2 left-2 z-10 flex flex-col items-start gap-1">
+                        <AITag kind={image.ai_tag} />
+                        <AITag kind={image.ai_status} />
+                        <AIMarker slots={aiPresence[image.id]} />
+                      </div>
 
                       {/* Hover overlay */}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">

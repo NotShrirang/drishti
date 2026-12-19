@@ -1,6 +1,7 @@
 import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore";
 import { useState } from "react";
+import NotificationBell from "./NotificationBell";
 import {
   LayoutDashboard,
   FolderOpen,
@@ -171,6 +172,7 @@ export default function Layout() {
 
         {/* User info */}
         <div className="p-3 border-t border-slate-700">
+          <NotificationBell collapsed={isSidebarCollapsed} isAdmin={hasAdminAccess()} />
           <NavLink
             to="/profile"
             onClick={() => setIsSidebarOpen(false)}

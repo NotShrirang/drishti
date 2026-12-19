@@ -22,8 +22,9 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from .ai_admin import store
-from .models import AIAdminEvent, AIAdminState, FrameNode, Image, Project, ReviewDecision
+from .ai_admin import review, store
+from .models import (AIAdminEvent, AIAdminState, AITicket, BoxFix, FrameNode, Image, Notification, Project,
+                     ReviewDecision)
 
 ADMIN_ROLES = {'super_admin', 'ml_engineer', 'data_admin'}
 # The worker writes its heartbeat every 5 seconds.
@@ -67,10 +68,23 @@ def decision_json(decision, detail=False):
         'reason': decision.reason, 'round': decision.round, 'applied': decision.applied,
         'reverted': decision.reverted_at is not None, 'audit': decision.audit, 'audit_agrees': decision.audit_agrees,
         'key_frame': decision.key_frame_id, 'seconds': decision.seconds, 'created_at': decision.created_at,
+        'ai_status': decision.image.ai_status,
     }
     if detail:
         image = decision.image
+        states, current = review.box_states(decision)
+        fixes = decision.fixes.select_related('annotator', 'applied_by')
+        tickets = image.ai_tickets.select_related('image', 'raised_by', 'resolved_by', 'fix')
         out.update({
+            # One entry per box with its colour group, and what was accepted so far.
+            'box_states': states, 'current': current,
+            'fixes': [review.fix_json(f) for f in fixes],
+            'tickets': [review.ticket_json(t) for t in tickets[:20]],
+            'missed': (decision.checks.get('judge') or {}).get('missed_objects') or [],
+            'ai_status': image.ai_status, 'ai_tag': store.ai_tag(image),
+            'annotator': image.annotated_by.username if image.annotated_by_id else '',
+            'applied_by': decision.applied_by.username if decision.applied_by_id else '',
+            'can_decide': image.status == 'annotated' and image.verification_status in ('pending', 'rectified'),
             'checks': decision.checks, 'trace': decision.trace, 'model': decision.model,
             'image_url': _image_url(image), 'width': image.width, 'height': image.height,
             'status': image.status, 'verification_status': image.verification_status,
@@ -168,6 +182,7 @@ def _status():
         'queue': sum(p['waiting'] or 0 for p in projects),
         'last_day': day, 'last_hour': hour, 'per_minute': round(recent / 10, 1),
         'audits': audits, 'projects': projects, 'alerts': alerts,
+        'tickets_open': AITicket.objects.filter(status='open').count(),
     }
 
 
@@ -360,7 +375,7 @@ def undo(request):
     denied = _forbidden(request)
     if denied:
         return denied
-    rows = ReviewDecision.objects.filter(mode='live', applied=True, reverted_at__isnull=True)
+    rows = ReviewDecision.objects.all()
     try:
         if request.data.get('decision'):
             rows = rows.filter(pk=int(request.data['decision']))
@@ -381,10 +396,177 @@ def undo(request):
             if timezone.is_naive(when):
                 when = timezone.make_aware(when)
             rows = rows.filter(**{lookup: when})
+    # What was accepted: a verify or flag of the image, and box fixes.
+    applied = rows.filter(applied=True, reverted_at__isnull=True)
+    fixes = BoxFix.objects.filter(decision__in=rows, reverted_at__isnull=True)
     if request.data.get('dry_run'):
-        return Response({'would_undo': rows.count()})
-    undone, skipped = store.undo(rows, request.user)
-    return Response({'undone': undone, 'skipped': skipped})
+        images = set(applied.values_list('image_id', flat=True)) | set(fixes.values_list('image_id', flat=True))
+        return Response({'would_undo': len(images), 'fixes': fixes.count()})
+    undone, fixes_done, skipped = review.revert_many(rows, request.user)
+    return Response({'undone': undone, 'fixes': fixes_done, 'skipped': skipped})
+
+
+def _detail(decision):
+    return Response(decision_json(ReviewDecision.objects.select_related('image', 'batch', 'key_frame')
+                                  .get(pk=decision.pk), detail=True))
+
+
+@api_view(['POST'])
+def decision_action(request, pk):
+    """Accept or take back a result of the AI admin for one image.
+
+    Body: {"action": ...}
+      "fix" with "box":         accept the fix for one box (a new class, or the box is deleted)
+      "fix_all":                accept every fix of the image
+      "ignore" / "unignore" with "box": the result for this box is (not) a mistake
+      "revert_fix" with "fix":  take one accepted fix back
+      "verify":                 verify the image, under the name of the AI admin
+      "flag" with "reason":     send the image to the annotator
+      "revert":                 take back everything that was accepted for this image
+    Answers the decision with all its details, as GET does.
+    """
+    denied = _forbidden(request)
+    if denied:
+        return denied
+    decision = ReviewDecision.objects.select_related('image', 'batch').filter(pk=pk).first()
+    if decision is None:
+        return _error('Decision not found.', 404)
+    action = request.data.get('action')
+    try:
+        if action in ('fix', 'ignore', 'unignore'):
+            box = int(request.data.get('box') or 0)
+            if action == 'fix':
+                review.apply_fix(decision, box, request.user)
+            else:
+                review.ignore_box(decision, box, on=action == 'ignore')
+        elif action == 'fix_all':
+            review.apply_all_fixes(decision, request.user)
+        elif action == 'revert_fix':
+            fix = BoxFix.objects.filter(pk=int(request.data.get('fix') or 0), decision=decision).first()
+            if fix is None:
+                return _error('Fix not found.', 404)
+            review.revert_fix(fix, request.user)
+        elif action in ('verify', 'flag'):
+            review.apply_verdict(decision, action, request.user, str(request.data.get('reason') or ''))
+        elif action == 'revert':
+            review.revert_many(ReviewDecision.objects.filter(pk=decision.pk), request.user)
+        else:
+            return _error('Unknown action.')
+    except (TypeError, ValueError):
+        return _error('The box and fix must be numbers.')
+    except review.ReviewError as e:
+        return _error(str(e))
+    return _detail(decision)
+
+
+@api_view(['POST'])
+def apply_verified(request):
+    """Accept every "verified" test run result of a project or one batch: the images are
+    verified under the name of the AI admin. Body: {"project", "batch", "dry_run"}."""
+    denied = _forbidden(request)
+    if denied:
+        return denied
+    try:
+        chosen = Project.objects.filter(pk=int(request.data.get('project') or 0)).first()
+        batch_id = int(request.data['batch']) if request.data.get('batch') else None
+    except (TypeError, ValueError):
+        return _error('The project and batch must be numbers.')
+    if chosen is None:
+        return _error('Choose a project.')
+    return Response(review.apply_verified(chosen, batch_id, request.user, dry_run=bool(request.data.get('dry_run'))))
+
+
+# ---------------------------------------------------------------- tickets
+
+@api_view(['GET', 'POST'])
+def tickets(request):
+    """GET: the tickets, for admins. ?status=open (default), closed or all, and ?project.
+    POST: an annotator says the AI admin was wrong. Body: {"image", "box" or "fix", "reason"}.
+    """
+    if request.method == 'POST':
+        try:
+            image = Image.objects.select_related('batch').filter(pk=int(request.data.get('image') or 0)).first()
+            box_id = int(request.data['box']) if request.data.get('box') else None
+            fix_id = int(request.data['fix']) if request.data.get('fix') else None
+        except (TypeError, ValueError):
+            return _error('The image, box and fix must be numbers.')
+        if image is None or not review.can_see(request.user, image):
+            return _error('Image not found.', 404)
+        try:
+            ticket = review.raise_ticket(image, request.user, request.data.get('reason'), box_id, fix_id)
+        except review.ReviewError as e:
+            return _error(str(e))
+        return Response(review.ticket_json(ticket), status=201)
+    denied = _forbidden(request)
+    if denied:
+        return denied
+    rows = AITicket.objects.select_related('image', 'raised_by', 'resolved_by', 'fix',
+                                           'fix__annotator', 'fix__applied_by')
+    wanted = request.query_params.get('status', 'open')
+    if wanted == 'open':
+        rows = rows.filter(status='open')
+    elif wanted == 'closed':
+        rows = rows.exclude(status='open')
+    if request.query_params.get('project'):
+        rows = rows.filter(project_id=request.query_params['project'])
+    return Response({'results': [review.ticket_json(t) for t in rows[:200]],
+                     'open': AITicket.objects.filter(status='open').count()})
+
+
+@api_view(['POST'])
+def ticket_resolve(request, pk):
+    """A data admin closes a ticket. Body: {"annotator_right": true or false, "note"}."""
+    denied = _forbidden(request)
+    if denied:
+        return denied
+    ticket = AITicket.objects.select_related('image', 'raised_by', 'fix', 'decision').filter(pk=pk).first()
+    if ticket is None:
+        return _error('Ticket not found.', 404)
+    try:
+        review.resolve_ticket(ticket, request.user, bool(request.data.get('annotator_right')),
+                              str(request.data.get('note') or ''))
+    except review.ReviewError as e:
+        return _error(str(e))
+    return Response(review.ticket_json(ticket))
+
+
+# ---------------------------------------------------------------- for every user
+
+@api_view(['GET'])
+def overlay(request):
+    """What the AI admin did to one image, for the annotation screen. ?image=<id>.
+    Admins see every result. An annotator sees the boxes only on an image sent back to them."""
+    image = Image.objects.filter(pk=request.query_params.get('image') or 0, is_active=True).first()
+    if image is None:
+        return _error('Image not found.', 404)
+    return Response(review.overlay(image, request.user))
+
+
+@api_view(['GET', 'POST'])
+def notifications(request):
+    """GET: the last notifications of the user and how many are unread.
+    POST: mark as read. Body: {"ids": [...]} or {"all": true}."""
+    mine = Notification.objects.filter(user=request.user)
+    if request.method == 'POST':
+        rows = mine.filter(read_at__isnull=True)
+        if not request.data.get('all'):
+            rows = rows.filter(pk__in=[i for i in request.data.get('ids') or [] if isinstance(i, int)])
+        rows.update(read_at=timezone.now())
+    return Response({
+        'unread': mine.filter(read_at__isnull=True).count(),
+        'results': [{'id': n.id, 'kind': n.kind, 'text': n.text, 'image': n.image_id, 'batch': n.batch_id,
+                     'read': n.read_at is not None, 'created_at': n.created_at} for n in mine[:30]],
+    })
+
+
+@api_view(['GET'])
+def stats(request):
+    """Numbers of the AI admin and per annotator. An annotator only gets their own row."""
+    data = review.stats(request.query_params.get('project') or None)
+    if getattr(request.user, 'role', None) not in ADMIN_ROLES:
+        mine = [a for a in data['annotators'] if a['user'] == request.user.id]
+        return Response({'annotators': mine})
+    return Response(data)
 
 
 @api_view(['POST'])

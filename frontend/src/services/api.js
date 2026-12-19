@@ -278,10 +278,29 @@ export const aiAdminAPI = {
   // Puts images back to how they were before the AI admin changed them.
   // body: { decision } for one image, or { project, batch, from, to, dry_run } for many.
   undo: (body) => api.post('/ai-admin/undo/', body),
+  // Accepts or takes back a result for one image. Answers the decision with all details.
+  // body: { action: "fix" | "fix_all" | "ignore" | "unignore" | "revert_fix" | "verify" | "flag" | "revert", box, fix, reason }
+  act: (id, body) => api.post(`/ai-admin/decisions/${id}/action/`, body),
+  // Verifies every image the AI admin called "verified". body: { project, batch, dry_run }.
+  applyVerified: (body) => api.post('/ai-admin/apply-verified/', body),
+  // Tickets: an annotator says the AI admin was wrong about a box.
+  tickets: (params) => api.get('/ai-admin/tickets/', { params }),
+  raiseTicket: (body) => api.post('/ai-admin/tickets/', body),
+  resolveTicket: (id, body) => api.post(`/ai-admin/tickets/${id}/resolve/`, body),
+  // What the AI admin did to one image, for the annotation screen. For every user.
+  overlay: (image) => api.get('/ai-admin/overlay/', { params: { image } }),
+  stats: (project) => api.get('/ai-admin/stats/', { params: project ? { project } : {} }),
   // Makes the AI admin check the images of a project or one batch again.
   // body: { project, batch, dry_run }.
   recheck: (body) => api.post('/ai-admin/recheck/', body),
   compare: (project) => api.get('/ai-admin/compare/', { params: project ? { project } : {} }),
+};
+
+// Messages for the logged-in user, shown under the bell.
+export const notificationsAPI = {
+  list: () => api.get('/notifications/'),
+  // body: { ids: [...] } or { all: true }. Answers the list again.
+  read: (body) => api.post('/notifications/', body),
 };
 
 // Installers for the desktop and Android apps. Public, works without a login.

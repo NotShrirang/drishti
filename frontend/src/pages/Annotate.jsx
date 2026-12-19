@@ -6,6 +6,8 @@ import { useAuthStore } from "../stores/authStore";
 import { imagesAPI, batchesAPI } from "../services/api";
 import { getLastImage, setLastImage } from "../utils/lastImage";
 import { imagePrefetchCache } from "../services/imagePrefetchCache";
+import { AIOverlayPanel, AIOverlayTags } from "../components/aiadmin/AIOverlay";
+import { useAIOverlay } from "../components/aiadmin/useAIOverlay";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -92,6 +94,14 @@ export default function Annotate() {
   const [flagReason, setFlagReason] = useState("");
   const [isVerifying, setIsVerifying] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
+
+  // What the AI admin did to this image. Asked again when the image is reviewed or saved,
+  // because a save gives the boxes new ids.
+  const [showAI, setShowAI] = useState(true);
+  const aiOverlay = useAIOverlay(
+    currentImage?.id,
+    `${currentImage?.status}|${currentImage?.verification_status}|${isSaving ? 1 : 0}`,
+  );
 
   // Refs for scrolling to selected image in sidebar
   const imageListRef = useRef(null);
@@ -704,19 +714,12 @@ export default function Annotate() {
                   {currentImage.verification_status === "rectified" && (
                     <Check className="w-3 h-3" />
                   )}
-                  {/* The AI admin's own labels, for example "Verified by similarity". */}
-                  {currentImage.ai_review &&
-                  currentImage.verification_status !== "rectified" ? (
-                    <span title={currentImage.ai_review.reason || ""}>
-                      {currentImage.ai_review.label}
-                    </span>
-                  ) : (
-                    <span className="capitalize">
-                      {currentImage.verification_status}
-                    </span>
-                  )}
+                  <span className="capitalize">
+                    {currentImage.verification_status}
+                  </span>
                 </div>
               )}
+            <AIOverlayTags data={aiOverlay.data} />
             {/* Assigned to badge - visible for admins/ML engineers */}
             {hasAdminAccess() && currentImage?.assigned_to_name && (
               <div
@@ -931,6 +934,21 @@ export default function Annotate() {
               onSelect={selectAnnotation}
               onBoxCreated={handleBoxCreated}
               onBoxUpdated={updateAnnotation}
+              boxStyles={showAI ? aiOverlay.styles.boxStyles : null}
+              ghosts={showAI ? aiOverlay.styles.ghosts : null}
+            />
+          )}
+
+          {/* What the AI admin did to this image: its colours, fixes and tickets. */}
+          {currentImage && (
+            <AIOverlayPanel
+              key={currentImage.id}
+              data={aiOverlay.data}
+              imageId={currentImage.id}
+              selectedId={selectedAnnotationId}
+              visible={showAI}
+              onToggle={() => setShowAI(!showAI)}
+              onChanged={aiOverlay.reload}
             />
           )}
 
@@ -1496,7 +1514,11 @@ export default function Annotate() {
 }
 
 // Annotation Canvas Component - Complete rewrite with CSS transform-based zoom
-function AnnotationCanvas({
+// The picture with its boxes, with zoom and pan. Also used by the AI Verification page.
+//   readOnly:  boxes can be selected but not drawn, moved or resized. Dragging pans.
+//   boxStyles: { box id: { color, tag } } to colour boxes by a review result, not by class.
+//   ghosts:    boxes that are not there any more: [{ key, corners: [x1, y1, x2, y2], color, label }]
+export function AnnotationCanvas({
   image,
   annotations,
   showLabels,
@@ -1504,6 +1526,9 @@ function AnnotationCanvas({
   onSelect,
   onBoxCreated,
   onBoxUpdated,
+  readOnly = false,
+  boxStyles = null,
+  ghosts = null,
 }) {
   const containerRef = useRef(null);
 
@@ -1816,7 +1841,7 @@ function AnnotationCanvas({
     const pos = getMousePos(e);
 
     // Check for resize handle on selected annotation
-    if (selectedId) {
+    if (selectedId && !readOnly) {
       const selectedAnn = annotations.find((a) => a.id === selectedId);
       if (selectedAnn) {
         const handle = getResizeHandle(pos.x, pos.y, selectedAnn);
@@ -1875,7 +1900,14 @@ function AnnotationCanvas({
 
       if (distance > DRAG_THRESHOLD) {
         // User is dragging - decide what to do
-        if (clickStartPos.isDoubleClick && clickStartPos.hitAnn) {
+        if (readOnly) {
+          // Nothing can be drawn or moved here, so a drag moves the picture.
+          setMode("panning");
+          setInteractionData({
+            startPos: clickStartPos.pos,
+            startPan: { x: panX, y: panY },
+          });
+        } else if (clickStartPos.isDoubleClick && clickStartPos.hitAnn) {
           // Double-click + drag on annotation = move it
           setMode("dragging");
           setInteractionData({
@@ -1968,6 +2000,10 @@ function AnnotationCanvas({
     }
 
     // Update cursor
+    if (mode === "idle" && readOnly) {
+      containerRef.current.style.cursor = hitTestAnnotation(pos.x, pos.y) ? "pointer" : "grab";
+      return;
+    }
     if (mode === "idle") {
       if (selectedId) {
         const selectedAnn = annotations.find((a) => a.id === selectedId);
@@ -2075,7 +2111,7 @@ function AnnotationCanvas({
 
   // ========== Render helpers ==========
   const renderCrosshair = () => {
-    if (!showCrosshair || !mousePos || mode === "panning") return null;
+    if (readOnly || !showCrosshair || !mousePos || mode === "panning") return null;
 
     return (
       <>
@@ -2210,6 +2246,10 @@ function AnnotationCanvas({
               const widthPercent = ann.width * 100;
               const heightPercent = ann.height * 100;
 
+              // A review result (of the AI admin) colours the box, not its class.
+              const review = boxStyles ? boxStyles[ann.id] : null;
+              const boxColor = review?.color || ann.class_color;
+
               return (
                 <div
                   key={ann.id}
@@ -2221,7 +2261,8 @@ function AnnotationCanvas({
                     top: `${topPercent}%`,
                     width: `${widthPercent}%`,
                     height: `${heightPercent}%`,
-                    borderColor: ann.class_color,
+                    borderColor: boxColor,
+                    backgroundColor: review && isSelected ? `${boxColor}26` : undefined,
                   }}
                 >
                   {showLabels && (
@@ -2230,10 +2271,13 @@ function AnnotationCanvas({
                       style={{ top: -24 }}
                     >
                       <div
-                        className="px-1.5 py-0.5 text-xs font-medium text-white whitespace-nowrap"
-                        style={{ backgroundColor: ann.class_color }}
+                        className={`px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ${
+                          review ? "text-black" : "text-white"
+                        }`}
+                        style={{ backgroundColor: boxColor }}
                       >
                         {ann.class_name}
+                        {review?.tag ? `: ${review.tag}` : ""}
                       </div>
                       {qualityIndicator && (
                         <div
@@ -2253,9 +2297,35 @@ function AnnotationCanvas({
               );
             })}
 
+          {/* Boxes that are gone (deleted by a fix), drawn with a dashed line */}
+          {imageLoaded &&
+            (ghosts || []).map((ghost) => (
+              <div
+                key={ghost.key}
+                className="absolute pointer-events-none border-2 border-dashed"
+                style={{
+                  left: `${ghost.corners[0] * 100}%`,
+                  top: `${ghost.corners[1] * 100}%`,
+                  width: `${(ghost.corners[2] - ghost.corners[0]) * 100}%`,
+                  height: `${(ghost.corners[3] - ghost.corners[1]) * 100}%`,
+                  borderColor: ghost.color,
+                }}
+              >
+                {showLabels && (
+                  <div
+                    className="absolute left-0 px-1.5 py-0.5 text-xs font-medium text-black whitespace-nowrap"
+                    style={{ top: -24, backgroundColor: ghost.color }}
+                  >
+                    {ghost.label}
+                  </div>
+                )}
+              </div>
+            ))}
+
           {/* Resize handles - inside the wrapper, using percentages */}
           {imageLoaded &&
             selectedId &&
+            !readOnly &&
             (() => {
               const ann = annotations.find((a) => a.id === selectedId);
               if (!ann) return null;
@@ -2335,7 +2405,7 @@ function AnnotationCanvas({
       {/* Pan hint */}
       {zoom > 1 && (
         <div className="absolute top-4 left-4 bg-black/50 text-white text-xs px-2 py-1 rounded z-10">
-          Hold Shift + Drag to pan
+          {readOnly ? "Drag to move the picture" : "Hold Shift + Drag to pan"}
         </div>
       )}
 

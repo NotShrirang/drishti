@@ -16,7 +16,7 @@ from django.db.models import Count, Exists, OuterRef, Q, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from core.models import (AIAdminEvent, Annotation, Batch, BoxTrack, FrameNode, Image, Project,
+from core.models import (AIAdminEvent, Annotation, Batch, BoxFix, BoxTrack, FrameNode, Image, Project,
                          ReviewDecision, User)
 
 from . import config
@@ -38,6 +38,30 @@ def ai_user():
         user.set_unusable_password()
         user.save()
     return user
+
+
+_AI_USER_ID = None
+
+
+def ai_user_id():
+    """The id of the AI admin user, or None when it was never made. Looked up once per
+    process, because image lists ask for it for every row."""
+    global _AI_USER_ID
+    if _AI_USER_ID is None:
+        _AI_USER_ID = User.objects.filter(username=AI_USERNAME).values_list('id', flat=True).first()
+    return _AI_USER_ID
+
+
+def ai_tag(image):
+    """'flagged' or 'verified' when the AI admin left the image that way. Else ''."""
+    ai_id = ai_user_id()
+    if ai_id is None:
+        return ''
+    if image.verification_status == 'flagged' and image.flagged_by_id == ai_id:
+        return 'flagged'
+    if image.status == 'verified' and image.verified_by_id == ai_id:
+        return 'verified'
+    return ''
 
 
 # ---------------------------------------------------------------- what to check next
@@ -468,10 +492,11 @@ def undo(decisions, user=None):
     for decision in decisions.filter(applied=True, reverted_at__isnull=True).order_by('-id'):
         with transaction.atomic():
             image = Image.objects.select_for_update().filter(pk=decision.image_id).first()
+            # An admin can accept a result by hand, and then verify an image the AI admin
+            # had doubts about. So the image itself says what was done to it.
             mine = image is not None and (
-                (decision.verdict == 'verified' and image.status == 'verified' and image.verified_by_id == ai.id)
-                or (decision.verdict != 'verified' and image.verification_status == 'flagged'
-                    and image.flagged_by_id == ai.id))
+                (image.status == 'verified' and image.verified_by_id == ai.id)
+                or (image.verification_status == 'flagged' and image.flagged_by_id == ai.id))
             if mine:
                 for name in PREVIOUS_FIELDS:
                     value = decision.previous.get(name)
@@ -494,21 +519,25 @@ def undo(decisions, user=None):
 def recheck(project, batch_id=None, user=None, dry_run=False):
     """Make the AI admin check the images of a project (or one batch) again.
 
-    Its live changes are taken back first. Then its old results are removed for every image
-    that waits for a review again, so "candidates" picks these images up like new ones.
-    An image a person verified or flagged in the meantime keeps its result and is left alone.
+    What was accepted is taken back first: the box fixes, and the verify or flag of the image.
+    Then its old results are removed for every image that waits for a review again, so
+    "candidates" picks these images up like new ones. An image a person verified or flagged
+    in the meantime keeps its result and is left alone.
     Returns {'images': how many will be checked again, 'undone': ..., 'skipped': ...}.
     """
+    from . import review  # "review" builds on this module
     rows = ReviewDecision.objects.filter(project=project)
     if batch_id:
         rows = rows.filter(batch_id=batch_id)
-    live = rows.filter(mode='live', applied=True, reverted_at__isnull=True)
+    live = rows.filter(applied=True, reverted_at__isnull=True)
     waiting = rows.filter(image__is_active=True, image__status='annotated',
                           image__verification_status__in=['pending', 'rectified'])
     if dry_run:
         images = set(waiting.values_list('image_id', flat=True)) | set(live.values_list('image_id', flat=True))
         return {'images': len(images), 'undone': 0, 'skipped': 0}
-    undone, skipped = undo(live, user)
+    undone, _, skipped = review.revert_many(rows, user)
+    # A fix that could not be taken back (a person changed the boxes since) keeps its result.
+    waiting = waiting.exclude(pk__in=BoxFix.objects.filter(reverted_at__isnull=True).values('decision_id'))
     images = waiting.values('image_id').distinct().count()
     waiting.delete()
     return {'images': images, 'undone': undone, 'skipped': skipped}

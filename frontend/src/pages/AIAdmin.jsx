@@ -4,18 +4,18 @@ import { AlertTriangle, Bot, ChevronDown, ChevronRight, HelpCircle, Loader2, Ref
 import { aiAdminAPI } from "../services/api";
 import { apiErrorText } from "../utils/apiError";
 import Compare from "../components/aiadmin/Compare";
-import Decisions, { DecisionDialog } from "../components/aiadmin/Decisions";
-import LiveView from "../components/aiadmin/LiveView";
 import ProjectSettings from "../components/aiadmin/ProjectSettings";
+import { StatsPanel, TicketList } from "../components/aiadmin/ReviewExtras";
+import ReviewView from "../components/aiadmin/ReviewView";
 import RecheckDialog from "../components/aiadmin/RecheckDialog";
 import RevertDialog from "../components/aiadmin/RevertDialog";
 import { BUTTON_SECONDARY, CARD, ErrorNote, Spinner } from "../components/training/parts";
 import { usePolling } from "../components/training/usePolling";
 
-// Two views: what it decided, and watching it work.
+// Two views: the images it checked, and the tickets annotators raised against it.
 const TABS = [
-  { key: "results", label: "Results" },
-  { key: "watch", label: "Watch it work" },
+  { key: "review", label: "Review" },
+  { key: "tickets", label: "Tickets" },
 ];
 
 const JUDGE_STATUS = {
@@ -117,8 +117,8 @@ function HowTo({ onClose }) {
       text: "The AI admin checks the annotated images that nobody reviewed yet. In a test run it changes nothing.",
     },
     {
-      title: "Read the results, then go live",
-      text: 'Open a few "Flagged" and "Verified" results and see if you agree. When you trust it, set the project to "Live". Then it verifies and flags by itself.',
+      title: "Review the results and apply them",
+      text: 'Click an image, then a box. Green boxes are correct, red are wrong, yellow are not sure. Apply a fix, verify the image, or send it to the annotator. When you trust it, set the project to "Live" and it verifies and flags by itself.',
     },
   ];
   return (
@@ -143,8 +143,8 @@ function HowTo({ onClose }) {
         ))}
       </ol>
       <p className="mt-3 text-sm text-slate-600">
-        Made a mistake while live? "Revert AI changes" puts the images back. The AI admin never deletes an image
-        and never changes a box.
+        Everything you apply can be taken back, per box, per image, or with "Revert AI changes" for a whole
+        batch. The AI admin never changes a box by itself. A box fix always needs your click.
       </p>
     </div>
   );
@@ -152,14 +152,14 @@ function HowTo({ onClose }) {
 
 export default function AIAdmin() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "watch" || params.get("tab") === "live" ? "watch" : "results";
+  const tab = params.get("tab") === "tickets" ? "tickets" : "review";
   const [status, setStatus] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [openDecision, setOpenDecision] = useState(null);
   const [reverting, setReverting] = useState(false);
   const [rechecking, setRechecking] = useState(false);
-  const [comparing, setComparing] = useState(false);
+  const [openFold, setOpenFold] = useState("");
   const [howTo, setHowTo] = useState(() => localStorage.getItem(HOW_TO_KEY) !== "hidden");
 
   const load = useCallback(async () => {
@@ -268,7 +268,7 @@ export default function AIAdmin() {
             key={t.key}
             role="tab"
             aria-selected={tab === t.key}
-            onClick={() => setParams(t.key === "results" ? {} : { tab: t.key })}
+            onClick={() => setParams(t.key === "review" ? {} : { tab: t.key })}
             className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
               tab === t.key
                 ? "border-blue-600 text-blue-700"
@@ -276,42 +276,51 @@ export default function AIAdmin() {
             }`}
           >
             {t.label}
+            {t.key === "tickets" && status.tickets_open > 0 && (
+              <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[11px]">
+                {status.tickets_open}
+              </span>
+            )}
           </button>
         ))}
       </div>
 
-      {tab === "results" && (
+      {tab === "review" && (
         <>
-          <Decisions projects={status.projects} onOpen={setOpenDecision} />
-          <div className="mt-6 border-t border-slate-200 pt-4">
-            <button
-              onClick={() => setComparing(!comparing)}
-              className="inline-flex items-center gap-1 font-medium text-slate-800 hover:text-blue-700"
-              aria-expanded={comparing}
-            >
-              {comparing ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-              Does it agree with your reviewers?
-            </button>
-            <p className="text-sm text-slate-500 ml-5">
-              Numbers to help you decide when a project can go live.
-            </p>
-            {comparing && (
-              <div className="mt-3 ml-5">
-                <Compare projects={status.projects} />
-              </div>
-            )}
-          </div>
+          <ReviewView projects={status.projects} openId={openDecision} onChanged={load} />
+          {[
+            ["numbers", "Numbers", "What the AI admin did, and what it found per annotator."],
+            ["compare", "Does it agree with your reviewers?", "Numbers to help you decide when a project can go live."],
+          ].map(([key, title, text]) => (
+            <div key={key} className="mt-4 border-t border-slate-200 pt-4">
+              <button
+                onClick={() => setOpenFold(openFold === key ? "" : key)}
+                className="inline-flex items-center gap-1 font-medium text-slate-800 hover:text-blue-700"
+                aria-expanded={openFold === key}
+              >
+                {openFold === key ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                {title}
+              </button>
+              <p className="text-sm text-slate-500 ml-5">{text}</p>
+              {openFold === key && (
+                <div className="mt-3 ml-5">
+                  {key === "numbers" ? <StatsPanel /> : <Compare projects={status.projects} />}
+                </div>
+              )}
+            </div>
+          ))}
         </>
       )}
-      {tab === "watch" && (
-        <LiveView
-          workerAlive={status.worker.alive}
-          judgeStatus={status.judge.status}
-          onOpenDecision={setOpenDecision}
+      {tab === "tickets" && (
+        <TicketList
+          onOpen={(id) => {
+            setOpenDecision(id);
+            setParams({});
+          }}
+          onChanged={load}
         />
       )}
 
-      {openDecision && <DecisionDialog id={openDecision} onClose={() => setOpenDecision(null)} onReverted={load} />}
       {rechecking && <RecheckDialog projects={status.projects} onClose={() => setRechecking(false)} onDone={load} />}
       {reverting && <RevertDialog projects={status.projects} onClose={() => setReverting(false)} onDone={load} />}
     </div>

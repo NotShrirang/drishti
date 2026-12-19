@@ -1,6 +1,6 @@
 # AI admin
 
-The AI admin checks annotated images by itself, the way a human data admin does. It gives each image one of three results: verify, flag (with a reason), or "needs a human". It only judges. It never deletes an image and never changes a box.
+The AI admin checks annotated images by itself, the way a human data admin does. It gives each image one of three results: verify, flag (with a reason), or "needs a human". It never deletes an image, and it never changes a box by itself. An admin can accept its fix for a box with a click (see "Reviewing and applying results").
 
 It works on detection projects. Classification projects are planned for later.
 
@@ -10,7 +10,7 @@ It works on detection projects. Classification projects are planned for later.
 | --- | --- | --- |
 | Worker | container `drishti-ai-admin` (`manage.py ai_admin`) | Picks waiting frames, runs the checks, saves decisions. Also starts and stops the judge model. |
 | Judge model | container `drishti-qwen` (vLLM with Qwen3-VL 4B, fp16) | Looks at one frame with its boxes and gives a verdict per box. |
-| Page | web app, "AI Verification" in the sidebar (admins only) | On/off switch and per-project mode at the top. Two tabs: Results (what it decided, and how it compares with people) and Watch it work (live view). |
+| Page | web app, "AI Verification" in the sidebar (admins only) | On/off switch and per-project mode at the top. Two tabs: Review (the checked images on the annotation canvas, with its result per box) and Tickets (disputes raised by annotators). |
 
 The worker talks to the web app only through the database. The web server never touches Docker.
 
@@ -56,7 +56,41 @@ Set in the "Projects" box at the top of the page. The page calls shadow mode "Te
 
 In both modes the AI admin only takes annotated images that nobody reviewed yet. It never checks an image that a person already verified or flagged.
 
-Start every project with a test run. When your reviewers later verify or flag images that the AI admin already looked at, "Does it agree with your reviewers?" at the bottom of the Results tab shows how often the two agree. Go Live when "When it verifies, is it right?" is high enough (aim for 99%). For a number right away, without waiting for reviewers, use the eval command below.
+Start every project with a test run. When your reviewers later verify or flag images that the AI admin already looked at, "Does it agree with your reviewers?" at the bottom of the Review tab shows how often the two agree. Go Live when "When it verifies, is it right?" is high enough (aim for 99%). For a number right away, without waiting for reviewers, use the eval command below.
+
+## Reviewing and applying results
+
+The Review tab shows the checked images in the layout of the review screen: the list on the left (it grows while the AI admin works), the picture on the annotation canvas in the middle, and what the AI admin says on the right. "Follow" jumps to the newest image.
+
+Each box has a colour:
+
+| Colour | Meaning |
+| --- | --- |
+| Green | The box is correct, or its fix was accepted. |
+| Red | Wrong class, a box in the wrong place, or not an object. |
+| Yellow | The AI admin is not sure. |
+| Red, dashed | A box that an accepted fix deleted. |
+
+Click a box to see its result. What an admin can do:
+
+1. **Apply a fix** for a red box: the class is changed to the suggested one, or the box is deleted. A box in the wrong place has no automatic fix.
+2. **Ignore** a red box when it is fine.
+3. **Verify the image**, when no box is red any more.
+4. **Send to annotator**: the image is flagged with a reason, as "Flagged by AI Admin".
+5. **Apply all verified**: verifies every image of a project or batch that the AI admin called verified.
+
+Every accepted change is saved under the name of the AI admin, with the admin who accepted it. All of it can be reverted: one box, one image, or a batch.
+
+What follows for the annotator:
+
+- An image with an accepted fix gets the status "Fixed by AI Admin" (`Image.ai_status = 'fixed'`). The annotator gets a notification under the bell in the sidebar, with what changed.
+- The annotation screen shows the colours of the AI admin: to admins on every checked image, to an annotator only on an image that was flagged or fixed. Test run results are hidden from annotators.
+- Images the AI admin flagged or verified carry a blue tag "Flagged by AI Admin" or "Verified by AI Admin", on the annotation screen and in the batch grid.
+- An annotator who thinks the AI admin is wrong raises a ticket on the box, with a reason. The image becomes "Disputed" (`ai_status = 'disputed'`). A data admin decides it in the Tickets tab. "The annotator is right" takes the fix or the flag back. The annotator is told the result.
+
+"Numbers" at the bottom of the Review tab has the stats of the AI admin and, per annotator, the boxes it fixed, the images it flagged and the tickets. An annotator sees their own numbers under the bell.
+
+Box ids are not stable (every save of an image makes new boxes). So the results per box, and a revert, only work while nobody changed the boxes since. After that the page says so, and "Check again" gives a new result.
 
 ## The judge model and the GPUs
 
@@ -75,7 +109,7 @@ The first start downloads the model (about 9 GB) into the Docker volume `drishti
 ## Guardrails
 
 - **Kill switch.** Set a project to Off, or turn the judge model off.
-- **Revert.** The "Revert AI changes" button at the top of the page puts images back to how they were before the AI admin changed them. Choose a project, and if you want one batch and a time range. It counts first, then asks. A single image can be reverted from its decision (open it in the Results tab, "Revert this change"). Images that a person changed since are skipped. The AI admin does not check a reverted image again unless its boxes change.
+- **Revert.** The "Revert AI changes" button at the top of the page puts images back to how they were before the AI admin changed them. Choose a project, and if you want one batch and a time range. It counts first, then asks. A single image or a single box fix can be reverted in the Review tab. Box fixes are reverted too. Images that a person changed since are skipped. The AI admin does not check a reverted image again unless its boxes change.
 - **Check again.** The "Check again" button at the top of the page makes the AI admin check a project, or one batch, from the start. Its live changes there are put back and its old results are removed. Images that a person reviewed are left alone. Use it after the judge or the labelling rules changed.
 - **Auto pause.** If more than 60% of the last 200 live decisions of a project are flags, the AI admin pauses its live work on that project and the page shows why.
 - **Audit of copies.** 2% of the similar frames go to the judge anyway. The page warns when the judge disagrees with the copy too often.
@@ -128,5 +162,10 @@ Every setting has a default and can be changed in `backend/.env`. The full list 
 | `ai_box_tracks` | `BoxTrack` | Which track each box belongs to |
 | `ai_review_decisions` | `ReviewDecision` | Every decision, with its checks and the judge's steps |
 | `ai_admin_events` | `AIAdminEvent` | The steps for the live view. Rows older than 30 minutes are deleted. |
+| `ai_box_fixes` | `BoxFix` | Every accepted box fix, with the box as it was before |
+| `ai_tickets` | `AITicket` | The tickets annotators raised against the AI admin |
+| `notifications` | `Notification` | Messages for users, shown under the bell |
+
+The image table has one new column, `ai_status` ('fixed' or 'disputed'). It stands next to the review status and does not replace it.
 
 The project table has three new columns: `ai_review_mode`, `ai_review_rules`, `ai_review_paused`.
