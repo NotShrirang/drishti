@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ChevronRight, Loader2, Play, Save } from "lucide-react";
 import { trainingAPI } from "../services/api";
 import { apiErrorText } from "../utils/apiError";
@@ -11,7 +11,7 @@ import {
   INPUT,
   Spinner,
 } from "../components/training/parts";
-import { extraToText, formatNumber } from "../components/training/status";
+import { extraToText, formatNumber, startModelGroups } from "../components/training/status";
 
 const STATUS_LABELS = {
   verified: "Verified",
@@ -50,6 +50,8 @@ function formFromConfig(config, job) {
   return {
     name: job?.name || "",
     description: job?.description || "",
+    // "detect" (boxes) or "classify" (one class per image). It never changes for a saved job.
+    task: data.task || "detect",
     projectIds: data.project_ids || [],
     batchIds: data.batch_ids || [],
     statuses: data.statuses || ["verified"],
@@ -71,6 +73,7 @@ function formFromConfig(config, job) {
 
 function dataForPreview(form) {
   return {
+    task: form.task,
     project_ids: form.projectIds,
     batch_ids: form.batchIds,
     statuses: form.statuses,
@@ -173,6 +176,9 @@ export default function TrainingJobForm() {
   const { id } = useParams();
   const isEdit = Boolean(id);
   const navigate = useNavigate();
+  // A new job: /training/jobs/new?kind=classify makes a classifier. A saved job keeps its kind.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const wantedTemplate = searchParams.get("kind") === "classify" ? "yolo_classify" : "yolo_detect";
   const [options, setOptions] = useState(null);
   const [form, setForm] = useState(null);
   const [loadError, setLoadError] = useState("");
@@ -189,13 +195,15 @@ export default function TrainingJobForm() {
     let alive = true;
     const load = async () => {
       try {
-        const [optionsResponse, jobResponse] = await Promise.all([
-          trainingAPI.options(),
-          isEdit ? trainingAPI.getJob(id) : null,
-        ]);
+        // The job first: its kind decides which projects and start models are offered.
+        const jobResponse = isEdit ? await trainingAPI.getJob(id) : null;
+        const optionsResponse = await trainingAPI.options(
+          jobResponse ? jobResponse.data.template : wantedTemplate,
+        );
         if (!alive) return;
         const opts = optionsResponse.data;
         setOptions(opts);
+        setPreview(null);
         const loaded = jobResponse
           ? formFromConfig(jobResponse.data.config || opts.default_config, jobResponse.data)
           : formFromConfig(opts.default_config, null);
@@ -214,7 +222,7 @@ export default function TrainingJobForm() {
     return () => {
       alive = false;
     };
-  }, [id, isEdit]);
+  }, [id, isEdit, wantedTemplate]);
 
   // The preview follows the data choices, half a second after the last change.
   const previewKey = form ? JSON.stringify(dataForPreview(form)) : "";
@@ -275,6 +283,8 @@ export default function TrainingJobForm() {
     group.specs.push(spec);
   });
 
+  const classify = form.task === "classify";
+
   const knownBases = [
     ...options.base_models,
     ...options.uploaded_models,
@@ -294,6 +304,8 @@ export default function TrainingJobForm() {
   });
 
   const payload = () => ({
+    // Only read when the job is created. A saved job keeps its kind.
+    template: form.task === "classify" ? "yolo_classify" : "yolo_detect",
     name: form.name,
     description: form.description,
     gpu_count: form.gpuCount,
@@ -349,6 +361,37 @@ export default function TrainingJobForm() {
       </h1>
 
       <div className="space-y-5">
+        <Section
+          title="Kind of model"
+          hint={isEdit ? "The kind of a saved job can not be changed. Make a new job for the other kind." : ""}
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {options.templates.map((template) => {
+              const on = (template.task || "detect") === form.task;
+              return (
+                <button
+                  key={template.key}
+                  type="button"
+                  disabled={isEdit}
+                  aria-pressed={on}
+                  onClick={() => {
+                    if (on) return;
+                    // The other kind has other projects and defaults, so the form starts again.
+                    setForm(null);
+                    setSearchParams(template.task === "classify" ? { kind: "classify" } : {}, { replace: true });
+                  }}
+                  className={`text-left rounded-lg border px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed ${
+                    on ? "border-blue-600 bg-blue-50" : "border-slate-200 hover:border-slate-300 disabled:opacity-50"
+                  }`}
+                >
+                  <span className="block text-sm font-medium text-slate-800">{template.label}</span>
+                  <span className="block text-xs text-slate-500">{template.description}</span>
+                </button>
+              );
+            })}
+          </div>
+        </Section>
+
         <Section title="Name and description">
           <label className="block">
             <Label>Name</Label>
@@ -465,7 +508,9 @@ export default function TrainingJobForm() {
                         onChange={() => set({ statuses: toggle(form.statuses, status) })}
                         className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                       />
-                      {STATUS_LABELS[status] || status}
+                      {classify && status === "inferred"
+                        ? "Not started (draft class only)"
+                        : STATUS_LABELS[status] || status}
                     </label>
                   ))}
                 </div>
@@ -553,20 +598,24 @@ export default function TrainingJobForm() {
                 </div>
               </fieldset>
 
-              <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.includeEmpty}
-                  onChange={(e) => set({ includeEmpty: e.target.checked })}
-                  className="w-4 h-4 mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                />
-                <span>
-                  Keep images with no boxes
-                  <span className="block text-xs text-slate-500">
-                    They teach the model what background looks like.
+              {classify ? (
+                <p className="text-xs text-slate-500">Images with no class are always left out.</p>
+              ) : (
+                <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.includeEmpty}
+                    onChange={(e) => set({ includeEmpty: e.target.checked })}
+                    className="w-4 h-4 mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>
+                    Keep images with no boxes
+                    <span className="block text-xs text-slate-500">
+                      They teach the model what background looks like.
+                    </span>
                   </span>
-                </span>
-              </label>
+                </label>
+              )}
             </div>
 
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 self-start" aria-live="polite">
@@ -638,7 +687,7 @@ export default function TrainingJobForm() {
                               className={`${INPUT} !py-1 min-w-0`}
                             />
                             <span className="text-xs text-slate-500 tabular-nums w-20 text-right flex-shrink-0">
-                              {formatNumber(c.boxes)} boxes
+                              {formatNumber(c.boxes)} {classify ? "images" : "boxes"}
                             </span>
                           </div>
                         );
@@ -665,29 +714,18 @@ export default function TrainingJobForm() {
               {!knownBases.includes(form.base) && (
                 <option value={form.base}>{form.base} (not in the list any more)</option>
               )}
-              <optgroup label="Standard models">
-                {options.base_models.map((m) => (
-                  <option key={m.value} value={m.value}>{m.label}</option>
-                ))}
-              </optgroup>
-              {options.uploaded_models.length > 0 && (
-                <optgroup label="Uploaded models">
-                  {options.uploaded_models.map((m) => (
+              {startModelGroups(options).map(([label, list]) => (
+                <optgroup key={label} label={label}>
+                  {list.map((m) => (
                     <option key={m.value} value={m.value}>{m.label}</option>
                   ))}
                 </optgroup>
-              )}
-              {options.run_models.length > 0 && (
-                <optgroup label="Best weights of a run">
-                  {options.run_models.map((m) => (
-                    <option key={m.value} value={m.value}>{m.label}</option>
-                  ))}
-                </optgroup>
-              )}
+              ))}
             </select>
             <span className="block text-xs text-slate-500 mt-1">
-              n is the smallest and fastest, x the largest. A standard model is
-              downloaded the first time it is used.
+              {classify
+                ? "YOLO, or a torchvision network with its ImageNet weights. A torchvision network keeps its body and gets the YOLO classification head, so the numbers on the run page are the same. A standard model is downloaded the first time it is used."
+                : "n is the smallest and fastest, x the largest. A standard model is downloaded the first time it is used."}
             </span>
           </label>
         </Section>

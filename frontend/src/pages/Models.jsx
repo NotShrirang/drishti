@@ -236,6 +236,14 @@ export default function Models() {
                       >
                         .{model.model_type}
                       </span>
+                      {model.task === "classify" && (
+                        <span
+                          className="px-2 py-0.5 rounded text-xs font-medium bg-violet-100 text-violet-700"
+                          title="Gives a whole image one class. It is not offered for finding boxes in a batch."
+                        >
+                          Classifier
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

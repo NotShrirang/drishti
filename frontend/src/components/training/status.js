@@ -69,6 +69,19 @@ export const statusOf = (status) => RUN_STATUS[status] || RUN_STATUS.queued;
 export const isActive = (run) => ACTIVE_STATUSES.includes(run?.status);
 
 export const FITNESS_KEY = "metrics/mAP50-95(B)";
+export const FITNESS_KEY_CLASSIFY = "metrics/accuracy_top1";
+
+// A run or job is for boxes ("detect") or for one class per image ("classify").
+export const isClassify = (item) => item?.task === "classify";
+
+// The number that says how good a run is: its key in the metrics, and its name.
+export const fitnessOf = (item) =>
+  isClassify(item)
+    ? { key: FITNESS_KEY_CLASSIFY, label: "top-1 accuracy" }
+    : { key: FITNESS_KEY, label: "mAP50-95" };
+
+// "boxes" for a box model. For a classifier each image is one example.
+export const unitOf = (item) => (isClassify(item) ? "images" : "boxes");
 
 // 3725 -> "1 h 2 min", 65 -> "1 min 5 s", 7 -> "7 s"
 export function formatDuration(seconds) {
@@ -131,8 +144,27 @@ export function formatMetric(value) {
 
 // "model:3" or "run:12" or "yolo11m.pt" as text for people.
 // options is the answer of /training/options/ and may be missing.
+// The start model lists of the form, as [[group label, models]]. Standard models come in
+// families (YOLO, ResNet, EfficientNet and so on), each its own group.
+export function startModelGroups(options) {
+  const groups = [];
+  (options?.base_models || []).forEach((m) => {
+    const label = m.group && m.group !== "YOLO" ? `${m.group} (torchvision)` : "YOLO";
+    let group = groups.find(([name]) => name === label);
+    if (!group) {
+      group = [label, []];
+      groups.push(group);
+    }
+    group[1].push(m);
+  });
+  groups.push(["Uploaded models", options?.uploaded_models || []]);
+  groups.push(["Best weights of a run", options?.run_models || []]);
+  return groups.filter(([, list]) => list.length > 0);
+}
+
 export function baseModelLabel(base, options) {
   if (!base) return "";
+  if (base.startsWith("tv:")) return `${base.slice(3)} (torchvision)`;
   const all = [
     ...(options?.uploaded_models || []),
     ...(options?.run_models || []),

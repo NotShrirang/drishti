@@ -102,7 +102,7 @@ def clean_options(options):
         raise CropError('The boxes come from "annotations" or from a "model".')
     model_id = None
     if source == 'model':
-        model = YOLOModel.objects.filter(pk=options.get('model_id') or 0, is_active=True).first()
+        model = YOLOModel.objects.filter(pk=options.get('model_id') or 0, is_active=True, task='detect').first()
         if model is None:
             raise CropError('Pick a model to find the boxes.')
         if not os.path.isfile(model.file_path):

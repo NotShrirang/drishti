@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Cpu, Layers, Loader2, Pencil, Tag } from "lu
 import { trainingAPI } from "../../services/api";
 import { apiErrorText } from "../../utils/apiError";
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD, ErrorNote, INPUT } from "./parts";
-import { formatNumber } from "./status";
+import { formatNumber, startModelGroups, unitOf } from "./status";
 
 // One colour per class of the model. The links, the dots and the class list share it.
 const CLASS_COLORS = [
@@ -333,11 +333,7 @@ export default function DataFlow({ job, options, onSaved }) {
     );
   }
 
-  const modelGroups = [
-    ["Standard models", options?.base_models || []],
-    ["Uploaded models", options?.uploaded_models || []],
-    ["Best weights of a run", options?.run_models || []],
-  ];
+  const modelGroups = startModelGroups(options);
   const known = modelGroups.some(([, list]) => list.some((m) => m.value === base));
 
   return (
@@ -494,7 +490,7 @@ export default function DataFlow({ job, options, onSaved }) {
                                 {c.name}
                               </span>
                               <span className="text-xs tabular-nums text-slate-500 whitespace-nowrap">
-                                {formatNumber(Math.round(c.boxes * rule.share))} boxes
+                                {formatNumber(Math.round(c.boxes * rule.share))} {unitOf(job)}
                               </span>
                               {isNaming ? (
                                 <input
@@ -666,7 +662,7 @@ export default function DataFlow({ job, options, onSaved }) {
                       )}
                       <span className="text-xs text-slate-500 whitespace-nowrap tabular-nums">
                         {out.sources > 1 ? `${out.sources} sources, ` : ""}
-                        {formatNumber(out.boxes)} boxes
+                        {formatNumber(out.boxes)} {unitOf(job)}
                       </span>
                     </li>
                   ))}

@@ -115,6 +115,8 @@ def run_json(run, detail=False, groups=None):
         'steps': run.steps,
         # True when this run made its own data snapshot, so another run can use it again.
         'has_snapshot': bool(run.snapshot) and not run.snapshot.get('reused_from'),
+        # 'detect' (boxes) or 'classify' (one class per image). The pages pick their numbers by it.
+        'task': training.task_of_config(run.config),
     }
     if detail:
         data['config'] = run.config
@@ -143,6 +145,7 @@ def job_json(job, runs=None, detail=False, groups=None):
         'group': groups.group(job.config),
         'description': job.description,
         'template': job.template,
+        'task': training.task_of(job.template),
         'gpu_count': job.gpu_count,
         'priority': job.priority,
         'created_by_name': _name(job.created_by),
@@ -204,24 +207,30 @@ def options(request):
     denied = _forbidden(request)
     if denied:
         return denied
+    # ?template=yolo_classify gives the choices of a classifier: classification projects,
+    # classification start models. Without it, the choices of a box model.
+    task = training.task_of(request.query_params.get('template'))
+    project_type = training.PROJECT_TYPES[task]
     projects = []
-    batches = (Batch.objects.filter(is_deleted=False, project__task_type='detection', project__is_deleted=False)
+    batches = (Batch.objects.filter(is_deleted=False, project__task_type=project_type, project__is_deleted=False)
                .order_by('project__name', 'name').values('id', 'name', 'project_id', 'total_images', 'verified_images'))
     by_project = {}
     for b in batches:
         by_project.setdefault(b['project_id'], []).append(
             {'id': b['id'], 'name': b['name'], 'total_images': b['total_images'], 'verified_images': b['verified_images']})
-    for p in Project.objects.filter(is_deleted=False, task_type='detection').order_by('name'):
+    for p in Project.objects.filter(is_deleted=False, task_type=project_type).order_by('name'):
         projects.append({'id': p.id, 'name': p.name, 'batches': by_project.get(p.id, [])})
     models = [{'value': f'model:{m.id}', 'label': f'{m.name} v{m.version}'}
-              for m in YOLOModel.objects.filter(is_active=True, model_type='pt')]
+              for m in YOLOModel.objects.filter(is_active=True, model_type='pt', task=task)]
     runs = [{'value': f'run:{r.id}', 'label': f'{r.job.name}, run {r.number}'}
-            for r in TrainingRun.objects.filter(status='succeeded').select_related('job')[:50]]
+            for r in TrainingRun.objects.filter(status='succeeded').select_related('job')[:200]
+            if training.task_of_config(r.config) == task][:50]
     return Response({
         'templates': training.TEMPLATES,
+        'task': task,
         'params': training.PARAMS,
-        'default_config': training.default_config(),
-        'base_models': [{'value': name, 'label': name} for name in training.BASE_MODELS],
+        'default_config': training.default_config(task),
+        'base_models': training.base_models_of(task),
         'uploaded_models': models,
         'run_models': runs,
         'statuses': training.IMAGE_STATUSES,
@@ -237,7 +246,9 @@ def preview(request):
         return denied
     try:
         # The model and parameters do not matter here. Only the data part is checked.
-        config = training.clean_config({**training.default_config(), 'data': request.data.get('data') or {}})
+        data = request.data.get('data') or {}
+        task = training.task_of_config({'data': data})
+        config = training.clean_config({**training.default_config(task), 'data': data})
     except ConfigError as e:
         return _error(str(e))
     return Response(training.preview_data(config['data']))
@@ -266,12 +277,15 @@ def jobs(request):
         rows = TrainingJob.objects.filter(is_deleted=False).select_related('created_by')
         groups = ProjectGroups()
         return Response([job_json(job, runs=recent.get(job.id, []), groups=groups) for job in rows])
+    template = request.data.get('template') or 'yolo_detect'
+    if template not in training.TASKS:
+        return _error('This kind of training does not exist.')
     try:
         job = TrainingJob.objects.create(
             name=_clean_job_name(request.data.get('name')),
             description=(request.data.get('description') or '').strip(),
-            template='yolo_detect',
-            config=training.clean_config(request.data.get('config') or {}),
+            template=template,
+            config=training.clean_config(request.data.get('config') or {}, task=training.task_of(template)),
             gpu_count=_clean_gpu_count(request.data.get('gpu_count')),
             priority=_clean_priority(request.data.get('priority')),
             created_by=request.user,
@@ -308,7 +322,7 @@ def job_detail(request, pk):
         if 'description' in request.data:
             job.description = (request.data.get('description') or '').strip()
         if 'config' in request.data:
-            job.config = training.clean_config(request.data.get('config') or {})
+            job.config = training.clean_config(request.data.get('config') or {}, task=training.task_of(job.template))
         if 'gpu_count' in request.data:
             job.gpu_count = _clean_gpu_count(request.data.get('gpu_count'))
         if 'priority' in request.data:
@@ -355,7 +369,8 @@ def job_run(request, pk):
         return denied
     job = _get_job(pk)
     try:
-        config = training.clean_config(_merge_config(job.config, request.data.get('config') or {}), for_run=True)
+        config = training.clean_config(_merge_config(job.config, request.data.get('config') or {}), for_run=True,
+                                       task=training.task_of(job.template))
         gpu_count = _clean_gpu_count(request.data.get('gpu_count'), default=job.gpu_count)
         priority = _clean_priority(request.data.get('priority'), default=job.priority)
     except ConfigError as e:
@@ -664,7 +679,7 @@ def run_register(request, pk):
     model = YOLOModel.objects.create(
         name=name, version=version, description=description, file_path=str(target), file_name=file_name,
         file_size=target.stat().st_size, model_type='pt', uploaded_by=request.user, is_active=True,
-        class_names=classes, source_run=run,
+        class_names=classes, source_run=run, task=training.task_of_config(run.config),
     )
     return Response({'id': model.id, 'name': model.name, 'version': model.version,
                      'is_active': model.is_active, 'file_name': model.file_name}, status=201)

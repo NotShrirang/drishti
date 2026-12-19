@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import LineChart from "./LineChart";
 import { CARD } from "./parts";
-import { FITNESS_KEY, formatDuration, formatMetric } from "./status";
+import { FITNESS_KEY, FITNESS_KEY_CLASSIFY, formatDuration, formatMetric, isClassify } from "./status";
 
 const BLUE = "#2563eb";
 const AMBER = "#d97706";
@@ -77,6 +77,43 @@ const SECTIONS = [
   },
 ];
 
+// A classifier has other numbers: accuracy instead of mAP, and one loss.
+const SECTIONS_CLASSIFY = [
+  {
+    title: "Accuracy on the validation images",
+    hint: "Higher is better. The green line marks the best epoch.",
+    panels: [
+      {
+        title: "Top-1 accuracy",
+        series: [{ key: FITNESS_KEY_CLASSIFY, label: "Top-1 accuracy", color: GREEN }],
+        max: 1,
+      },
+      {
+        title: "Top-5 accuracy",
+        series: [{ key: "metrics/accuracy_top5", label: "Top-5 accuracy", color: CYAN }],
+        max: 1,
+      },
+    ],
+  },
+  {
+    title: "Loss",
+    hint: "Lower is better. When the validation line goes up while the train line still goes down, the model is overfitting.",
+    panels: [
+      {
+        title: "Loss",
+        series: [
+          { key: "train/loss", label: "Train", color: BLUE },
+          { key: "val/loss", label: "Validation", color: BLUE, dashed: true },
+        ],
+      },
+    ],
+  },
+  {
+    ...SECTIONS[2],
+    panels: SECTIONS[2].panels.filter((panel) => !panel.series.some((s) => s.key === "gap/box")),
+  },
+];
+
 // Smooths a list of numbers the way TensorBoard does. weight 0 changes nothing.
 function smooth(values, weight) {
   if (!(weight > 0)) return values;
@@ -123,6 +160,7 @@ export default function RunCharts({ run }) {
   const [fit, setFit] = useState(true);
   const metrics = useMemo(() => run.metrics || [], [run.metrics]);
   const bestEpoch = typeof run.best?.epoch === "number" ? run.best.epoch : undefined;
+  const classify = isClassify(run);
 
   const rows = useMemo(() => withDerived(metrics), [metrics]);
 
@@ -192,14 +230,28 @@ export default function RunCharts({ run }) {
 
       {metrics.length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-6">
-          <Tile
-            label="Best mAP50-95"
-            value={formatMetric(bestRow?.[FITNESS_KEY]) || "none"}
-            note={typeof bestEpoch === "number" ? `epoch ${bestEpoch}` : ""}
-          />
-          <Tile label="mAP50 at best" value={formatMetric(bestRow?.["metrics/mAP50(B)"]) || "none"} />
-          <Tile label="Precision at best" value={formatMetric(bestRow?.["metrics/precision(B)"]) || "none"} />
-          <Tile label="Recall at best" value={formatMetric(bestRow?.["metrics/recall(B)"]) || "none"} />
+          {classify ? (
+            <>
+              <Tile
+                label="Best top-1 accuracy"
+                value={formatMetric(bestRow?.[FITNESS_KEY_CLASSIFY]) || "none"}
+                note={typeof bestEpoch === "number" ? `epoch ${bestEpoch}` : ""}
+              />
+              <Tile label="Top-5 accuracy at best" value={formatMetric(bestRow?.["metrics/accuracy_top5"]) || "none"} />
+              <Tile label="Validation loss at best" value={formatMetric(bestRow?.["val/loss"]) || "none"} />
+            </>
+          ) : (
+            <>
+              <Tile
+                label="Best mAP50-95"
+                value={formatMetric(bestRow?.[FITNESS_KEY]) || "none"}
+                note={typeof bestEpoch === "number" ? `epoch ${bestEpoch}` : ""}
+              />
+              <Tile label="mAP50 at best" value={formatMetric(bestRow?.["metrics/mAP50(B)"]) || "none"} />
+              <Tile label="Precision at best" value={formatMetric(bestRow?.["metrics/precision(B)"]) || "none"} />
+              <Tile label="Recall at best" value={formatMetric(bestRow?.["metrics/recall(B)"]) || "none"} />
+            </>
+          )}
           <Tile
             label="Epochs since the best"
             value={sinceBest === null ? "none" : String(sinceBest)}
@@ -220,7 +272,7 @@ export default function RunCharts({ run }) {
       )}
 
       <div className="space-y-7">
-        {SECTIONS.map((section) => (
+        {(classify ? SECTIONS_CLASSIFY : SECTIONS).map((section) => (
           <section key={section.title}>
             <div className="flex flex-wrap items-baseline gap-x-3 mb-3">
               <h3 className="text-sm font-semibold text-slate-800">{section.title}</h3>

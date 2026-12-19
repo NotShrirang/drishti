@@ -223,7 +223,9 @@ export const analyticsAPI = {
 
 // Model training: jobs, runs and GPUs (ML engineers and super admins only).
 export const trainingAPI = {
-  options: () => api.get('/training/options/'),
+  // template: 'yolo_detect' (default) or 'yolo_classify'. The projects, start models and
+  // defaults in the answer are the ones of that kind of training.
+  options: (template) => api.get('/training/options/', { params: template ? { template } : {} }),
   // data: the "data" part of a job config. Gives image and class counts.
   preview: (data) => api.post('/training/preview/', { data }),
   getJobs: () => api.get('/training/jobs/'),

@@ -71,6 +71,9 @@ class Command(BaseCommand):
         # Downloaded start models land in the working folder, so keep them in one place.
         training.weights_dir().mkdir(parents=True, exist_ok=True)
         os.chdir(training.weights_dir())
+        # ImageNet weights of torchvision classifiers go there too, not into the home folder
+        # of the container, which is lost when the container is made again.
+        os.environ.setdefault('TORCH_HOME', str(training.weights_dir() / 'torch'))
         from ultralytics import YOLO
 
         if resume:
@@ -78,11 +81,13 @@ class Command(BaseCommand):
             YOLO(str(last)).train(resume=True, device=device)
         else:
             base = training.resolve_base_model(run.config['model']['base'])
+            if base.startswith(training.TORCHVISION_PREFIX):
+                base = training.torchvision_model_file(run, base, log=log)
             arguments = training.train_arguments(run.config)
             log(f'Start model: {base}')
             log(f'Arguments: {arguments}')
             YOLO(base).train(
-                data=str(dataset / 'data.yaml'), project=str(run_dir), name='train', exist_ok=True,
+                data=training.train_data_of(run), project=str(run_dir), name='train', exist_ok=True,
                 device=device, **arguments)
 
         training.sync_metrics(run)

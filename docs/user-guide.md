@@ -80,6 +80,28 @@ The new batch shows its progress and becomes "ready" when all crops are made. Th
 
 The work runs inside the web server. A restart of the backend while crops are being made stops the job, and the batch stays "processing". Delete that batch and start again.
 
+### ML engineer: train a classifier
+
+The Training page can train two kinds of model. A new job starts with the choice **Kind of model**:
+
+- **YOLO object detection** reads the boxes of detection projects.
+- **YOLO classification** reads the images of classification projects, for example a batch of crops. Each image has one class.
+
+For a classifier:
+
+1. Click **New job** and pick **YOLO classification**.
+2. Tick the classification projects or batches. Images with no class are always left out.
+3. Pick a start model. The usual image size is 224. You can pick:
+   - a YOLO classifier, for example `yolo11n-cls.pt`;
+   - a torchvision network with its ImageNet weights: ResNet, ResNeXt, Wide ResNet, EfficientNet (B0 to B7), EfficientNet V2, MobileNet V2 and V3, MnasNet, ShuffleNet, SqueezeNet, RegNet, ConvNeXt, DenseNet, VGG or Swin Transformer, in every size torchvision has.
+
+   A torchvision network keeps its body. Its last layers are replaced by the YOLO classification head, so the training, the charts and the validation work the same way. ViT, MaxViT, GoogLeNet and Inception are not offered, because their last layers can not be cut off cleanly.
+4. Save and run. The run page shows top-1 and top-5 accuracy per epoch.
+5. When the run ends, the Validation section shows precision, recall and F1 per class, and the confusion matrix.
+6. **Add to Models** puts the weights on the Models page with the tag "Classifier". A classifier is never offered for finding boxes when you create a batch.
+
+The kind of a saved job can not be changed. A class needs at least one training image, and a classifier needs at least two classes.
+
 ## Annotate view
 
 The canvas is the heart of the product. Key interactions:

@@ -436,9 +436,9 @@ class YOLOModelSerializer(serializers.ModelSerializer):
     class Meta:
         model = YOLOModel
         fields = ['id', 'name', 'version', 'description', 'file_path', 'file_name',
-                  'file_size', 'file_size_display', 'model_type', 'uploaded_by', 
+                  'file_size', 'file_size_display', 'model_type', 'task', 'uploaded_by',
                   'uploaded_by_name', 'is_active', 'class_names', 'created_at', 'updated_at']
-        read_only_fields = ['id', 'file_path', 'file_size', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'file_path', 'file_size', 'task', 'created_at', 'updated_at']
     
     def get_file_size_display(self, obj):
         """Return human-readable file size"""
@@ -457,7 +457,7 @@ class YOLOModelListSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = YOLOModel
-        fields = ['id', 'name', 'version', 'model_type', 'file_size', 'file_size_display',
+        fields = ['id', 'name', 'version', 'model_type', 'task', 'file_size', 'file_size_display',
                   'is_active', 'uploaded_by_name', 'class_names', 'created_at', 'description']
     
     def get_file_size_display(self, obj):

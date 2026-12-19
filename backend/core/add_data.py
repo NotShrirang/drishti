@@ -106,7 +106,7 @@ def model_for(value):
     if value in NO_MODEL:
         return None, None
     try:
-        return YOLOModel.objects.get(id=int(value), is_active=True), None
+        return YOLOModel.objects.get(id=int(value), is_active=True, task='detect'), None
     except (YOLOModel.DoesNotExist, TypeError, ValueError):
         return None, 'Selected YOLO model not found or not active'
 

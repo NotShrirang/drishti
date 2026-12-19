@@ -72,10 +72,13 @@ export default function TrainingJob() {
   usePolling(load, 5000, anyActive, id);
   const now = useNow(1000, anyActive);
 
+  // The options depend on the kind of the job, so they load when the job is known.
+  const template = job?.template;
   useEffect(() => {
+    if (!template) return undefined;
     let alive = true;
     trainingAPI
-      .options()
+      .options(template)
       .then((response) => {
         if (alive) setOptions(response.data);
       })
@@ -83,7 +86,7 @@ export default function TrainingJob() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [template]);
 
   const clone = async () => {
     setActionError("");
@@ -195,7 +198,11 @@ export default function TrainingJob() {
             )}
             <Row label="Images used">
               {(data.statuses || []).map((s) => STATUS_LABELS[s] || s).join(", ")}
-              {data.include_empty === false ? ". Images with no boxes are left out" : ""}
+              {job.task === "classify"
+                ? ". Images with no class are left out"
+                : data.include_empty === false
+                  ? ". Images with no boxes are left out"
+                  : ""}
             </Row>
             <Row label="Validation">
               {split.mode === "batch"

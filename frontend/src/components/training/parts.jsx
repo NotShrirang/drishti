@@ -1,7 +1,8 @@
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, Loader2, X } from "lucide-react";
 import {
-  FITNESS_KEY,
+  fitnessOf,
+  isClassify,
   formatDateTime,
   formatDuration,
   formatMetric,
@@ -105,7 +106,9 @@ export function RunsTable({ runs, showJob = true, now }) {
             <th className="px-4 py-2.5 font-medium">Run</th>
             <th className="px-4 py-2.5 font-medium">Status</th>
             <th className="px-4 py-2.5 font-medium">Epoch</th>
-            <th className="px-4 py-2.5 font-medium">Best mAP50-95</th>
+            <th className="px-4 py-2.5 font-medium" title="mAP50-95 for a box model, top-1 accuracy for a classifier">
+              Best score
+            </th>
             <th className="px-4 py-2.5 font-medium">GPUs</th>
             <th className="px-4 py-2.5 font-medium">Started</th>
             <th className="px-4 py-2.5 font-medium">Duration</th>
@@ -137,8 +140,11 @@ export function RunsTable({ runs, showJob = true, now }) {
               <td className="px-4 py-2.5 text-slate-600 tabular-nums whitespace-nowrap">
                 {run.epochs ? `${run.epoch} of ${run.epochs}` : ""}
               </td>
-              <td className="px-4 py-2.5 text-slate-600 tabular-nums">
-                {formatMetric(run.best?.[FITNESS_KEY])}
+              <td className="px-4 py-2.5 text-slate-600 tabular-nums whitespace-nowrap" title={fitnessOf(run).label}>
+                {formatMetric(run.best?.[fitnessOf(run).key])}
+                {isClassify(run) && run.best?.[fitnessOf(run).key] !== undefined && (
+                  <span className="ml-1 text-xs text-slate-400">top-1</span>
+                )}
               </td>
               <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">
                 {gpuText(run)}

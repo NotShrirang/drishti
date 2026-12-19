@@ -29,7 +29,9 @@ import {
   StatusBadge,
 } from "../components/training/parts";
 import {
-  FITNESS_KEY,
+  fitnessOf,
+  isClassify,
+  unitOf,
   baseModelLabel,
   extraToText,
   formatDateTime,
@@ -282,8 +284,10 @@ export default function TrainingRun() {
                 <span>
                   Epoch {run.epoch} of {run.epochs}
                 </span>
-                {typeof run.best?.[FITNESS_KEY] === "number" && (
-                  <span>Best mAP50-95 {formatMetric(run.best[FITNESS_KEY])}</span>
+                {typeof run.best?.[fitnessOf(run).key] === "number" && (
+                  <span>
+                    Best {fitnessOf(run).label} {formatMetric(run.best[fitnessOf(run).key])}
+                  </span>
                 )}
               </div>
               <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
@@ -451,7 +455,7 @@ export default function TrainingRun() {
                     </Fact>
                   )}
                   {snapshot.skipped_empty > 0 && (
-                    <Fact label="No boxes">
+                    <Fact label={isClassify(run) ? "No class" : "No boxes"}>
                       {formatNumber(snapshot.skipped_empty)} images left out
                     </Fact>
                   )}
@@ -471,8 +475,8 @@ export default function TrainingRun() {
                     <thead>
                       <tr className="text-left text-slate-500 border-b border-slate-200">
                         <th className="py-1.5 font-medium">Class</th>
-                        <th className="py-1.5 font-medium text-right">Train boxes</th>
-                        <th className="py-1.5 font-medium text-right">Val boxes</th>
+                        <th className="py-1.5 font-medium text-right">Train {unitOf(run)}</th>
+                        <th className="py-1.5 font-medium text-right">Val {unitOf(run)}</th>
                       </tr>
                     </thead>
                     <tbody>

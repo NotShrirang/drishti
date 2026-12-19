@@ -4640,8 +4640,11 @@ class YOLOModelViewSet(viewsets.ModelViewSet):
     
     @action(detail=False, methods=['get'])
     def active_models(self, request):
-        """Get only active models for dropdown selection"""
-        models = YOLOModel.objects.filter(is_active=True)
+        """Get only active models for dropdown selection.
+
+        These dropdowns pick a model that finds boxes, so classifiers are left out.
+        """
+        models = YOLOModel.objects.filter(is_active=True, task='detect')
         return Response(YOLOModelListSerializer(models, many=True).data)
 
 

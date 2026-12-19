@@ -35,7 +35,7 @@ def options(request):
         'styles': crops.STYLES,
         'statuses': crops.IMAGE_STATUSES,
         'models': [{'id': m.id, 'name': f'{m.name} v{m.version}', 'classes': m.class_names or []}
-                   for m in YOLOModel.objects.filter(is_active=True)],
+                   for m in YOLOModel.objects.filter(is_active=True, task='detect')],
         'batches': [{'id': b['id'], 'name': b['name'], 'project_id': b['project_id'],
                      'project': b['project__name'], 'images': b['total_images']} for b in batches],
         'projects': list(Project.objects.filter(is_deleted=False, task_type='classification')

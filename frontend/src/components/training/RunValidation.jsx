@@ -28,6 +28,15 @@ const COLUMNS = [
   { key: "map5095", label: "mAP50-95", bar: true },
 ];
 
+// A classifier has one class per image: no boxes and no mAP. F1 is its number per class.
+const COLUMNS_CLASSIFY = [
+  { key: "name", label: "Class", text: true },
+  { key: "images", label: "Images", count: true },
+  { key: "precision", label: "Precision" },
+  { key: "recall", label: "Recall" },
+  { key: "f1", label: "F1", bar: true },
+];
+
 const metric = (value) => (typeof value === "number" ? formatMetric(value) : "none");
 
 function Tile({ label, value, note }) {
@@ -42,8 +51,8 @@ function Tile({ label, value, note }) {
 
 // The numbers of every class. A click on a column head sorts by it. A click on a row
 // marks the class in the curves.
-function ClassTable({ classes, overall, totals, picked, onPick }) {
-  const [sort, setSort] = useState({ key: "map5095", down: true });
+function ClassTable({ classes, overall, totals, picked, onPick, columns = COLUMNS }) {
+  const [sort, setSort] = useState({ key: columns.find((c) => c.bar)?.key || "name", down: true });
   const rows = useMemo(() => {
     const list = [...classes];
     list.sort((a, b) => {
@@ -61,7 +70,7 @@ function ClassTable({ classes, overall, totals, picked, onPick }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="text-slate-500 border-b border-slate-200">
-            {COLUMNS.map((column) => {
+            {columns.map((column) => {
               const active = sort.key === column.key;
               return (
                 <th
@@ -93,14 +102,17 @@ function ClassTable({ classes, overall, totals, picked, onPick }) {
         </thead>
         <tbody>
           <tr className="border-b border-slate-200 bg-slate-50 font-medium text-slate-800">
-            <td className="py-2 pl-2">All classes</td>
-            <td className="py-2 text-right tabular-nums">{formatNumber(totals.images)}</td>
-            <td className="py-2 text-right tabular-nums">{formatNumber(totals.instances)}</td>
-            <td className="py-2 text-right tabular-nums">{metric(overall.precision)}</td>
-            <td className="py-2 text-right tabular-nums">{metric(overall.recall)}</td>
-            <td className="py-2 text-right tabular-nums">{metric(overall.f1)}</td>
-            <td className="py-2 text-right tabular-nums">{metric(overall.map50)}</td>
-            <td className="py-2 text-right tabular-nums pr-2">{metric(overall.map5095)}</td>
+            {columns.map((column) =>
+              column.text ? (
+                <td key={column.key} className="py-2 pl-2">
+                  All classes
+                </td>
+              ) : (
+                <td key={column.key} className={`py-2 text-right tabular-nums ${column.bar ? "pr-2" : ""}`}>
+                  {column.count ? formatNumber(totals[column.key]) : metric(overall[column.key])}
+                </td>
+              ),
+            )}
           </tr>
           {rows.map((row) => {
             const on = picked === row.name;
@@ -126,23 +138,27 @@ function ClassTable({ classes, overall, totals, picked, onPick }) {
                     {row.name}
                   </button>
                 </td>
-                <td className="py-1.5 text-right tabular-nums text-slate-600">{formatNumber(row.images)}</td>
-                <td className="py-1.5 text-right tabular-nums text-slate-600">{formatNumber(row.instances)}</td>
-                <td className="py-1.5 text-right tabular-nums text-slate-600">{metric(row.precision)}</td>
-                <td className="py-1.5 text-right tabular-nums text-slate-600">{metric(row.recall)}</td>
-                <td className="py-1.5 text-right tabular-nums text-slate-600">{metric(row.f1)}</td>
-                <td className="py-1.5 text-right tabular-nums text-slate-600">{metric(row.map50)}</td>
-                <td className="py-1.5 pl-4 pr-2">
-                  <span className="flex items-center justify-end gap-2">
-                    <span className="hidden sm:block w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden" aria-hidden="true">
-                      <span
-                        className="block h-full bg-green-600 rounded-full"
-                        style={{ width: `${Math.max(0, Math.min(1, row.map5095 || 0)) * 100}%` }}
-                      />
-                    </span>
-                    <span className="tabular-nums text-slate-800 w-12 text-right">{metric(row.map5095)}</span>
-                  </span>
-                </td>
+                {columns
+                  .filter((column) => !column.text)
+                  .map((column) =>
+                    column.bar ? (
+                      <td key={column.key} className="py-1.5 pl-4 pr-2">
+                        <span className="flex items-center justify-end gap-2">
+                          <span className="hidden sm:block w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden" aria-hidden="true">
+                            <span
+                              className="block h-full bg-green-600 rounded-full"
+                              style={{ width: `${Math.max(0, Math.min(1, row[column.key] || 0)) * 100}%` }}
+                            />
+                          </span>
+                          <span className="tabular-nums text-slate-800 w-12 text-right">{metric(row[column.key])}</span>
+                        </span>
+                      </td>
+                    ) : (
+                      <td key={column.key} className="py-1.5 text-right tabular-nums text-slate-600">
+                        {column.count ? formatNumber(row[column.key]) : metric(row[column.key])}
+                      </td>
+                    ),
+                  )}
               </tr>
             );
           })}
@@ -282,10 +298,12 @@ function CurveChart({ title, hint, curve, picked, mark }) {
 }
 
 // The confusion matrix as a grid. Columns are the labelled class, rows what the model said.
-function ConfusionMatrix({ confusion }) {
+// A box model has a last row and column "background". A classifier has none (background=false).
+function ConfusionMatrix({ confusion, background = true }) {
   const [normal, setNormal] = useState(true);
   const [hover, setHover] = useState(null);
   const { names, matrix } = confusion;
+  const unit = background ? "boxes" : "images";
 
   // Classes with no box at all (not in the validation images) are left out.
   const keep = names
@@ -296,15 +314,15 @@ function ConfusionMatrix({ confusion }) {
   const share = (r, ci) => (columnTotal[ci] ? matrix[r][keep[ci]] / columnTotal[ci] : 0);
   const cell = keep.length > 24 ? 18 : keep.length > 12 ? 28 : 44;
   const showNumbers = cell >= 28;
-  const last = names.length - 1;
+  const last = background ? names.length - 1 : -1;
 
   const describe = (r, c) => {
     const count = matrix[r][c];
     if (r === last && c === last) return "";
     if (r === last) return `${formatNumber(count)} labelled "${names[c]}" boxes were missed by the model.`;
     if (c === last) return `${formatNumber(count)} "${names[r]}" boxes were drawn where nothing is labelled.`;
-    if (r === c) return `${formatNumber(count)} "${names[c]}" boxes were found correctly.`;
-    return `${formatNumber(count)} "${names[c]}" boxes were called "${names[r]}".`;
+    if (r === c) return `${formatNumber(count)} "${names[c]}" ${unit} were ${background ? "found" : "classified"} correctly.`;
+    return `${formatNumber(count)} "${names[c]}" ${unit} were called "${names[r]}".`;
   };
 
   return (
@@ -314,7 +332,7 @@ function ConfusionMatrix({ confusion }) {
         <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden text-sm" role="group" aria-label="Numbers in the matrix">
           {[
             [true, "Share of each class"],
-            [false, "Box counts"],
+            [false, background ? "Box counts" : "Image counts"],
           ].map(([value, label]) => (
             <button
               key={label}
@@ -332,7 +350,8 @@ function ConfusionMatrix({ confusion }) {
       </div>
       <p className="text-xs text-slate-500 mb-3">
         Each column is what the label says. Each row is what the model said. The diagonal is correct.
-        "background" as a row means a missed box. As a column it means a box where nothing is labelled.
+        {background &&
+          ' "background" as a row means a missed box. As a column it means a box where nothing is labelled.'}
       </p>
       <div className="overflow-auto max-h-[36rem]">
         <table className="border-separate" style={{ borderSpacing: 2 }}>
@@ -630,8 +649,11 @@ export default function RunValidation({ run, active, onRun }) {
     0,
   );
   const fromLog = validation.source === "log";
+  const classify = validation.task === "classify";
+  // The number a class is judged by: F1 for a classifier, mAP50-95 for a box model.
+  const scoreKey = classify ? "f1" : "map5095";
   const weakest = classes.length > 1
-    ? [...classes].sort((a, b) => (a.map5095 ?? 0) - (b.map5095 ?? 0))[0]
+    ? [...classes].filter((c) => !classify || c.images > 0).sort((a, b) => (a[scoreKey] ?? 0) - (b[scoreKey] ?? 0))[0]
     : null;
 
   return (
@@ -642,7 +664,7 @@ export default function RunValidation({ run, active, onRun }) {
             <h2 className="font-semibold text-slate-800">Validation</h2>
             <p className="text-sm text-slate-500 mt-1">
               {validation.weights || "best.pt"} checked on {formatNumber(validation.images)} validation images
-              with {formatNumber(validation.instances)} boxes
+              {classify ? "" : ` with ${formatNumber(validation.instances)} boxes`}
               {validation.created_at ? `, ${formatDateTime(validation.created_at)}` : ""}.
             </p>
           </div>
@@ -663,17 +685,37 @@ export default function RunValidation({ run, active, onRun }) {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
-        <Tile label="mAP50-95" value={metric(overall.map5095)} />
-        <Tile label="mAP50" value={metric(overall.map50)} />
-        <Tile label="mAP75" value={metric(overall.map75)} />
-        <Tile label="Precision" value={metric(overall.precision)} />
-        <Tile label="Recall" value={metric(overall.recall)} />
-        <Tile label="F1" value={metric(overall.f1)} />
-        <Tile
-          label="Best confidence"
-          value={best && typeof best.confidence === "number" ? best.confidence.toFixed(2) : "none"}
-          note={best && typeof best.f1 === "number" ? `F1 ${formatMetric(best.f1)} there` : ""}
-        />
+        {classify ? (
+          <>
+            <Tile
+              label="Top-1 accuracy"
+              value={metric(overall.top1)}
+              note={
+                typeof overall.right === "number"
+                  ? `${formatNumber(overall.right)} right, ${formatNumber(overall.wrong)} wrong`
+                  : ""
+              }
+            />
+            <Tile label="Top-5 accuracy" value={metric(overall.top5)} note="right class in the first 5" />
+            <Tile label="Precision" value={metric(overall.precision)} note="mean of the classes" />
+            <Tile label="Recall" value={metric(overall.recall)} note="mean of the classes" />
+            <Tile label="F1" value={metric(overall.f1)} note="mean of the classes" />
+          </>
+        ) : (
+          <>
+            <Tile label="mAP50-95" value={metric(overall.map5095)} />
+            <Tile label="mAP50" value={metric(overall.map50)} />
+            <Tile label="mAP75" value={metric(overall.map75)} />
+            <Tile label="Precision" value={metric(overall.precision)} />
+            <Tile label="Recall" value={metric(overall.recall)} />
+            <Tile label="F1" value={metric(overall.f1)} />
+            <Tile
+              label="Best confidence"
+              value={best && typeof best.confidence === "number" ? best.confidence.toFixed(2) : "none"}
+              note={best && typeof best.f1 === "number" ? `F1 ${formatMetric(best.f1)} there` : ""}
+            />
+          </>
+        )}
         <Tile
           label="Speed per image"
           value={perImage ? `${perImage.toFixed(1)} ms` : "none"}
@@ -687,7 +729,7 @@ export default function RunValidation({ run, active, onRun }) {
             <h3 className="text-sm font-semibold text-slate-800">By class</h3>
             <p className="text-xs text-slate-500">
               {weakest
-                ? `Weakest class: ${weakest.name} (${metric(weakest.map5095)}). `
+                ? `Weakest class: ${weakest.name} (${classify ? "F1 " : ""}${metric(weakest[scoreKey])}). `
                 : ""}
               {hasCurves && classes.length > 1 ? "Click a class to mark it in the curves." : ""}
             </p>
@@ -698,6 +740,7 @@ export default function RunValidation({ run, active, onRun }) {
             totals={{ images: validation.images, instances: validation.instances }}
             picked={picked}
             onPick={setPicked}
+            columns={classify ? COLUMNS_CLASSIFY : COLUMNS}
           />
         </div>
       )}
@@ -730,7 +773,7 @@ export default function RunValidation({ run, active, onRun }) {
         </div>
       )}
 
-      {validation.confusion && <ConfusionMatrix confusion={validation.confusion} />}
+      {validation.confusion && <ConfusionMatrix confusion={validation.confusion} background={!classify} />}
 
       <PlotGallery runId={run.id} plots={plots} drawn={hasCurves && !!validation.confusion} />
     </div>

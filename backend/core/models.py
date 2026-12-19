@@ -497,7 +497,15 @@ class YOLOModel(models.Model):
         ('onnx', 'ONNX (.onnx)'),
     ]
     model_type = models.CharField(max_length=10, choices=MODEL_TYPES, default='pt')
-    
+
+    # What the model does. detect: it finds boxes, and batches can use it for inference.
+    # classify: it gives a whole image one class. It is never offered for finding boxes.
+    TASKS = [
+        ('detect', 'Object detection'),
+        ('classify', 'Classification'),
+    ]
+    task = models.CharField(max_length=10, choices=TASKS, default='detect')
+
     # Metadata
     uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='uploaded_models')
     is_active = models.BooleanField(default=True)

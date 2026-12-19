@@ -3,17 +3,20 @@ import { Loader2 } from "lucide-react";
 import { trainingAPI } from "../../services/api";
 import { apiErrorText } from "../../utils/apiError";
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, Dialog, ErrorNote, INPUT } from "./parts";
-import { FITNESS_KEY, formatMetric } from "./status";
+import { fitnessOf, formatMetric, isClassify } from "./status";
 
-// Puts the weights of a finished run on the Models page, so batches can use them.
+// Puts the weights of a finished run on the Models page. A box model can then be used by
+// batches for inference. A classifier is listed there, but is not offered for finding boxes.
 export default function AddModelDialog({ run, onClose, onAdded }) {
-  const score = run.validation?.overall?.map5095 ?? run.best?.[FITNESS_KEY];
+  const fitness = fitnessOf(run);
+  const score =
+    run.validation?.overall?.[isClassify(run) ? "top1" : "map5095"] ?? run.best?.[fitness.key];
   const classes = (run.snapshot?.classes || []).map((c) => c.name);
   const [name, setName] = useState(run.job_name || "");
   const [version, setVersion] = useState(`run${run.number}`);
   const [description, setDescription] = useState(
     `Trained in "${run.job_name}", run ${run.number}.` +
-      (typeof score === "number" ? ` mAP50-95 ${formatMetric(score)}.` : ""),
+      (typeof score === "number" ? ` ${isClassify(run) ? "Top-1 accuracy" : "mAP50-95"} ${formatMetric(score)}.` : ""),
   );
   const [weights, setWeights] = useState("best");
   const [busy, setBusy] = useState(false);
@@ -59,8 +62,10 @@ export default function AddModelDialog({ run, onClose, onAdded }) {
     >
       <form id="add-model-form" onSubmit={save} className="space-y-4">
         <p className="text-sm text-slate-600">
-          The weights are copied to the Models page. After that you can pick the model when you
-          create a batch or add data. The copy stays when this run is deleted.
+          {isClassify(run)
+            ? "The weights are copied to the Models page, where you can download them. A classifier is not offered when you create a batch, because it does not find boxes."
+            : "The weights are copied to the Models page. After that you can pick the model when you create a batch or add data."}{" "}
+          The copy stays when this run is deleted.
         </p>
         <div>
           <label htmlFor="add-model-name" className="block text-sm font-medium text-slate-700 mb-1">

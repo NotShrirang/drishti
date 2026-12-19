@@ -7,6 +7,8 @@ import LineChart from "./LineChart";
 import { CARD, ErrorNote, INPUT, Spinner, StatusBadge } from "./parts";
 import {
   FITNESS_KEY,
+  FITNESS_KEY_CLASSIFY,
+  isClassify,
   baseModelLabel,
   formatDuration,
   formatMetric,
@@ -30,14 +32,14 @@ const RUN_COLORS = [
 ];
 
 // The columns of the runs table that hold the result of the best epoch.
-const RESULTS = [
+const RESULTS_DETECT = [
   { key: FITNESS_KEY, label: "mAP50-95" },
   { key: "metrics/mAP50(B)", label: "mAP50" },
   { key: "metrics/precision(B)", label: "Precision" },
   { key: "metrics/recall(B)", label: "Recall" },
 ];
 
-const CHART_GROUPS = [
+const CHART_GROUPS_DETECT = [
   {
     title: "Accuracy on validation",
     hint: "Higher is better.",
@@ -71,6 +73,32 @@ const CHART_GROUPS = [
     hint: "",
     charts: [{ key: "lr/pg0", title: "Learning rate" }],
   },
+];
+
+// The same two lists for the runs of a classification project.
+const RESULTS_CLASSIFY = [
+  { key: FITNESS_KEY_CLASSIFY, label: "Top-1 accuracy" },
+  { key: "metrics/accuracy_top5", label: "Top-5 accuracy" },
+];
+
+const CHART_GROUPS_CLASSIFY = [
+  {
+    title: "Accuracy on validation",
+    hint: "Higher is better.",
+    charts: [
+      { key: FITNESS_KEY_CLASSIFY, title: "Top-1 accuracy", fixedMax: 1 },
+      { key: "metrics/accuracy_top5", title: "Top-5 accuracy", fixedMax: 1 },
+    ],
+  },
+  {
+    title: "Loss",
+    hint: "Lower is better. A validation loss that goes up again while the training loss falls means overfitting.",
+    charts: [
+      { key: "val/loss", title: "Validation loss" },
+      { key: "train/loss", title: "Training loss" },
+    ],
+  },
+  CHART_GROUPS_DETECT[CHART_GROUPS_DETECT.length - 1],
 ];
 
 const runLabel = (run) => `${run.job_name}, run ${run.number}`;
@@ -159,7 +187,16 @@ export default function CompareBoard() {
   const [off, setOff] = useState([]);
   const [focus, setFocus] = useState(null);
   const [weight, setWeight] = useState(0);
-  const [sort, setSort] = useState({ column: FITNESS_KEY, down: true });
+  // "score" is the main result of the project's kind of model: mAP50-95 or top-1 accuracy.
+  const [picked, setSort] = useState({ column: "score", down: true });
+  // The runs of one project are all of one kind, because a project has one task type.
+  const classify = (data?.runs || []).length > 0 && data.runs.every(isClassify);
+  const RESULTS = classify ? RESULTS_CLASSIFY : RESULTS_DETECT;
+  const CHART_GROUPS = classify ? CHART_GROUPS_CLASSIFY : CHART_GROUPS_DETECT;
+  const sort = useMemo(
+    () => (picked.column === "score" ? { ...picked, column: RESULTS[0].key } : picked),
+    [picked, RESULTS],
+  );
 
   const load = useCallback(async () => {
     try {
@@ -234,7 +271,7 @@ export default function CompareBoard() {
   }
 
   const onSort = (column) =>
-    setSort((old) => (old.column === column ? { column, down: !old.down } : { column, down: true }));
+    setSort(sort.column === column ? { column, down: !sort.down } : { column, down: true });
 
   const toggle = (id) =>
     setOff((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id]));

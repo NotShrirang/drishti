@@ -51,15 +51,138 @@ from .models import Annotation, Batch, ClassLabel, Image, TrainingMetric, Traini
 TRAINER_ROLES = {'super_admin', 'ml_engineer'}
 
 TEMPLATES = [
-    {'key': 'yolo_detect', 'label': 'YOLO object detection',
+    {'key': 'yolo_detect', 'label': 'YOLO object detection', 'task': 'detect',
      'description': 'Trains a YOLO model on the boxes of detection projects.'},
+    {'key': 'yolo_classify', 'label': 'YOLO classification', 'task': 'classify',
+     'description': 'Trains a YOLO classifier on the images of classification projects. '
+                    'Each image has one class.'},
 ]
+TASKS = {t['key']: t['task'] for t in TEMPLATES}
+# The task type of the projects each task reads.
+PROJECT_TYPES = {'detect': 'detection', 'classify': 'classification'}
+
+
+def task_of(template):
+    """'detect' or 'classify', from the template of a job."""
+    return TASKS.get(template, 'detect')
+
+
+def task_of_config(config):
+    """The task of a job or run config. Configs from before classification have none: detect."""
+    task = ((config or {}).get('data') or {}).get('task')
+    return task if task in PROJECT_TYPES else 'detect'
+
 
 BASE_MODELS = [
     'yolo11n.pt', 'yolo11s.pt', 'yolo11m.pt', 'yolo11l.pt', 'yolo11x.pt',
     'yolo26n.pt', 'yolo26s.pt', 'yolo26m.pt', 'yolo26l.pt', 'yolo26x.pt',
     'yolov8n.pt', 'yolov8s.pt', 'yolov8m.pt', 'yolov8l.pt', 'yolov8x.pt',
 ]
+BASE_MODELS_CLASSIFY = [
+    'yolo11n-cls.pt', 'yolo11s-cls.pt', 'yolo11m-cls.pt', 'yolo11l-cls.pt', 'yolo11x-cls.pt',
+    'yolov8n-cls.pt', 'yolov8s-cls.pt', 'yolov8m-cls.pt', 'yolov8l-cls.pt', 'yolov8x-cls.pt',
+]
+# A classifier looks at small images, so its usual size is much smaller.
+CLASSIFY_DEFAULTS = {'imgsz': 224, 'batch': 64}
+
+
+def base_models_of(task):
+    """The standard start models of a task, as {"value", "label", "group"} rows for the form."""
+    if task != 'classify':
+        return [{'value': name, 'label': name, 'group': 'YOLO'} for name in BASE_MODELS]
+    rows = [{'value': name, 'label': name, 'group': 'YOLO'} for name in BASE_MODELS_CLASSIFY]
+    rows += [{'value': TORCHVISION_PREFIX + m['name'], 'label': m['name'], 'group': m['family']}
+             for m in torchvision_models()]
+    return rows
+
+
+# Classifiers from torchvision, with their ImageNet weights. "tv:resnet50" in a config.
+# The run cuts off the network's own classifier and puts the YOLO classification head on
+# top (see torchvision_model_file), so training, numbers and validation stay the same as
+# for a YOLO classifier. Only families whose last layers can be cut cleanly are listed:
+# ViT, MaxViT, GoogLeNet and Inception can not.
+TORCHVISION_PREFIX = 'tv:'
+TORCHVISION_FAMILIES = [
+    ('resnet', 'ResNet'), ('resnext', 'ResNeXt'), ('wide_resnet', 'Wide ResNet'),
+    ('efficientnet_b', 'EfficientNet'), ('efficientnet_v2', 'EfficientNet V2'),
+    ('mobilenet', 'MobileNet'), ('mnasnet', 'MnasNet'), ('shufflenet', 'ShuffleNet'),
+    ('squeezenet', 'SqueezeNet'), ('regnet', 'RegNet'), ('convnext', 'ConvNeXt'),
+    ('densenet', 'DenseNet'), ('vgg', 'VGG'), ('swin', 'Swin Transformer'),
+]
+
+
+def _natural(name):
+    """resnet18 before resnet101: numbers in a name are compared as numbers."""
+    return [int(part) if part.isdigit() else part for part in re.split(r'(\d+)', name)]
+
+
+_TORCHVISION_MODELS = None
+
+
+def torchvision_models():
+    """Every torchvision classifier that can be trained, as [{"name", "family"}]. Read once."""
+    global _TORCHVISION_MODELS
+    if _TORCHVISION_MODELS is None:
+        try:
+            import torchvision
+            names = torchvision.models.list_models(module=torchvision.models)
+        except Exception:
+            names = []
+        rows = []
+        for prefix, family in TORCHVISION_FAMILIES:
+            for name in sorted((n for n in names if n.startswith(prefix)), key=_natural):
+                rows.append({'name': name, 'family': family})
+        _TORCHVISION_MODELS = rows
+    return _TORCHVISION_MODELS
+
+
+def torchvision_cut(name, size=224):
+    """How to use a torchvision classifier as a backbone: (channels, layers to cut off).
+
+    The network is built once without weights. Its last layers (pooling, classifier) are
+    cut off one by one until what is left gives a feature map (N, C, H, W) with H and W
+    above 1. That is where the YOLO classification head goes.
+    """
+    import torch
+    from ultralytics.nn.modules.block import TorchVision
+
+    try:
+        layers = list(TorchVision(name, weights=None, unwrap=True, truncate=0).m.children())
+    except Exception as e:
+        raise ConfigError(f'The torchvision model "{name}" could not be built: {e}')
+    with torch.no_grad():
+        for cut in range(1, min(5, len(layers))):
+            try:
+                out = torch.nn.Sequential(*layers[:-cut]).eval()(torch.zeros(1, 3, size, size))
+            except Exception:
+                continue
+            if out.dim() == 4 and out.shape[2] > 1 and out.shape[3] > 1:
+                return int(out.shape[1]), cut
+    raise ConfigError(f'The torchvision model "{name}" can not be used as a classifier here.')
+
+
+def torchvision_model_file(run, base, log=print):
+    """Write the model file of a run that starts from a torchvision classifier. Returns its path.
+
+    The file is a small ultralytics model config: the torchvision network with its ImageNet
+    weights as the backbone, and the YOLO classification head. The number of classes is
+    set again from the data when the training starts.
+    """
+    import yaml
+    name = base[len(TORCHVISION_PREFIX):]
+    channels, cut = torchvision_cut(name)
+    classes = len((run.snapshot or {}).get('classes') or []) or 1000
+    path = Path(run.run_dir) / f'model-{name}.yaml'
+    with open(path, 'w') as f:
+        yaml.safe_dump({
+            'nc': classes,
+            'backbone': [[-1, 1, 'TorchVision', [channels, name, 'DEFAULT', True, cut]]],
+            'head': [[-1, 1, 'Classify', ['nc']]],
+        }, f, sort_keys=False)
+    log(f'Torchvision model {name}: ImageNet weights, the last {cut} layers replaced by the '
+        f'YOLO classification head ({channels} channels in).')
+    return str(path)
+
 
 IMAGE_STATUSES = ['verified', 'annotated', 'being_annotated', 'inferred']
 
@@ -145,15 +268,19 @@ def heartbeat_path():
 
 # ---------------------------------------------------------------- config
 
-def default_config():
+def default_config(task='detect'):
+    params = {p['key']: p['default'] for p in PARAMS}
+    if task == 'classify':
+        params.update(CLASSIFY_DEFAULTS)
     return {
         'data': {
+            'task': task,
             'project_ids': [], 'batch_ids': [], 'statuses': ['verified'],
             'split': {'mode': 'ratio', 'val_ratio': 0.1, 'seed': 0},
-            'class_map': {}, 'batch_rules': {}, 'include_empty': True, 'reuse_run': None,
+            'class_map': {}, 'batch_rules': {}, 'include_empty': task != 'classify', 'reuse_run': None,
         },
-        'model': {'base': 'yolo11m.pt'},
-        'params': {p['key']: p['default'] for p in PARAMS},
+        'model': {'base': 'yolo11n-cls.pt' if task == 'classify' else 'yolo11m.pt'},
+        'params': params,
         'extra': {},
     }
 
@@ -259,11 +386,15 @@ def _clean_class_map(class_map):
     return cleaned
 
 
-def clean_config(config, for_run=False):
-    """Check a config and return it in its full, normal shape. Raises ConfigError."""
+def clean_config(config, for_run=False, task=None):
+    """Check a config and return it in its full, normal shape. Raises ConfigError.
+
+    task: 'detect' or 'classify'. Without it, the task that is in the config is kept.
+    """
     if not isinstance(config, dict):
         raise ConfigError('The config is empty.')
-    base = default_config()
+    task = task if task in PROJECT_TYPES else task_of_config(config)
+    base = default_config(task)
     data_in = config.get('data') or {}
     data = base['data']
 
@@ -277,6 +408,8 @@ def clean_config(config, for_run=False):
             raise ConfigError('"reuse_run" must be a run id.')
         if not (run_dir_of(reuse) / 'dataset' / 'data.yaml').is_file():
             raise ConfigError(f'Run {reuse} has no data snapshot to use again.')
+        if task_of_config(TrainingRun.objects.filter(pk=reuse).values_list('config', flat=True).first()) != task:
+            raise ConfigError(f'The data snapshot of run {reuse} is for another kind of model.')
         data['reuse_run'] = reuse
     elif not data['project_ids'] and not data['batch_ids']:
         raise ConfigError('Pick at least one project or batch to train on.')
@@ -329,12 +462,15 @@ def clean_config(config, for_run=False):
         if share < 1 or class_map:
             rules[str(batch_id)] = {'share': round(share, 4), 'class_map': class_map}
     data['batch_rules'] = rules
-    data['include_empty'] = bool(data_in.get('include_empty', True))
+    # An image without a class can not teach a classifier anything, so it is always left out.
+    data['include_empty'] = task != 'classify' and bool(data_in.get('include_empty', True))
 
     model_base = str((config.get('model') or {}).get('base') or '').strip()
     if not model_base:
         raise ConfigError('Pick a model to start from.')
     resolve_base_model(model_base, check_only=True)
+    if model_base.startswith(TORCHVISION_PREFIX) and task != 'classify':
+        raise ConfigError('A torchvision classifier can only start a classification job.')
 
     params_in = config.get('params') or {}
     if not isinstance(params_in, dict):
@@ -367,6 +503,11 @@ def resolve_base_model(base, check_only=False):
         if not check_only and not path.is_file():
             raise ConfigError(f'Run {run_id} has no best weights to start from.')
         return str(path)
+    if base.startswith(TORCHVISION_PREFIX):
+        # The run turns it into a model file, see torchvision_model_file.
+        if base[len(TORCHVISION_PREFIX):] not in {m['name'] for m in torchvision_models()}:
+            raise ConfigError(f'"{base[len(TORCHVISION_PREFIX):]}" is not a torchvision model that can be trained here.')
+        return base
     if '/' in base or '\\' in base or not base.endswith(('.pt', '.yaml')):
         raise ConfigError('The start model must be a name like yolo11m.pt.')
     return base
@@ -386,12 +527,13 @@ def train_arguments(config):
 # ---------------------------------------------------------------- data
 
 def selected_batches(data):
-    """The detection batches a data config points to."""
+    """The batches a data config points to: detection batches, or classification batches."""
     from django.db.models import Q
     query = Q(pk__in=data.get('batch_ids') or [])
     if data.get('project_ids'):
         query |= Q(project_id__in=data['project_ids'])
-    return Batch.objects.filter(query, is_deleted=False, project__task_type='detection')
+    project_type = PROJECT_TYPES[task_of_config({'data': data})]
+    return Batch.objects.filter(query, is_deleted=False, project__task_type=project_type)
 
 
 def project_ids_of(data, project_of_batch):
@@ -473,9 +615,14 @@ def preview_data(data):
     else:
         val = round(total * split['val_ratio'])
 
-    box_rows = (Annotation.objects
-                .filter(image__batch_id__in=batch_ids, image__is_active=True, image__status__in=data['statuses'])
-                .order_by().values_list('image__batch_id', 'class_label__name').annotate(n=Count('id')))
+    if data.get('task') == 'classify':
+        # One class per image: the "boxes" of a class are its images.
+        box_rows = (images.exclude(class_label__isnull=True).order_by()
+                    .values_list('batch_id', 'class_label__name').annotate(n=Count('id')))
+    else:
+        box_rows = (Annotation.objects
+                    .filter(image__batch_id__in=batch_ids, image__is_active=True, image__status__in=data['statuses'])
+                    .order_by().values_list('image__batch_id', 'class_label__name').annotate(n=Count('id')))
     boxes, batch_boxes = {}, {}
     for batch_id, name, n in box_rows:
         boxes[name] = boxes.get(name, 0) + n
@@ -559,6 +706,9 @@ def build_snapshot(run, log=print):
         log(f"Using the data snapshot of run {data['reuse_run']} again: "
             f"{manifest['train_images']} train and {manifest['val_images']} val images.")
         return manifest
+
+    if data.get('task') == 'classify':
+        return build_classify_snapshot(run, log=log)
 
     dataset = run_dir / 'dataset'
     if dataset.exists():
@@ -671,9 +821,121 @@ def build_snapshot(run, log=print):
     return manifest
 
 
+def build_classify_snapshot(run, log=print):
+    """The data snapshot of a classification run: one folder per class, with links to the images.
+
+    dataset/train/<class>/ and dataset/val/<class>/, as ultralytics wants it. The classes of
+    the model are the folder names in alphabetical order. data.yaml is not read by the
+    training. It is written so the rest of the code finds a snapshot the same way as for boxes.
+    """
+    import yaml
+    from .classification import safe_folder_name
+
+    data = run.config['data']
+    dataset = Path(run.run_dir) / 'dataset'
+    if dataset.exists():
+        shutil.rmtree(dataset)
+    dataset.mkdir(parents=True)
+
+    batch_ids = list(selected_batches(data).values_list('id', flat=True))
+    if not batch_ids:
+        raise ConfigError('None of the picked projects or batches exist any more.')
+    names, by_label = class_plan(batch_ids, data)
+    if not names:
+        raise ConfigError('No class is left after the class changes.')
+    # Two classes must not end in the same folder.
+    folders = {}
+    for name in names:
+        folder = safe_folder_name(name)
+        if folder in folders.values():
+            raise ConfigError(f'The class "{name}" has the same folder name as another class. Rename one of them.')
+        folders[name] = folder
+    shares = {b: share_of(data, b) for b in batch_ids}
+    split = data['split']
+    val_batches = set(split.get('val_batch_ids') or [])
+    counts = {name: {'train': 0, 'val': 0} for name in names}
+    missing = no_class = sampled_out = 0
+
+    images = (Image.objects
+              .filter(batch_id__in=batch_ids, is_active=True, status__in=data['statuses'])
+              .order_by('id').values_list('id', 'batch_id', 'filename', 'file_path', 'class_label_id'))
+    made = set()
+    for image_id, batch_id, filename, file_path, label_id in images.iterator(chunk_size=5000):
+        index = by_label.get(label_id)
+        if index is None:
+            no_class += 1
+            continue
+        if not _in_share(data, image_id, shares.get(batch_id, 1)):
+            sampled_out += 1
+            continue
+        extension = os.path.splitext(file_path or '')[1].lower()
+        if extension not in IMAGE_EXTENSIONS or not os.path.isfile(file_path):
+            missing += 1
+            continue
+        name = names[index]
+        part = 'val' if _in_val(split, image_id, batch_id, val_batches) else 'train'
+        folder = dataset / part / folders[name]
+        if folder not in made:
+            folder.mkdir(parents=True, exist_ok=True)
+            made.add(folder)
+        stem = f'{image_id}_{os.path.splitext(os.path.basename(filename))[0]}'.replace(' ', '_')
+        os.symlink(file_path, folder / f'{stem}{extension}')
+        counts[name][part] += 1
+
+    # A class with no training image can not be learned, and an empty folder stops the training.
+    used = [name for name in names if counts[name]['train'] > 0]
+    for name in names:
+        if name not in used and (dataset / 'val' / folders[name]).exists():
+            shutil.rmtree(dataset / 'val' / folders[name])
+    train = sum(counts[name]['train'] for name in used)
+    val = sum(counts[name]['val'] for name in used)
+    if train == 0:
+        raise ConfigError('The snapshot has no training images. Check the picked batches and statuses, '
+                          'and that the images have a class.')
+    if val == 0:
+        raise ConfigError('The snapshot has no validation images. Raise the validation share or pick a validation batch.')
+    if len(used) < 2:
+        raise ConfigError('A classifier needs at least two classes with training images.')
+    no_val = [name for name in used if counts[name]['val'] == 0]
+    if no_val:
+        # The training still runs, but its accuracy says nothing about these classes, and
+        # with fewer than two classes in validation the accuracy is not useful at all.
+        log(f'Warning: no validation image for {", ".join(no_val)}. Raise the validation share '
+            f'or pick a validation batch that has them.')
+    # ultralytics numbers the classes by folder name, in alphabetical order.
+    ordered = sorted(used, key=lambda name: folders[name])
+    with open(dataset / 'data.yaml', 'w') as f:
+        yaml.safe_dump({'path': str(dataset), 'train': 'train', 'val': 'val',
+                        'names': {i: folders[name] for i, name in enumerate(ordered)}}, f, sort_keys=False)
+    manifest = {
+        'task': 'classify',
+        'train_images': train, 'val_images': val,
+        # The counts keep the names of the box snapshot. Here one "box" is one image.
+        'classes': [{'name': name, 'train_boxes': counts[name]['train'], 'val_boxes': counts[name]['val']}
+                    for name in ordered],
+        'batches': len(batch_ids),
+        'missing_files': missing, 'skipped_empty': no_class, 'sampled_out': sampled_out,
+        'clipped_boxes': 0, 'dropped_boxes': 0,
+        'created_at': timezone.now().isoformat(), 'reused_from': None,
+    }
+    (dataset / 'manifest.json').write_text(json.dumps(manifest, indent=2))
+    log(f'Snapshot done: {train} train and {val} val images in {len(ordered)} classes: {", ".join(ordered)}')
+    if no_class:
+        log(f'  {no_class} images were left out because they have no class (or their class is left out).')
+    if missing:
+        log(f'  {missing} images were left out because their file is not on this server.')
+    return manifest
+
+
 def dataset_dir_of(run):
     reuse = (run.config.get('data') or {}).get('reuse_run')
     return (run_dir_of(reuse) if reuse else Path(run.run_dir)) / 'dataset'
+
+
+def train_data_of(run):
+    """What ultralytics gets as "data": the data.yaml for boxes, the dataset folder for a classifier."""
+    dataset = dataset_dir_of(run)
+    return str(dataset) if task_of_config(run.config) == 'classify' else str(dataset / 'data.yaml')
 
 
 # ---------------------------------------------------------------- steps and metrics
@@ -725,6 +987,7 @@ def _number(text):
 
 
 FITNESS_KEY = 'metrics/mAP50-95(B)'
+FITNESS_KEY_CLASSIFY = 'metrics/accuracy_top1'
 
 
 def sync_metrics(run):
@@ -754,7 +1017,8 @@ def sync_metrics(run):
     if new:
         TrainingMetric.objects.bulk_create(new, ignore_conflicts=True)
     if rows:
-        best_epoch, best = max(rows, key=lambda r: r[1].get(FITNESS_KEY) or -1)
+        key = FITNESS_KEY_CLASSIFY if task_of_config(run.config) == 'classify' else FITNESS_KEY
+        best_epoch, best = max(rows, key=lambda r: r[1].get(key) or -1)
         TrainingRun.objects.filter(pk=run.pk).update(
             epoch=max(epoch for epoch, _ in rows),
             best={'epoch': best_epoch, **{k: v for k, v in best.items() if k.startswith('metrics/')}},
@@ -854,6 +1118,62 @@ def validation_report(metrics, weights='best.pt'):
     }
 
 
+def classify_report(metrics, weights='best.pt', class_names=None):
+    """The numbers of the validation of a classifier (for validation.json).
+
+    `metrics` is the ClassifyMetrics object that model.val() returns. It does not know the
+    class names, so they come from the snapshot, in the order of the model. The numbers per
+    class are worked out from the confusion matrix. Its extra "background" row and column
+    are always empty for a classifier and are cut off.
+    """
+    names = dict(enumerate(class_names or [])) or dict(getattr(metrics, 'names', None) or {})
+    matrix = getattr(getattr(metrics, 'confusion_matrix', None), 'matrix', None)
+    classes, confusion, total, right = [], None, 0, 0
+    if matrix is not None:
+        # matrix[predicted][true], as ultralytics keeps it.
+        grid = [[int(v) for v in row] for row in matrix]
+        size = len(grid)
+        if not names:
+            names = {i: str(i) for i in range(size)}
+        size = min(size, len(names))
+        grid = [row[:size] for row in grid[:size]]
+        for i in range(size):
+            hit = grid[i][i]
+            said = sum(grid[i])
+            real = sum(grid[row][i] for row in range(size))
+            p = hit / said if said else 0.0
+            r = hit / real if real else 0.0
+            classes.append({'id': i, 'name': str(names.get(i, i)), 'images': real, 'instances': real,
+                            'precision': _round(p), 'recall': _round(r),
+                            'f1': _round(2 * p * r / (p + r) if p + r else 0.0)})
+            total += real
+            right += hit
+        confusion = {'names': [str(names.get(i, i)) for i in range(size)], 'matrix': grid}
+    seen = [c for c in classes if c['images']]
+    mean = lambda key: _round(sum(c[key] for c in seen) / len(seen)) if seen else None
+    speed = {k: _round(v, 2) for k, v in (getattr(metrics, 'speed', None) or {}).items()
+             if k in ('preprocess', 'inference', 'postprocess')}
+    return {
+        'version': 1,
+        'task': 'classify',
+        'source': 'validation',
+        'weights': weights,
+        'created_at': timezone.now().isoformat(),
+        'images': total or None,
+        'instances': total or None,
+        'overall': {
+            'top1': _round(getattr(metrics, 'top1', None)), 'top5': _round(getattr(metrics, 'top5', None)),
+            # The mean over the classes, so a small class counts as much as a big one.
+            'precision': mean('precision'), 'recall': mean('recall'), 'f1': mean('f1'),
+            'right': right, 'wrong': total - right,
+        },
+        'speed_ms': speed,
+        'classes': classes,
+        'curves': {},
+        'confusion': confusion,
+    }
+
+
 ANSI_CODE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 LOG_TABLE_HEAD = re.compile(r'^\s*Class\s+Images\s+Instances\s+Box\(P\s+R\s+mAP50\s+mAP50-95\)')
 LOG_TABLE_ROW = re.compile(
@@ -934,7 +1254,8 @@ def validation_of(run):
             return json.loads(path.read_text())
         except (OSError, ValueError):
             pass
-    if run.status in TrainingRun.ACTIVE_STATUSES:
+    # The table in the log is only read for box models.
+    if run.status in TrainingRun.ACTIVE_STATUSES or task_of_config(run.config) == 'classify':
         return None
     return validation_from_log(run)
 
@@ -987,27 +1308,34 @@ def validate_run(run, device='cpu', log=print):
         weights = run_dir / 'train' / 'weights' / 'last.pt'
     if not weights.is_file():
         raise ConfigError('This run has no saved weights to validate.')
-    data = dataset_dir_of(run) / 'data.yaml'
-    if not data.is_file():
+    if not (dataset_dir_of(run) / 'data.yaml').is_file():
         raise ConfigError('The data snapshot of this run is gone, so it can not be validated.')
+    classify = task_of_config(run.config) == 'classify'
     params = (run.config or {}).get('params') or {}
     from ultralytics import YOLO
 
     log(f'Validating {weights.name} on the validation images...')
-    arguments = {'data': str(data), 'split': 'val', 'plots': True,
+    arguments = {'data': train_data_of(run), 'split': 'val', 'plots': True,
                  'project': str(run_dir), 'name': 'val', 'exist_ok': True, 'verbose': True}
     if device is not None:  # None: ultralytics chooses
         arguments['device'] = device
     if params.get('imgsz'):
         arguments['imgsz'] = params['imgsz']
     metrics = YOLO(str(weights)).val(**arguments)
-    report = validation_report(metrics, weights=weights.name)
-    report['images'] = (run.snapshot or {}).get('val_images')
+    if classify:
+        class_names = [c.get('name') for c in (run.snapshot or {}).get('classes') or []]
+        report = classify_report(metrics, weights=weights.name, class_names=class_names)
+    else:
+        report = validation_report(metrics, weights=weights.name)
+    report['images'] = (run.snapshot or {}).get('val_images') or report.get('images')
     target = run_dir / VALIDATION_FILE
     temporary = target.with_suffix('.json.tmp')
     temporary.write_text(json.dumps(report))
     os.replace(temporary, target)
-    log(f'Validation saved: mAP50-95 {report["overall"]["map5095"]}, mAP50 {report["overall"]["map50"]}.')
+    if classify:
+        log(f'Validation saved: top-1 accuracy {report["overall"]["top1"]}, top-5 {report["overall"]["top5"]}.')
+    else:
+        log(f'Validation saved: mAP50-95 {report["overall"]["map5095"]}, mAP50 {report["overall"]["map50"]}.')
     return report
 
 
