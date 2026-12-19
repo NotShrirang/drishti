@@ -2,13 +2,13 @@
 # Checks that a database backup can really be restored. Nothing of the live system is touched:
 # the dump goes into a throwaway Postgres container that is removed at the end.
 #
-#   scripts/db-restore-test.sh                 the newest dump in /home/mlvm/drishti-backups
+#   scripts/db-restore-test.sh                 the newest dump in $DB_BACKUP_DIR
 #   scripts/db-restore-test.sh <file.dump>     a given dump
 #
 # It prints how many rows a few main tables have, so they can be compared with the live database.
 set -eu
 
-BACKUPS=${BACKUPS:-/home/mlvm/drishti-backups}
+BACKUPS=${DB_BACKUP_DIR:-./backups/db}
 FILE=${1:-$(ls -1 "$BACKUPS"/hourly/drishti-*.dump | sort | tail -1)}
 NAME=drishti-restore-test-$$
 

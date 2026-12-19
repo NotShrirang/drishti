@@ -128,7 +128,7 @@ The `db-backup` container makes a compressed dump of the database every hour (`s
 - Each dump is checked with `pg_restore --list` before it is kept.
 - `status.json` in the folder says when the last dump worked, and the last error.
 - No dump is made when the disk has less than 20 GB free (`MIN_FREE_GB`).
-- Set `DB_BACKUP_DIR` to a folder on another disk than the database. On ml3 it is `/home/mlvm/drishti-backups` (root disk), while the database is on `/mnt/sdc_data`.
+- Set `DB_BACKUP_DIR` to a folder on another disk than the database, so one failed disk does not take both. The default is `./backups/db`.
 - The counts can be changed with `KEEP_HOURLY`, `KEEP_DAILY`, `KEEP_WEEKLY` and `BACKUP_EVERY_SECONDS`.
 
 Check that a dump can be restored, without touching the live database:
@@ -141,9 +141,9 @@ scripts/db-restore-test.sh /path/to/file.dump  # a given one
 Restore for real (this replaces the live data, so stop the app first):
 
 ```sh
-C="docker compose -p drishti-prod -f docker-compose.prod.yml -f docker-compose.ml3.yml"
+C="docker compose -f docker-compose.prod.yml"
 $C stop backend celery trainer ai-admin db-backup
-docker cp /home/mlvm/drishti-backups/daily/<file>.dump drishti-db:/tmp/restore.dump
+docker cp "$DB_BACKUP_DIR"/daily/<file>.dump drishti-db:/tmp/restore.dump
 docker exec drishti-db pg_restore -U postgres -d postgres --clean --if-exists --no-owner /tmp/restore.dump
 $C start backend celery trainer ai-admin db-backup
 ```

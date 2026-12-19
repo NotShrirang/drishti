@@ -2,9 +2,9 @@
 
 Steps to push a new version of the desktop annotator app (`desktop/`) to every annotator PC. Installed apps pick it up by themselves.
 
-The backend runs on this laptop (`http://192.168.29.9:3000/api`), so publishing is a local copy into `backend/desktop_releases/`. The backend container reads that folder directly. No restart is needed.
+Publishing copies the build into the server's `desktop_releases` folder. The backend reads that folder directly. No restart is needed. Below, `<server>` stands for the address of your Drishti server, for example `http://drishti.example.com`.
 
-## One-time setup (on this laptop)
+## One-time setup (on the build machine)
 
 You need this for the portable build that runs on any distro:
 
@@ -39,7 +39,7 @@ Back up the signing key at `~/.config/drishti-desktop-release/signing-key.pem`. 
 4. Check it is live:
 
    ```bash
-   curl -s http://192.168.29.9:3000/api/desktop/latest/
+   curl -s <server>/api/desktop/latest/
    ```
 
    It should show the new version.
@@ -51,7 +51,7 @@ Annotator apps update within 6 hours, at their next start, or right away when so
 - **First time only:** the server needs the backend code that has `backend/core/desktop_views.py`. After pulling it, restart the backend container once.
 - **Rollback:** apps never move to a lower version. To undo a bad release, check out the old code, give it a higher version number (for example `0.2.1`), and release that.
 - **New PCs:** install from the server instead of copying files:
-  - Ubuntu/Debian: download `http://192.168.29.9:3000/api/desktop/files/drishti-desktop_<version>_amd64.deb`, then `sudo apt install ./drishti-desktop_<version>_amd64.deb`
+  - Ubuntu/Debian: download `<server>/api/desktop/files/drishti-desktop_<version>_amd64.deb`, then `sudo apt install ./drishti-desktop_<version>_amd64.deb`
   - Other distros: download `drishti-desktop-<version>-linux-x86_64.tar.gz` from the same path, unpack it and run `./install.sh`
 - **Files:** `dist/update/` has everything `publish.sh` uploads: the gzipped binary, `latest.json` (version and signature), the .deb and the tar.gz.
 - More detail is in `desktop/README.md` under "Auto update".

@@ -86,9 +86,8 @@ QWEN_DTYPE = os.environ.get('AI_ADMIN_QWEN_DTYPE', 'half')
 # How vLLM reads tool calls out of the model's text. Qwen writes them the "hermes" way.
 QWEN_TOOL_PARSER = os.environ.get('AI_ADMIN_QWEN_TOOL_PARSER', 'hermes')
 QWEN_MAX_TOKENS = _int('AI_ADMIN_QWEN_MAX_MODEL_LEN', 16384)
-# The same on a share of a card. Measured on a 12 GB share of an RTX A5000: the model
-# takes 8.4 GB, and what is left holds about 9,200 tokens. One frame with three tool
-# rounds needs about 6,500.
+# The same on a share of a card. On a 12 GB share the model takes about 8.4 GB, and what
+# is left holds about 9,200 tokens. One frame with three tool rounds needs about 6,500.
 QWEN_MAX_TOKENS_SHARED = _int('AI_ADMIN_QWEN_MAX_MODEL_LEN_SHARED', 8192)
 QWEN_NETWORK = os.environ.get('AI_ADMIN_QWEN_NETWORK', 'drishti-network')
 # A docker volume that keeps the downloaded model, so it is downloaded only once.
