@@ -59,6 +59,7 @@ urlpatterns = [
     path('ai-admin/decisions/', ai_admin_views.decisions, name='ai-admin-decisions'),
     path('ai-admin/decisions/<int:pk>/', ai_admin_views.decision_detail, name='ai-admin-decision'),
     path('ai-admin/undo/', ai_admin_views.undo, name='ai-admin-undo'),
+    path('ai-admin/recheck/', ai_admin_views.recheck, name='ai-admin-recheck'),
     path('ai-admin/compare/', ai_admin_views.compare, name='ai-admin-compare'),
 ]
 

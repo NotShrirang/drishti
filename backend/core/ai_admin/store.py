@@ -491,6 +491,29 @@ def undo(decisions, user=None):
     return undone, skipped
 
 
+def recheck(project, batch_id=None, user=None, dry_run=False):
+    """Make the AI admin check the images of a project (or one batch) again.
+
+    Its live changes are taken back first. Then its old results are removed for every image
+    that waits for a review again, so "candidates" picks these images up like new ones.
+    An image a person verified or flagged in the meantime keeps its result and is left alone.
+    Returns {'images': how many will be checked again, 'undone': ..., 'skipped': ...}.
+    """
+    rows = ReviewDecision.objects.filter(project=project)
+    if batch_id:
+        rows = rows.filter(batch_id=batch_id)
+    live = rows.filter(mode='live', applied=True, reverted_at__isnull=True)
+    waiting = rows.filter(image__is_active=True, image__status='annotated',
+                          image__verification_status__in=['pending', 'rectified'])
+    if dry_run:
+        images = set(waiting.values_list('image_id', flat=True)) | set(live.values_list('image_id', flat=True))
+        return {'images': len(images), 'undone': 0, 'skipped': 0}
+    undone, skipped = undo(live, user)
+    images = waiting.values('image_id').distinct().count()
+    waiting.delete()
+    return {'images': images, 'undone': undone, 'skipped': skipped}
+
+
 # ---------------------------------------------------------------- guardrail
 
 def guard(project):

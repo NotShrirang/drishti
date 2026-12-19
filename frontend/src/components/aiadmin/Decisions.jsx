@@ -68,11 +68,11 @@ export function DecisionDialog({ id, onClose, onReverted }) {
   const audit = decision?.checks?.audit;
 
   return (
-    <Dialog title={decision ? decision.filename : "Decision"} onClose={onClose} wide>
+    <Dialog title={decision ? decision.filename : "Decision"} onClose={onClose} full>
       <ErrorNote>{error}</ErrorNote>
       {!decision && !error && <Spinner />}
       {decision && (
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_22rem] gap-5">
           <div>
             <FrameView
               imageId={decision.image}
@@ -81,6 +81,7 @@ export function DecisionDialog({ id, onClose, onReverted }) {
               boxVerdicts={decision.boxes_changed ? {} : boxVerdicts}
               regions={doubts.filter((d) => !d.box && d.region).map((d) => d.region)}
               className="rounded-lg overflow-hidden"
+              tall
             />
             {decision.boxes_changed && (
               <p className="mt-2 text-xs text-amber-700">

@@ -278,6 +278,9 @@ export const aiAdminAPI = {
   // Puts images back to how they were before the AI admin changed them.
   // body: { decision } for one image, or { project, batch, from, to, dry_run } for many.
   undo: (body) => api.post('/ai-admin/undo/', body),
+  // Makes the AI admin check the images of a project or one batch again.
+  // body: { project, batch, dry_run }.
+  recheck: (body) => api.post('/ai-admin/recheck/', body),
   compare: (project) => api.get('/ai-admin/compare/', { params: project ? { project } : {} }),
 };
 

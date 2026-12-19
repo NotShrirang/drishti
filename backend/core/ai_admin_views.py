@@ -387,6 +387,29 @@ def undo(request):
     return Response({'undone': undone, 'skipped': skipped})
 
 
+@api_view(['POST'])
+def recheck(request):
+    """Make the AI admin check the images of a project, or of one batch, again.
+
+    Body: {"project": id} with optional "batch". "dry_run" only counts. Its live changes
+    are taken back and its old results for these images are removed. The worker then picks
+    the images up by itself, when the project is on and the judge model runs.
+    """
+    denied = _forbidden(request)
+    if denied:
+        return denied
+    try:
+        chosen = Project.objects.filter(pk=int(request.data.get('project') or 0)).first()
+        batch_id = int(request.data['batch']) if request.data.get('batch') else None
+    except (TypeError, ValueError):
+        return _error('The project and batch must be numbers.')
+    if chosen is None:
+        return _error('Choose a project.')
+    result = store.recheck(chosen, batch_id, request.user, dry_run=bool(request.data.get('dry_run')))
+    result['mode'] = chosen.ai_review_mode
+    return Response(result)
+
+
 @api_view(['GET'])
 def compare(request):
     """Shadow decisions of the AI admin against what people decided on the same images.

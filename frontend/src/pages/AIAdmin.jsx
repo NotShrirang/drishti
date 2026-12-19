@@ -1,12 +1,13 @@
 import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, Bot, ChevronDown, ChevronRight, HelpCircle, Loader2, Undo2, X } from "lucide-react";
+import { AlertTriangle, Bot, ChevronDown, ChevronRight, HelpCircle, Loader2, RefreshCw, Undo2, X } from "lucide-react";
 import { aiAdminAPI } from "../services/api";
 import { apiErrorText } from "../utils/apiError";
 import Compare from "../components/aiadmin/Compare";
 import Decisions, { DecisionDialog } from "../components/aiadmin/Decisions";
 import LiveView from "../components/aiadmin/LiveView";
 import ProjectSettings from "../components/aiadmin/ProjectSettings";
+import RecheckDialog from "../components/aiadmin/RecheckDialog";
 import RevertDialog from "../components/aiadmin/RevertDialog";
 import { BUTTON_SECONDARY, CARD, ErrorNote, Spinner } from "../components/training/parts";
 import { usePolling } from "../components/training/usePolling";
@@ -157,6 +158,7 @@ export default function AIAdmin() {
   const [busy, setBusy] = useState(false);
   const [openDecision, setOpenDecision] = useState(null);
   const [reverting, setReverting] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [howTo, setHowTo] = useState(() => localStorage.getItem(HOW_TO_KEY) !== "hidden");
 
@@ -211,6 +213,14 @@ export default function AIAdmin() {
             How to use
           </button>
         )}
+        <button
+          onClick={() => setRechecking(true)}
+          className={BUTTON_SECONDARY}
+          title="Make the AI admin check the images of a project or a batch again"
+        >
+          <RefreshCw className="w-4 h-4" />
+          Check again
+        </button>
         <button
           onClick={() => setReverting(true)}
           className={BUTTON_SECONDARY}
@@ -302,6 +312,7 @@ export default function AIAdmin() {
       )}
 
       {openDecision && <DecisionDialog id={openDecision} onClose={() => setOpenDecision(null)} onReverted={load} />}
+      {rechecking && <RecheckDialog projects={status.projects} onClose={() => setRechecking(false)} onDone={load} />}
       {reverting && <RevertDialog projects={status.projects} onClose={() => setReverting(false)} onDone={load} />}
     </div>
   );

@@ -29,6 +29,7 @@ export default function FrameView({
   regions = [],
   className = "",
   small = false,
+  tall = false,
 }) {
   const { imageUrl: url, isLoading, error } = useAuthImage(imageId, imageUrl || null);
 
@@ -55,7 +56,9 @@ export default function FrameView({
       <img
         src={url}
         alt=""
-        className={`block max-w-full h-auto select-none ${small ? "w-full" : "max-h-[56vh] w-auto"}`}
+        className={`block max-w-full h-auto select-none ${
+          small ? "w-full" : tall ? "max-h-[calc(100dvh-13rem)] w-auto" : "max-h-[56vh] w-auto"
+        }`}
         draggable={false}
       />
       <svg

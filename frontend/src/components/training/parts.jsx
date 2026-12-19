@@ -164,7 +164,8 @@ export function RunsTable({ runs, showJob = true, now }) {
   );
 }
 
-export function Dialog({ title, onClose, children, footer, wide = false }) {
+// "full" fills almost the whole window, for looking at a picture.
+export function Dialog({ title, onClose, children, footer, wide = false, full = false }) {
   return (
     <div
       className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
@@ -176,9 +177,9 @@ export function Dialog({ title, onClose, children, footer, wide = false }) {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`bg-white rounded-xl shadow-xl w-full ${
-          wide ? "max-w-2xl" : "max-w-md"
-        } max-h-[90dvh] flex flex-col`}
+        className={`bg-white rounded-xl shadow-xl w-full flex flex-col ${
+          full ? "h-full max-w-none" : `max-h-[90dvh] ${wide ? "max-w-2xl" : "max-w-md"}`
+        }`}
       >
         <div className="flex items-center justify-between p-5 border-b border-slate-200">
           <h2 className="text-lg font-semibold text-slate-800">{title}</h2>
@@ -190,7 +191,7 @@ export function Dialog({ title, onClose, children, footer, wide = false }) {
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-5 space-y-4 overflow-y-auto">{children}</div>
+        <div className={`p-5 space-y-4 overflow-y-auto ${full ? "flex-1" : ""}`}>{children}</div>
         {footer && (
           <div className="flex flex-wrap justify-end gap-3 p-5 border-t border-slate-200">
             {footer}
