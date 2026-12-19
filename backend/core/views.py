@@ -11,7 +11,7 @@ from pathlib import Path
 from django.conf import settings
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Count, Q, F
+from django.db.models import Count, Q, F, Min
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.response import Response
@@ -3701,7 +3701,44 @@ class ImageViewSet(viewsets.ModelViewSet):
             'completed': completed.count(),
             'batches': batch_stats
         })
-    
+
+    @action(detail=False, methods=['get'])
+    def review_queue(self, request):
+        """Admins: the batches with images waiting for review, oldest waiting image first.
+
+        Per batch: "waiting" (annotated, not verified yet), "flagged" (sent back to the
+        annotator and not fixed yet) and "oldest" (when the oldest waiting image was done).
+        Used by the Review tab of the Android app.
+        """
+        if getattr(request.user, 'role', None) not in UserViewSet.ADMIN_ROLES:
+            return Response({'error': 'Only admins can review'}, status=status.HTTP_403_FORBIDDEN)
+        live = Image.objects.filter(is_active=True, batch__is_deleted=False)
+        waiting = {r['batch']: r for r in live.filter(status='annotated').values('batch').annotate(
+            n=Count('id'), oldest=Min('annotated_at'))}
+        flagged = dict(live.filter(verification_status='flagged').exclude(status='verified')
+                       .values('batch').annotate(n=Count('id')).values_list('batch', 'n'))
+        ids = set(waiting) | set(flagged)
+        batches = {b.id: b for b in Batch.objects.filter(pk__in=ids).select_related('project')}
+        rows = []
+        for batch_id in ids:
+            batch = batches.get(batch_id)
+            if batch is None:
+                continue
+            w = waiting.get(batch_id)
+            rows.append({
+                'batch': BatchListSerializer(batch).data,
+                'waiting': w['n'] if w else 0,
+                'flagged': flagged.get(batch_id, 0),
+                'oldest': w['oldest'] if w else None,
+            })
+        # Oldest waiting work first. Batches with only flagged images go last.
+        rows.sort(key=lambda r: (r['oldest'] is None, r['oldest'] or timezone.now(), r['batch']['id']))
+        return Response({
+            'waiting': sum(r['waiting'] for r in rows),
+            'flagged': sum(r['flagged'] for r in rows),
+            'batches': rows,
+        })
+
     @action(detail=False, methods=['post'])
     def bulk_move(self, request):
         """Move images to another batch. Admins only.
