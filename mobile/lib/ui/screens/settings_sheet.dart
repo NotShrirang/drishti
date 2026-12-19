@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_state.dart';
@@ -179,6 +180,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 onSelectionChanged: (s) => app.setTheme(s.first),
               ),
             ),
+            const _AccentPicker(),
           ]),
           const _Label('Annotating'),
           _Group(children: [
@@ -253,6 +255,73 @@ String _roleText(String r) => switch (r) {
       'super_admin' => 'Super admin',
       _ => r,
     };
+
+/// The app's colour: the wallpaper's, or one of [themeAccents]. Each round swatch shows
+/// the main colour that pick gives in the current light or dark mode.
+class _AccentPicker extends StatelessWidget {
+  const _AccentPicker();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final b = Theme.of(context).brightness;
+    final themes = Themes.of(context);
+    final picked = app.cfg.accent;
+    final name = picked == 'wallpaper'
+        ? (themes.hasWallpaper ? 'Phone wallpaper' : 'Phone wallpaper (not on this phone, so Drishti blue)')
+        : themeAccents[picked]?.$1 ?? picked;
+
+    Widget swatch(String key, Color fill, {Widget? child}) {
+      final on = key == picked;
+      return Semantics(
+        button: true,
+        selected: on,
+        label: key == 'wallpaper' ? 'Phone wallpaper' : themeAccents[key]!.$1,
+        child: GestureDetector(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            app.setAccent(key);
+          },
+          child: AnimatedContainer(
+            duration: motion(context, Motion.effectsMs),
+            width: 42,
+            height: 42,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: on ? cs.onSurface : Colors.transparent, width: 2),
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(shape: BoxShape.circle, color: fill),
+              child: Center(child: on ? Icon(Icons.check_rounded, size: 20, color: onColor(fill)) : child),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Colour', style: tt.titleSmall),
+        const SizedBox(height: 2),
+        Text(name, style: tt.bodySmall!.copyWith(color: cs.onSurfaceVariant)),
+        const SizedBox(height: 12),
+        Wrap(spacing: 4, runSpacing: 8, children: [
+          swatch(
+            'wallpaper',
+            cs.surfaceContainerHighest,
+            child: Icon(Icons.wallpaper_rounded, size: 20, color: cs.onSurfaceVariant),
+          ),
+          for (final MapEntry(:key, :value) in themeAccents.entries)
+            swatch(key, ColorScheme.fromSeed(seedColor: value.$2, brightness: b).primary),
+        ]),
+      ]),
+    );
+  }
+}
 
 class _Label extends StatelessWidget {
   final String text;

@@ -178,6 +178,7 @@ class _ImagesScreenState extends State<ImagesScreen> {
                             : null,
                         number: (l.page - 1) * pageSize + i + 1,
                         onPhone: l.cached.contains(items[i].id),
+                        conflict: app.hasConflict(items[i].id),
                         first: i == 0,
                         last: i == items.length - 1,
                         onTap: () => openAnnotate(context, i),
@@ -231,11 +232,15 @@ class _ImageRow extends StatelessWidget {
   final bool onPhone, first, last;
   final VoidCallback onTap;
 
+  /// A save of this image waits for a choice in Merge conflict.
+  final bool conflict;
+
   /// Classification batches: the class name to show where the box count is. Null for detection.
   final String? className;
   const _ImageRow({
     required this.item,
     this.className,
+    this.conflict = false,
     required this.number,
     required this.onPhone,
     required this.first,
@@ -294,6 +299,18 @@ class _ImageRow extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
+                      if (conflict)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Row(children: [
+                            Icon(Icons.merge_type_rounded, size: 16, color: cs.tertiary),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text('Merge conflict: open the image to pick a version',
+                                  style: tt.bodyMedium!.copyWith(color: cs.tertiary), maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ),
+                          ]),
+                        ),
                       if (flagged && item.flagReason != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),

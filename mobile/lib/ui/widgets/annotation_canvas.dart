@@ -44,6 +44,13 @@ class AnnotationCanvas extends StatefulWidget {
   /// A box waiting for its class (shown dashed while the class sheet is open).
   final Rect? pending;
   final Color Function(Annotation) colorOf;
+
+  /// Extra words after the class name on a box label, or "". Used for the AI admin's results.
+  final String Function(Annotation)? tagOf;
+
+  /// Boxes that are gone but should still be seen, dashed (boxes the AI admin deleted).
+  /// rect is in 0-1 fractions.
+  final List<({Rect rect, String label, Color color})> ghosts;
   final void Function(int?) onSelect;
   final VoidCallback onBeginEdit, onEdited;
   final void Function(Rect norm) onBoxDrawn;
@@ -68,6 +75,8 @@ class AnnotationCanvas extends StatefulWidget {
     required this.drawColor,
     required this.pending,
     required this.colorOf,
+    this.tagOf,
+    this.ghosts = const [],
     required this.onSelect,
     required this.onBeginEdit,
     required this.onEdited,
@@ -549,6 +558,8 @@ class AnnotationCanvasState extends State<AnnotationCanvas> with TickerProviderS
               boxesVisible: widget.boxesVisible,
               labelsVisible: widget.labelsVisible,
               colorOf: widget.colorOf,
+              tagOf: widget.tagOf,
+              ghosts: widget.ghosts,
               drawColor: widget.drawColor,
               drawing: _mode == _Mode.draw ? (_drawStart, _toNorm(_finger)) : null,
               pending: widget.pending,
@@ -575,6 +586,8 @@ class _ScenePainter extends CustomPainter {
   final int? selected;
   final bool boxesVisible, labelsVisible, snapping;
   final Color Function(Annotation) colorOf;
+  final String Function(Annotation)? tagOf;
+  final List<({Rect rect, String label, Color color})> ghosts;
   final Color drawColor;
   final (Offset, Offset)? drawing;
   final Rect? pending;
@@ -594,6 +607,8 @@ class _ScenePainter extends CustomPainter {
     required this.boxesVisible,
     required this.labelsVisible,
     required this.colorOf,
+    required this.tagOf,
+    required this.ghosts,
     required this.drawColor,
     required this.drawing,
     required this.pending,
@@ -624,6 +639,11 @@ class _ScenePainter extends CustomPainter {
     canvas.drawImageRect(image, src, im, Paint()..filterQuality = FilterQuality.medium);
 
     if (boxesVisible) {
+      for (final g in ghosts) {
+        final r = _norm(g.rect, im);
+        _dashed(canvas, r, g.color, 2 * strokeScale);
+        if (labels) _label(canvas, im, r, g.label, g.color, strokeScale);
+      }
       for (var i = 0; i < boxes.length; i++) {
         if (i == selected) continue; // drawn last, on top
         _box(canvas, im, i, labels, strokeScale);
@@ -672,24 +692,29 @@ class _ScenePainter extends CustomPainter {
     }
     if (labels) {
       final warn = a.hasQualityIssue ? '  ⚠ ${a.qualityStatus.replaceAll('_', ' ')}' : '';
-      final tp = TextPainter(
-        text: TextSpan(text: '${a.className}$warn', style: gsf(11.5 * k, 15 * k, weight: 650, rond: 40, color: onColor(color))),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-      )..layout();
-      final h = tp.height + 4 * k;
-      final top = r.top - h >= math.max(im.top, 0) ? r.top - h : math.max(r.top, 0.0);
-      // When zoomed in, a box can start off-screen. Keep its label on screen.
-      final left = math.max(r.left, 0.0);
-      final chip = RRect.fromRectAndCorners(
-        Rect.fromLTWH(left, top, tp.width + 10 * k, h),
-        topLeft: Radius.circular(4 * k),
-        topRight: Radius.circular(4 * k),
-        bottomRight: Radius.circular(4 * k),
-      );
-      canvas.drawRRect(chip, Paint()..color = color);
-      tp.paint(canvas, Offset(left + 5 * k, top + 2 * k));
+      final tag = tagOf?.call(a) ?? '';
+      _label(canvas, im, r, '${a.className}${tag.isEmpty ? '' : ': $tag'}$warn', color, k);
     }
+  }
+
+  void _label(Canvas canvas, Rect im, Rect r, String text, Color color, double k) {
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: gsf(11.5 * k, 15 * k, weight: 650, rond: 40, color: onColor(color))),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final h = tp.height + 4 * k;
+    final top = r.top - h >= math.max(im.top, 0) ? r.top - h : math.max(r.top, 0.0);
+    // When zoomed in, a box can start off-screen. Keep its label on screen.
+    final left = math.max(r.left, 0.0);
+    final chip = RRect.fromRectAndCorners(
+      Rect.fromLTWH(left, top, tp.width + 10 * k, h),
+      topLeft: Radius.circular(4 * k),
+      topRight: Radius.circular(4 * k),
+      bottomRight: Radius.circular(4 * k),
+    );
+    canvas.drawRRect(chip, Paint()..color = color);
+    tp.paint(canvas, Offset(left + 5 * k, top + 2 * k));
   }
 
   void _dashed(Canvas canvas, Rect r, Color color, double w) {

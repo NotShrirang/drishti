@@ -49,7 +49,9 @@ class _Delegate extends SliverPersistentHeaderDelegate {
     return ListenableBuilder(
       listenable: w.controller,
       builder: (context, _) {
-        final off = w.controller.hasClients ? w.controller.offset : 0.0;
+        // During a page switch two scroll views can share the controller for a moment.
+        // `offset` asserts there is only one, so read the newest position.
+        final off = w.controller.hasClients ? w.controller.positions.last.pixels : 0.0;
         final under = off > 1;
         final titleT = ((off - w.titleAt * 0.4) / (w.titleAt * 0.6)).clamp(0.0, 1.0);
         final bar = SafeArea(

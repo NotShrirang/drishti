@@ -200,6 +200,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     b.onChanged = _onBackendChanged;
     b.onSynced = _onSynced;
     b.onRejected = (id, err) => showToast('The server refused a change for image $id ($err). It is kept under "Not sent" on My Work.', error: true);
+    b.onConflict = (id) {
+      if (id == imageId) {
+        showToast('Someone else changed the boxes of this image. Open Merge conflict to pick a version.', error: true);
+      } else {
+        showToast('Someone else changed the boxes of an image you edited. It is marked in the image list.', error: true);
+      }
+      _set();
+    };
     b.onUnauthorized = () {
       needRelogin = true;
       _set();
@@ -474,6 +482,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     cfg.theme = v;
     cfg.save();
     theme.value = v;
+    _set();
+  }
+
+  /// The app's colour: the wallpaper's (Material You) or a fixed one. Also only rebuilds the root.
+  late final ValueNotifier<String> accent = ValueNotifier(cfg.accent);
+
+  void setAccent(String v) {
+    cfg.accent = v;
+    cfg.save();
+    accent.value = v;
     _set();
   }
 
@@ -793,6 +811,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _autosave?.cancel();
     final old = image;
     image = null;
+    _clearAI();
     if (old != null) _disposeLater(old);
     for (final m in _mem.values) {
       m.image?.dispose();
@@ -838,6 +857,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     imageDirection = i >= index ? 1 : -1;
     index = i;
     imageId = id;
+    _clearAI();
     // Remember where the user is, for "Continue".
     final l = list;
     if (l != null) {
@@ -952,6 +972,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _updateRow(d.id, (r) => r.status = 'being_annotated');
     }
     detail = d;
+    _clearAI();
+    unawaited(loadAI());
   }
 
   bool _sameClasses(List<ClassLabel> a, List<ClassLabel> b) {
@@ -968,6 +990,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _onSynced(int id, ImageDetail? d) {
+    // The open image's next save builds on what the server has now.
+    if (d != null && imageId == id && detail != null && d.boxesHash != null) detail!.boxesHash = d.boxesHash;
+    // A saved change can make the AI admin's colours stale. Ask again.
+    if (d != null && imageId == id && ai != null) unawaited(loadAI());
     // Update the row with the server's view, unless newer local edits are waiting.
     if (d == null || (backend?.outbox.hasPending(id) ?? false)) return;
     _updateRow(id, (r) {
@@ -1175,7 +1201,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     // Save when there are edits, or to report time spent on an image edited earlier.
     if (!(dirty || (sendTime && modifiedSinceOpen))) return false;
     // The backend only accepts "annotated" or "being_annotated" here, and keeps "verified" as is.
-    b.outbox.pushSave(id, batchId, boxes.map((a) => a.toSave()).toList(), 'annotated', sendTime ? _activeSecs : 0);
+    b.outbox.pushSave(id, batchId, boxes.map((a) => a.toSave()).toList(), 'annotated', sendTime ? _activeSecs : 0,
+        baseHash: d.boxesHash);
     b.kickSync();
     if (sendTime) {
       _activeSecs = 0;
@@ -1273,6 +1300,189 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       await Future.delayed(const Duration(milliseconds: 100));
     }
     if (b.outbox.hasPending(id)) throw const NetworkError('the boxes for this image are not sent yet');
+    if (b.outbox.conflictFor(id) != null) {
+      throw const HttpError(409, 'someone else changed the boxes. Solve the merge conflict first');
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // AI admin results on the open image. Admins see them on every checked image,
+  // annotators only on images the AI admin sent back to them. Online only: without the
+  // server the screen works as before, just without the colours.
+  // -------------------------------------------------------------------------
+
+  AIOverlay? ai;
+  bool aiVisible = true;
+  bool aiBusy = false;
+  int _aiSeq = 0;
+
+  /// True when the boxes are coloured by the AI admin's results. Only while the boxes are
+  /// the ones it checked: after an edit the colours would point at the wrong boxes.
+  bool get aiColours => aiVisible && (ai?.current ?? false) && !dirty && !modifiedSinceOpen && conflict == null;
+
+  /// The AI result of a box on the canvas, or null.
+  AIBox? aiBoxOf(Annotation a) => aiColours ? ai!.boxById(a.id) : null;
+
+  /// The AI result of the selected box, or null.
+  AIBox? get aiSelected {
+    final s = selected;
+    return s == null || s >= boxes.length ? null : aiBoxOf(boxes[s]);
+  }
+
+  void toggleAIColours() {
+    aiVisible = !aiVisible;
+    _set();
+  }
+
+  Future<void> loadAI() async {
+    final id = imageId, b = backend;
+    if (id == null || b == null || !b.online || isClassification) return;
+    final seq = ++_aiSeq;
+    try {
+      final o = await b.run((a) => a.aiOverlay(id));
+      // An answer for another image is never shown on this one.
+      if (seq != _aiSeq || imageId != id) return;
+      ai = o.isEmpty ? null : o;
+      _set();
+    } catch (_) {
+      // The colours are an extra. The screen works without them.
+    }
+  }
+
+  void _clearAI() {
+    _aiSeq++;
+    ai = null;
+    aiBusy = false;
+  }
+
+  /// Accept, ignore or take back a result: the same actions as on the AI Verification
+  /// page. [changesBoxes]: the server's boxes change, so they are loaded again.
+  Future<bool> aiAct(Map<String, dynamic> body, {bool changesBoxes = false}) async {
+    final o = ai, id = imageId;
+    if (o?.decision == null || id == null || aiBusy) return false;
+    if (changesBoxes && (dirty || (backend?.outbox.hasPending(id) ?? false))) {
+      showToast('Save your changes first. Then you can apply or take back fixes.', error: true);
+      return false;
+    }
+    aiBusy = true;
+    _set();
+    try {
+      await req((a) => a.aiAct(o!.decision!, body));
+      if (changesBoxes) await _reloadBoxes(id);
+      await loadAI();
+      HapticFeedback.mediumImpact();
+      return true;
+    } catch (e) {
+      showToast(errText(e), error: true);
+      return false;
+    } finally {
+      aiBusy = false;
+      _set();
+    }
+  }
+
+  /// The server changed the boxes of the open image (an AI fix was applied or taken back).
+  Future<void> _reloadBoxes(int id) async {
+    final fresh = await req((a) => a.imageDetail(id));
+    if (imageId != id) return;
+    unawaited(backend?.store.saveImageDetail(fresh));
+    final d = detail;
+    if (d != null) {
+      d
+        ..annotations = fresh.annotations
+        ..boxesHash = fresh.boxesHash
+        ..status = fresh.status
+        ..verificationStatus = fresh.verificationStatus
+        ..flagReason = fresh.flagReason
+        ..aiStatus = fresh.aiStatus;
+    }
+    // The undo history is about boxes that no longer exist on the server. An AI change
+    // is taken back with "Take back" or "Revert", so the server keeps track of it.
+    _undo.clear();
+    _redo.clear();
+    boxes = fresh.annotations.map((a) => a.copy()).toList();
+    selected = null;
+    _updateRow(id, (r) {
+      r.annotationCount = fresh.annotations.length;
+      r.status = fresh.status;
+      r.verificationStatus = fresh.verificationStatus;
+    });
+  }
+
+  /// An annotator says the AI admin is wrong about a box or a fix.
+  Future<bool> aiTicket({int? box, int? fix, required String reason}) async {
+    final id = imageId;
+    if (id == null || reason.trim().isEmpty) return false;
+    aiBusy = true;
+    _set();
+    try {
+      await req((a) => a.aiTicket(id, box: box, fix: fix, reason: reason.trim()));
+      await loadAI();
+      showHint('Ticket sent. A data admin will look at it.');
+      return true;
+    } catch (e) {
+      showToast(errText(e), error: true);
+      return false;
+    } finally {
+      aiBusy = false;
+      _set();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Merge conflict: a save was refused because someone else changed the boxes.
+  // -------------------------------------------------------------------------
+
+  /// The conflict of the open image, or null.
+  ConflictItem? get conflict {
+    final id = imageId;
+    return id == null ? null : backend?.outbox.conflictFor(id);
+  }
+
+  int get conflictCount => backend?.outbox.conflicts.length ?? 0;
+  bool hasConflict(int imageId) => backend?.outbox.conflictFor(imageId) != null;
+
+  /// My boxes of the open image's conflict, ready to draw.
+  List<Annotation> conflictMine(ConflictItem c) => annotationsFromSave(c.mine.boxes, c.server.classLabels);
+
+  /// The user's answer. "mine": send my boxes again, over the server's. "theirs": take the
+  /// server's boxes and forget mine. "both": put both sets on the image, to clean up and save.
+  void resolveConflict(String choice) {
+    final c = conflict, b = backend, d = detail;
+    if (c == null || b == null || d == null) return;
+    final server = c.server;
+    final id = d.id;
+    b.outbox.dropConflict(id);
+    d.boxesHash = server.boxesHash;
+    switch (choice) {
+      case 'theirs':
+        b.outbox.dropSave(id);
+        boxes = server.annotations.map((a) => a.copy()).toList();
+        d.annotations = boxes.map((a) => a.copy()).toList();
+        dirty = false;
+        selected = null;
+        showHint('Took the server\'s boxes');
+      case 'both':
+        pushUndo();
+        boxes = [...server.annotations.map((a) => a.copy()), ...conflictMine(c)];
+        selected = null;
+        dirty = true;
+        modifiedSinceOpen = true;
+        showHint('Both versions are on the image. Delete the doubles, then save.');
+      default:
+        // A newer save made after the conflict already holds the latest edits.
+        final waiting = b.outbox.pendingSave(id);
+        if (waiting != null) {
+          b.outbox.rebase(id, server.boxesHash);
+        } else {
+          b.outbox.pushSave(id, d.batch == 0 ? batchId : d.batch, c.mine.boxes, c.mine.status, c.mine.timeSpent,
+              baseHash: server.boxesHash);
+          boxes = conflictMine(c);
+        }
+        b.kickSync();
+        showHint('Your boxes are sent again');
+    }
+    _set();
   }
 
   void _applyReview(ImageDetail d) {

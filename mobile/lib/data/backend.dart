@@ -52,6 +52,9 @@ class Backend {
   void Function() onChanged = () {};
   void Function(int imageId, ImageDetail? detail) onSynced = (_, _) {};
   void Function(int imageId, String error) onRejected = (_, _) {};
+
+  /// A save was refused because someone else changed the boxes. See [Outbox.conflicts].
+  void Function(int imageId) onConflict = (_) {};
   void Function() onUnauthorized = () {};
 
   Backend._(this.api, this.store, this.outbox) {
@@ -261,20 +264,7 @@ class Backend {
   void _applyLocalEdits(ImageDetail d) {
     final s = outbox.pendingSave(d.id);
     if (s != null) {
-      final labels = {for (final c in d.classLabels) c.id: c};
-      d.annotations = s.boxes.map((b) {
-        final c = labels[b.classLabelId];
-        return Annotation(
-          classLabel: b.classLabelId,
-          classId: c?.classId ?? 0,
-          className: c?.name ?? '?',
-          classColor: c?.color ?? '',
-          xCenter: b.xCenter,
-          yCenter: b.yCenter,
-          width: b.width,
-          height: b.height,
-        );
-      }).toList();
+      d.annotations = annotationsFromSave(s.boxes, d.classLabels);
       if (d.status != 'verified' && d.status != 'skipped') d.status = s.status;
     }
     final c = outbox.pendingClassify(d.id);
@@ -366,16 +356,26 @@ class Backend {
       if (item != null) {
         try {
           final ImageDetail d = await _call((a) => switch (item.kind) {
-                OutboxKind.save => a.saveAnnotations(item.imageId, item.boxes, item.status, item.timeSpent),
+                OutboxKind.save =>
+                  a.saveAnnotations(item.imageId, item.boxes, item.status, item.timeSpent, baseHash: item.baseHash),
                 OutboxKind.setStatus => a.updateStatus(item.imageId, item.status),
                 OutboxKind.rectify => a.rectify(item.imageId),
                 OutboxKind.classify => a.classify(item.imageId, item.classId, item.timeSpent),
               });
           backoff = const Duration(seconds: 3);
           outbox.complete(item.imageId, item.rev);
+          // A newer save of this image, made while this one was on its way, builds on it.
+          outbox.rebase(item.imageId, d.boxesHash);
           // Keep the cache in step with the server, but only if no newer edit is waiting.
           if (!outbox.hasPending(item.imageId)) unawaited(store.saveImageDetail(d));
           onSynced(item.imageId, d);
+          onChanged();
+          wait = Duration.zero;
+        } on ConflictError catch (e) {
+          // Someone else changed the boxes. Keep both versions until the user picks one.
+          outbox.conflict(item.imageId, item.rev, e.server);
+          unawaited(store.saveImageDetail(e.server));
+          onConflict(item.imageId);
           onChanged();
           wait = Duration.zero;
         } on UnauthorizedError {

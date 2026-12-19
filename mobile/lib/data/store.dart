@@ -77,6 +77,9 @@ class Config {
   /// "system", "light" or "dark".
   String theme;
 
+  /// The app's colour: "wallpaper" (Material You) or a key of [themeAccents].
+  String accent;
+
   /// The account in use now.
   Session? session;
 
@@ -89,6 +92,7 @@ class Config {
     this.lastUsername = '',
     this.autoSave = true,
     this.theme = 'system',
+    this.accent = 'wallpaper',
     this.session,
     List<Session>? accounts,
   }) : accounts = accounts ?? [];
@@ -111,6 +115,7 @@ class Config {
       lastUsername: (j['last_username'] as String?) ?? '',
       autoSave: (j['auto_save'] as bool?) ?? true,
       theme: (j['theme'] as String?) ?? 'system',
+      accent: (j['accent'] as String?) ?? 'wallpaper',
       session: session,
       accounts: accounts,
     );
@@ -134,6 +139,7 @@ class Config {
           'last_username': lastUsername,
           'auto_save': autoSave,
           'theme': theme,
+          'accent': accent,
           'session': session?.toJson(),
           'accounts': [for (final a in accounts) a.toJson()],
         })),
@@ -277,6 +283,7 @@ class Store {
 
   File get outboxFile => _f('outbox.json');
   File get failedFile => _f('failed.json');
+  File get conflictsFile => _f('conflicts.json');
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +302,10 @@ class OutboxItem {
   /// For [OutboxKind.classify]: the class to set. Null clears the class.
   int? classId;
 
+  /// For [OutboxKind.save]: the fingerprint of the server's boxes these edits started from.
+  /// Null for saves made before this existed: the server then does not check.
+  String? baseHash;
+
   /// Bumped every time the item is merged with a newer change. The sync loop only
   /// removes an item if the rev did not change while it was being sent.
   int rev;
@@ -307,6 +318,7 @@ class OutboxItem {
     this.status = '',
     this.timeSpent = 0,
     this.classId,
+    this.baseHash,
     required this.createdAt,
     required this.rev,
   });
@@ -321,6 +333,7 @@ class OutboxItem {
         status: (j['status'] as String?) ?? '',
         timeSpent: ((j['time_spent'] as num?) ?? 0).toDouble(),
         classId: (j['class_id'] as num?)?.toInt(),
+        baseHash: j['base_hash'] as String?,
         createdAt: (j['created_at'] as int?) ?? 0,
         rev: (j['rev'] as int?) ?? 0,
       );
@@ -333,9 +346,25 @@ class OutboxItem {
         'status': status,
         'time_spent': timeSpent,
         if (classId != null) 'class_id': classId,
+        'base_hash': ?baseHash,
         'created_at': createdAt,
         'rev': rev,
       };
+}
+
+/// A save the server refused because someone else changed the boxes meanwhile. Both
+/// versions are kept until the user picks one (Merge Conflict on the annotate screen).
+class ConflictItem {
+  final OutboxItem mine;
+  final ImageDetail server;
+  final int at;
+  const ConflictItem(this.mine, this.server, this.at);
+
+  factory ConflictItem.fromJson(Map<String, dynamic> j) => ConflictItem(
+      OutboxItem.fromJson((j['mine'] as Map).cast<String, dynamic>()),
+      ImageDetail.fromJson((j['server'] as Map).cast<String, dynamic>()),
+      j['at'] as int);
+  Map<String, dynamic> toJson() => {'mine': mine.toJson(), 'server': server.toJson(), 'at': at};
 }
 
 class FailedItem {
@@ -355,9 +384,10 @@ class Outbox {
   final Store store;
   final List<OutboxItem> items;
   final List<FailedItem> failed;
+  final List<ConflictItem> conflicts;
   int _nextRev;
 
-  Outbox._(this.store, this.items, this.failed)
+  Outbox._(this.store, this.items, this.failed, this.conflicts)
       : _nextRev = items.fold<int>(0, (m, i) => i.rev > m ? i.rev : m) + 1;
 
   factory Outbox.open(Store store) {
@@ -367,16 +397,21 @@ class Outbox {
       return v.whereType<Map>().map((m) => from(m.cast<String, dynamic>())).toList();
     }
 
-    return Outbox._(store, read(store.outboxFile, OutboxItem.fromJson), read(store.failedFile, FailedItem.fromJson));
+    return Outbox._(store, read(store.outboxFile, OutboxItem.fromJson), read(store.failedFile, FailedItem.fromJson),
+        read(store.conflictsFile, ConflictItem.fromJson));
   }
 
   void _persist() => _writeAtomicSync(store.outboxFile, utf8.encode(jsonEncode(items.map((i) => i.toJson()).toList())));
   void _persistFailed() =>
       _writeAtomicSync(store.failedFile, utf8.encode(jsonEncode(failed.map((i) => i.toJson()).toList())));
+  void _persistConflicts() =>
+      _writeAtomicSync(store.conflictsFile, utf8.encode(jsonEncode(conflicts.map((i) => i.toJson()).toList())));
 
   int _bump() => ++_nextRev;
 
-  void pushSave(int imageId, int batchId, List<SaveBox> boxes, String status, double timeSpent) {
+  /// [baseHash]: the fingerprint of the server's boxes the edits started from. A save that
+  /// is still waiting keeps the fingerprint it started with: the newer edits build on it.
+  void pushSave(int imageId, int batchId, List<SaveBox> boxes, String status, double timeSpent, {String? baseHash}) {
     final rev = _bump();
     // A queued "being_annotated" status is pointless once a save exists.
     items.removeWhere((i) => i.imageId == imageId && i.kind == OutboxKind.setStatus && i.status == 'being_annotated');
@@ -394,11 +429,49 @@ class Outbox {
         boxes: boxes,
         status: status,
         timeSpent: timeSpent,
+        baseHash: baseHash,
         createdAt: nowSecs(),
         rev: rev,
       ));
     }
     _persist();
+  }
+
+  /// After a save reached the server: a newer save of the same image that is still waiting
+  /// now builds on what the server has, so it gets the server's new fingerprint.
+  void rebase(int imageId, String? hash) {
+    if (hash == null) return;
+    final next = pendingSave(imageId);
+    if (next == null || next.baseHash == hash) return;
+    next.baseHash = hash;
+    _persist();
+  }
+
+  /// The server refused the save because its boxes changed. The save leaves the queue and
+  /// waits, with the server's version, until the user picks one.
+  void conflict(int imageId, int rev, ImageDetail server) {
+    final idx = items.indexWhere((i) => i.imageId == imageId && i.rev == rev);
+    if (idx < 0) return;
+    conflicts.removeWhere((c) => c.mine.imageId == imageId);
+    conflicts.add(ConflictItem(items.removeAt(idx), server, nowSecs()));
+    _persist();
+    _persistConflicts();
+  }
+
+  /// Forget a waiting save of an image (the user took the server's boxes instead).
+  void dropSave(int imageId) {
+    final before = items.length;
+    items.removeWhere((i) => i.imageId == imageId && i.kind == OutboxKind.save);
+    if (items.length != before) _persist();
+  }
+
+  ConflictItem? conflictFor(int imageId) => conflicts.where((c) => c.mine.imageId == imageId).firstOrNull;
+
+  /// The user picked a version. The conflict is gone; the caller saves again if needed.
+  void dropConflict(int imageId) {
+    final before = conflicts.length;
+    conflicts.removeWhere((c) => c.mine.imageId == imageId);
+    if (conflicts.length != before) _persistConflicts();
   }
 
   /// Classification: set the class of an image (null clears it). A newer choice for the

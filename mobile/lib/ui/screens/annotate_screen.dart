@@ -12,6 +12,8 @@ import '../theme.dart';
 import '../widgets/annotation_canvas.dart';
 import '../widgets/brand.dart';
 import '../widgets/page.dart';
+import 'ai_sheet.dart';
+import 'merge_conflict_sheet.dart';
 
 class AnnotateScreen extends StatefulWidget {
   const AnnotateScreen({super.key});
@@ -107,7 +109,20 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
         panMode: _panMode || app.isClassification,
         drawColor: drawColor,
         pending: _pending,
-        colorOf: _colorOf,
+        // While the AI admin's colours are on, a box has its result's colour, or grey when
+        // there is no result (so a green class is never read as "correct").
+        colorOf: (a) => app.aiColours ? (aiStateColor(app.aiBoxOf(a)?.shownState ?? '') ?? aiNone) : _colorOf(a),
+        tagOf: (a) => app.aiBoxOf(a)?.tag ?? '',
+        ghosts: [
+          if (app.aiColours)
+            for (final f in app.ai!.fixes)
+              if (f.kind == 'delete' && f.corners.length == 4)
+                (
+                  rect: Rect.fromLTRB(f.corners[0], f.corners[1], f.corners[2], f.corners[3]),
+                  label: '${f.from}: deleted by AI',
+                  color: aiWrong,
+                ),
+        ],
         onSelect: app.select,
         onBeginEdit: app.pushUndo,
         onEdited: app.markChanged,
@@ -163,7 +178,14 @@ class _AnnotateScreenState extends State<AnnotateScreen> {
             right: pad.right,
             child: _ReportHeight(
               onHeight: (h) => setState(() => _bannerH = h),
-              child: _FlagBanner(app: app),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                _FlagBanner(app: app),
+                AnimatedSize(
+                  duration: motion(context, Motion.spatialMs),
+                  curve: Motion.spatial,
+                  child: AIStrip(app: app),
+                ),
+              ]),
             ),
           ),
           Positioned(top: top + 12, left: 0, right: 0, child: Center(child: _HintPill(text: app.hint))),
@@ -346,7 +368,9 @@ class _SaveState extends StatelessWidget {
     final id = app.imageId;
     final pending = id != null && (app.backend?.outbox.hasPending(id) ?? false);
     final done = app.detail != null && isDone(app.detail!.status);
-    final (IconData? icon, Color bg, Color fg, String text) = app.dirty
+    final (IconData? icon, Color bg, Color fg, String text) = app.conflict != null
+        ? (Icons.merge_type_rounded, cs.tertiaryContainer, cs.onTertiaryContainer, 'Conflict')
+        : app.dirty
         ? (Icons.edit_rounded, cs.inProgress.withValues(alpha: 0.22), cs.inProgress, 'Editing')
         : pending
             ? (app.online ? Icons.cloud_upload_rounded : Icons.smartphone_rounded, cs.tertiaryContainer, cs.onTertiaryContainer,
@@ -358,7 +382,7 @@ class _SaveState extends StatelessWidget {
       duration: motion(context, Motion.fastMs),
       switchInCurve: Motion.spatialFast,
       transitionBuilder: (c, a) => FadeTransition(
-        opacity: a.drive(CurveTween(curve: const Interval(0, 0.6))),
+        opacity: a.drive(CurveTween(curve: const EarlyFade(0.6))),
         child: ScaleTransition(scale: Tween(begin: 0.7, end: 1.0).animate(a), child: c),
       ),
       child: icon == null
@@ -451,7 +475,37 @@ class _FlagBanner extends StatelessWidget {
     final d = app.detail;
     final v = d?.verificationStatus ?? '';
     Widget child = const SizedBox(width: double.infinity);
-    if (v == 'flagged') {
+    if (app.conflict != null) {
+      // Comes first: until it is solved, this image's changes are not on the server.
+      child = Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: Glass(
+          color: cs.tertiaryContainer,
+          tint: 0.9,
+          radius: BorderRadius.circular(Corners.lPlus),
+          padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+          child: Row(children: [
+            Icon(Icons.merge_type_rounded, color: cs.onTertiaryContainer, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text('Boxes changed on the server.',
+                  style: tt.bodyMedium!.copyWith(color: cs.onTertiaryContainer), maxLines: 2),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: () => showMergeConflictSheet(context, app),
+              style: FilledButton.styleFrom(
+                backgroundColor: cs.onTertiaryContainer,
+                foregroundColor: cs.tertiaryContainer,
+                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+              ),
+              child: const Text('Merge conflict'),
+            ),
+          ]),
+        ),
+      );
+    } else if (v == 'flagged') {
       child = Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
         child: Glass(
@@ -464,7 +518,8 @@ class _FlagBanner extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'Flagged${d!.flaggedByName != null ? ' by ${d.flaggedByName}' : ''}: ${d.flagReason ?? 'no reason given'}',
+                'Flagged${d!.flaggedByName == null ? '' : d.flaggedByName == 'ai_admin' ? ' by the AI admin' : ' by ${d.flaggedByName}'}'
+                ': ${d.flagReason ?? 'no reason given'}',
                 style: tt.bodyMedium!.copyWith(color: cs.onErrorContainer),
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
@@ -517,7 +572,7 @@ class _HintPill extends StatelessWidget {
         duration: motion(context, Motion.fastMs),
         switchInCurve: Motion.spatialFast,
         transitionBuilder: (c, a) => FadeTransition(
-          opacity: a.drive(CurveTween(curve: const Interval(0, 0.6))),
+          opacity: a.drive(CurveTween(curve: const EarlyFade(0.6))),
           child: ScaleTransition(scale: Tween(begin: 0.8, end: 1.0).animate(a), child: c),
         ),
         child: text == null

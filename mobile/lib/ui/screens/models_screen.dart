@@ -44,7 +44,7 @@ class _ModelsScreenState extends State<ModelsScreen> with Loads {
       onRefresh: load,
       maxWidth: 900,
       fab: app.isAdmin
-          ? FloatingActionButton.extended(onPressed: _upload, icon: const Icon(Icons.upload_rounded), label: const Text('Upload model'))
+          ? FloatingActionButton.extended(heroTag: null, onPressed: _upload, icon: const Icon(Icons.upload_rounded), label: const Text('Upload model'))
           : null,
       slivers: [
         if (fromCache) const SliverToBoxAdapter(child: OfflineNote()),

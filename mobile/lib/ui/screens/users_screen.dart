@@ -66,7 +66,7 @@ class _UsersScreenState extends State<UsersScreen> with Loads {
       subtitle: data == null ? null : '${users.length} people',
       onRefresh: load,
       tabRoot: true,
-      fab: app.isAdmin ? FloatingActionButton.extended(onPressed: () => _edit(), icon: const Icon(Icons.person_add_rounded), label: const Text('Add user')) : null,
+      fab: app.isAdmin ? FloatingActionButton.extended(heroTag: null, onPressed: () => _edit(), icon: const Icon(Icons.person_add_rounded), label: const Text('Add user')) : null,
       slivers: [
         if (fromCache) const SliverToBoxAdapter(child: OfflineNote()),
         if (loading)

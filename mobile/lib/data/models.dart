@@ -311,12 +311,16 @@ class ImagePage {
 
 /// One bounding box. Coordinates are 0-1 fractions of the image, like YOLO.
 class Annotation {
+  /// The server's id of the box. Null for a box drawn on the phone and not saved yet.
+  /// The AI admin's results name boxes by this id.
+  int? id;
   int classLabel;
   int classId;
   String className, classColor, qualityStatus;
   double xCenter, yCenter, width, height;
 
   Annotation({
+    this.id,
     required this.classLabel,
     this.classId = 0,
     this.className = '',
@@ -329,6 +333,7 @@ class Annotation {
   });
 
   factory Annotation.fromJson(Map<String, dynamic> j) => Annotation(
+        id: (j['id'] as num?)?.toInt(),
         classLabel: _i(j['class_label']),
         classId: _i(j['class_id']),
         className: _s(j['class_name']),
@@ -340,6 +345,7 @@ class Annotation {
         qualityStatus: _s(j['quality_status']),
       );
   Map<String, dynamic> toJson() => {
+        'id': ?id,
         'class_label': classLabel,
         'class_id': classId,
         'class_name': className,
@@ -352,6 +358,7 @@ class Annotation {
       };
 
   Annotation copy() => Annotation(
+        id: id,
         classLabel: classLabel,
         classId: classId,
         className: className,
@@ -393,7 +400,20 @@ class ImageDetail {
   /// Presigned R2 URL. Short lived, so it is never written to disk.
   String? imageUrl;
 
+  /// A fingerprint of the server's boxes. Sent back with a save, so the save does not
+  /// overwrite boxes that someone else changed in the meantime. Null on old servers.
+  String? boxesHash;
+
+  /// Set when the AI admin verified or flagged this image: label, verdict, reason.
+  Map<String, dynamic>? aiReview;
+
+  /// The AI admin's state of the boxes: "", "fixed" or "disputed".
+  String aiStatus;
+
   ImageDetail({
+    this.boxesHash,
+    this.aiReview,
+    this.aiStatus = '',
     this.taskType = 'detection',
     this.classId,
     required this.id,
@@ -435,6 +455,9 @@ class ImageDetail {
         imageUrl: _ns(j['image_url']),
         taskType: _taskType(j['task_type']),
         classId: j['class_id'] == null ? null : _i(j['class_id']),
+        boxesHash: _ns(j['boxes_hash']),
+        aiReview: j['ai_review'] is Map ? (j['ai_review'] as Map).cast<String, dynamic>() : null,
+        aiStatus: _s(j['ai_status']),
       );
 
   /// image_url is left out on purpose. It expires.
@@ -457,10 +480,31 @@ class ImageDetail {
         'class_labels': classLabels.map((c) => c.toJson()).toList(),
         'task_type': taskType,
         'class_id': classId,
+        'boxes_hash': boxesHash,
+        'ai_review': aiReview,
+        'ai_status': aiStatus,
       };
 }
 
 /// One box in the body of POST /images/{id}/save_annotations/.
+/// Boxes from a save, as boxes to draw, with the class names and colours of [labels].
+List<Annotation> annotationsFromSave(List<SaveBox> boxes, List<ClassLabel> labels) {
+  final byId = {for (final c in labels) c.id: c};
+  return boxes.map((b) {
+    final c = byId[b.classLabelId];
+    return Annotation(
+      classLabel: b.classLabelId,
+      classId: c?.classId ?? 0,
+      className: c?.name ?? '?',
+      classColor: c?.color ?? '',
+      xCenter: b.xCenter,
+      yCenter: b.yCenter,
+      width: b.width,
+      height: b.height,
+    );
+  }).toList();
+}
+
 class SaveBox {
   final int classLabelId;
   final double xCenter, yCenter, width, height;
@@ -537,4 +581,189 @@ String waitText(double secs) {
   if (s < 600) return '${s ~/ 60} min ${(s % 60).toString().padLeft(2, '0')} s';
   if (s < 3600) return '${(s + 30) ~/ 60} min';
   return '${s ~/ 3600} h ${(s % 3600) ~/ 60} min';
+}
+
+// ---------------------------------------------------------------------------
+// AI admin results for one image (GET /ai-admin/overlay/?image=<id>)
+// ---------------------------------------------------------------------------
+
+/// What the AI admin thinks of one box.
+class AIBox {
+  final int id, number;
+  final String className, verdict, verdictText, note, suggestedClass;
+
+  /// "good", "wrong", "unsure" or "" (no result for this box).
+  final String state;
+
+  /// The fix an admin can accept: "class", "delete" or "".
+  final String fix;
+  final bool ignored;
+
+  /// Set when the AI admin already changed this box: (fix id, old class, new class).
+  final ({int id, String from, String to})? fixed;
+
+  const AIBox({
+    required this.id,
+    required this.number,
+    required this.className,
+    required this.verdict,
+    required this.verdictText,
+    required this.note,
+    required this.suggestedClass,
+    required this.state,
+    required this.fix,
+    required this.ignored,
+    required this.fixed,
+  });
+
+  factory AIBox.fromJson(Map<String, dynamic> j) {
+    final f = j['fixed'];
+    return AIBox(
+      id: _i(j['id']),
+      number: _i(j['number']),
+      className: _s(j['class_name']),
+      verdict: _s(j['verdict']),
+      verdictText: _s(j['verdict_text']),
+      note: _s(j['note']),
+      suggestedClass: _s(j['suggested_class']),
+      state: _s(j['state']),
+      fix: _s(j['fix']),
+      ignored: _b(j['ignored']),
+      fixed: f is Map ? (id: _i(f['id']), from: _s(f['from']), to: _s(f['to'])) : null,
+    );
+  }
+
+  /// The colour group, with an ignored result counted as correct and a "not sure"
+  /// verdict as not sure.
+  String get shownState => ignored ? 'good' : (state.isEmpty && verdict == 'unsure' ? 'unsure' : state);
+
+  /// The few words written next to the class name on the image.
+  String get tag {
+    if (fixed != null) return 'fixed';
+    if (ignored) return 'ignored';
+    switch (verdict) {
+      case 'wrong_class':
+        return suggestedClass.isNotEmpty ? 'should be $suggestedClass' : 'wrong class';
+      case 'not_an_object':
+        return 'not an object';
+      case 'bad_box':
+        return 'bad box';
+      case 'unsure':
+        return 'not sure';
+    }
+    return '';
+  }
+}
+
+/// A change the AI admin made to the boxes. A "delete" fix keeps where the box was.
+class AIFix {
+  final int id;
+  final String kind, from, to, note;
+
+  /// left, top, right, bottom as 0-1 fractions.
+  final List<double> corners;
+  const AIFix({required this.id, required this.kind, required this.from, required this.to, required this.note, required this.corners});
+
+  factory AIFix.fromJson(Map<String, dynamic> j) => AIFix(
+        id: _i(j['id']),
+        kind: _s(j['kind']),
+        from: _s(j['from']),
+        to: _s(j['to']),
+        note: _s(j['note']),
+        corners: [for (final v in (j['corners'] as List? ?? const [])) _d(v)],
+      );
+}
+
+/// An annotator's complaint that the AI admin got something wrong.
+class AITicket {
+  final int id;
+  final String raisedBy, reason, status, note;
+  const AITicket({required this.id, required this.raisedBy, required this.reason, required this.status, required this.note});
+
+  factory AITicket.fromJson(Map<String, dynamic> j) => AITicket(
+        id: _i(j['id']),
+        raisedBy: _s(j['raised_by']),
+        reason: _s(j['reason']),
+        status: _s(j['status']),
+        note: _s(j['note']),
+      );
+
+  String get statusText => switch (status) {
+        'open' => 'open',
+        'annotator_right' => 'the annotator was right',
+        'ai_right' => 'the AI admin was right',
+        _ => status,
+      };
+}
+
+class AIOverlay {
+  /// "flagged", "verified" or "".
+  final String tag;
+
+  /// "", "fixed" or "disputed".
+  final String aiStatus;
+  final int? decision;
+  final String verdict, reason, mode, summary;
+
+  /// False when the boxes changed after the AI admin checked the image. Then the colours are stale.
+  final bool current, applied, canTicket, canDecide;
+  final List<AIBox> boxes;
+  final List<AIFix> fixes;
+  final List<AITicket> tickets;
+
+  /// Objects the AI admin thinks have no box: (class name, where).
+  final List<({String className, String where})> missed;
+
+  const AIOverlay({
+    this.tag = '',
+    this.aiStatus = '',
+    this.decision,
+    this.verdict = '',
+    this.reason = '',
+    this.mode = '',
+    this.summary = '',
+    this.current = false,
+    this.applied = false,
+    this.canTicket = false,
+    this.canDecide = false,
+    this.boxes = const [],
+    this.fixes = const [],
+    this.tickets = const [],
+    this.missed = const [],
+  });
+
+  factory AIOverlay.fromJson(Map<String, dynamic> j) => AIOverlay(
+        tag: _s(j['tag']),
+        aiStatus: _s(j['ai_status']),
+        decision: (j['decision'] as num?)?.toInt(),
+        verdict: _s(j['verdict']),
+        reason: _s(j['reason']),
+        mode: _s(j['mode']),
+        summary: _s(j['summary']),
+        current: _b(j['current']),
+        applied: _b(j['applied']),
+        canTicket: _b(j['can_ticket']),
+        canDecide: _b(j['can_decide']),
+        boxes: _list(j['boxes']).map(AIBox.fromJson).toList(),
+        fixes: _list(j['fixes']).map(AIFix.fromJson).toList(),
+        tickets: _list(j['tickets']).map(AITicket.fromJson).toList(),
+        missed: [for (final m in _list(j['missed'])) (className: _s(m['class_name']), where: _s(m['where']))],
+      );
+
+  /// Nothing to show: the AI admin has not checked this image and there are no tickets.
+  bool get isEmpty => decision == null && tickets.isEmpty && tag.isEmpty && aiStatus.isEmpty;
+
+  /// The words for the tag in the top bar, or "".
+  String get tagText => switch (tag.isNotEmpty ? tag : aiStatus) {
+        'flagged' => 'Flagged by AI',
+        'verified' => 'Verified by AI',
+        'fixed' => 'Fixed by AI',
+        'disputed' => 'Disputed',
+        _ => '',
+      };
+
+  AIBox? boxById(int? id) => id == null ? null : boxes.where((b) => b.id == id).firstOrNull;
+
+  /// Wrong boxes with a fix an admin can still accept.
+  List<AIBox> get fixable => boxes.where((b) => b.fix.isNotEmpty && !b.ignored && b.fixed == null).toList();
 }

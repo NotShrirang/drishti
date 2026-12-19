@@ -131,6 +131,7 @@ class _WorkScreenState extends State<WorkScreen> {
               LiftedFab(
                 child: SpringIn(
                   child: FloatingActionButton.extended(
+                    heroTag: null,
                     onPressed: () async {
                       await showAssignWorkSheet(context);
                       app.refreshWork();

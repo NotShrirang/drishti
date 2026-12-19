@@ -88,6 +88,7 @@ class _HomeScreenState extends State<HomeScreen> with Loads {
       tabRoot: true,
       fab: app.isAdmin
           ? FloatingActionButton.extended(
+              heroTag: null,
               onPressed: () async {
                 await push(const CreateBatchScreen());
                 _refresh();

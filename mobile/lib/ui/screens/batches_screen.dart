@@ -67,6 +67,7 @@ class _BatchesScreenState extends State<BatchesScreen> with Loads {
       maxWidth: 900,
       fab: app.isAdmin
           ? FloatingActionButton.extended(
+              heroTag: null,
               onPressed: () async {
                 await push(CreateBatchScreen(projectId: pid));
                 load();
@@ -410,6 +411,7 @@ class _BatchProgressScreenState extends State<BatchProgressScreen> {
           : (done ? 'Ready to annotate' : (p.s('pipeline') == 'stream' ? 'Importing from Cloudflare R2' : 'Preparing on the server')),
       fab: done
           ? FloatingActionButton.extended(
+              heroTag: null,
               onPressed: () => Navigator.of(context).pushReplacement(
                 SpringRoute(builder: (_) => BatchDetailScreen(batchId: widget.batchId, name: widget.name)),
               ),

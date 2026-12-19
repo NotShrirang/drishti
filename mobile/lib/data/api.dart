@@ -34,6 +34,15 @@ class HttpError extends ApiError {
   String toString() => 'Server error $code: $message';
 }
 
+/// 409 on a save: someone else changed the boxes since this phone got them. [server] is
+/// the image as the server has it now.
+class ConflictError extends ApiError {
+  final ImageDetail server;
+  const ConflictError(this.server, super.message);
+  @override
+  String toString() => 'Changed by someone else: $message';
+}
+
 class ParseError extends ApiError {
   const ParseError(super.message);
   @override
@@ -100,6 +109,16 @@ class Api {
   dynamic _decode(http.Response r) {
     _checkGateway(r.statusCode);
     if (r.statusCode == 401) throw UnauthorizedError(_errorMessage(r.body));
+    if (r.statusCode == 409) {
+      dynamic body;
+      try {
+        body = jsonDecode(utf8.decode(r.bodyBytes));
+      } catch (_) {}
+      if (body is Map && body['server'] is Map) {
+        throw ConflictError(
+            ImageDetail.fromJson((body['server'] as Map).cast<String, dynamic>()), _s409(body['detail']));
+      }
+    }
     if (r.statusCode >= 400) throw HttpError(r.statusCode, _errorMessage(r.body));
     try {
       return jsonDecode(utf8.decode(r.bodyBytes));
@@ -187,12 +206,16 @@ class Api {
     return r.bodyBytes;
   }
 
-  Future<ImageDetail> saveAnnotations(int imageId, List<SaveBox> boxes, String status, double timeSpent) async {
+  /// [baseHash]: the fingerprint of the server's boxes these edits started from. The server
+  /// answers 409 ([ConflictError]) when its boxes changed since.
+  Future<ImageDetail> saveAnnotations(int imageId, List<SaveBox> boxes, String status, double timeSpent,
+      {String? baseHash}) async {
     final body = <String, dynamic>{
       'image_id': imageId,
       'annotations': boxes.map((b) => b.toJson()).toList(),
       'status': status,
       if (timeSpent > 0) 'time_spent_seconds': timeSpent,
+      'base_boxes_hash': ?baseHash,
     };
     return ImageDetail.fromJson(await _post('/images/$imageId/save_annotations/', body));
   }
@@ -208,6 +231,22 @@ class Api {
       }));
 
   Future<ImageDetail> rectify(int imageId) async => ImageDetail.fromJson(await _post('/images/$imageId/rectify/', {}));
+
+  // ---------- AI admin ----------
+
+  /// What the AI admin did to one image. Admins see every result, annotators only on
+  /// images that were sent back to them.
+  Future<AIOverlay> aiOverlay(int imageId) async =>
+      AIOverlay.fromJson(await _get('/ai-admin/overlay/', {'image': '$imageId'}));
+
+  /// Accept, ignore or take back a result. [body] holds "action" and maybe "box" or "fix":
+  /// fix, fix_all, ignore, unignore, revert_fix, revert.
+  Future<void> aiAct(int decision, Map<String, dynamic> body) async =>
+      await _post('/ai-admin/decisions/$decision/action/', body);
+
+  /// An annotator says the AI admin is wrong about a box or a fix.
+  Future<void> aiTicket(int imageId, {int? box, int? fix, required String reason}) async =>
+      await _post('/ai-admin/tickets/', {'image': imageId, 'box': ?box, 'fix': ?fix, 'reason': reason});
 
   // ---------- generic calls, used by the admin screens ----------
 
@@ -319,6 +358,9 @@ String errText(Object e) => switch (e) {
     };
 
 /// Pull a readable message out of a DRF error body.
+String _s409(dynamic detail) =>
+    detail is String && detail.isNotEmpty ? detail : 'The boxes were changed by someone else.';
+
 String _errorMessage(String body) {
   try {
     final v = jsonDecode(body);

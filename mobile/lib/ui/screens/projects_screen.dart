@@ -113,7 +113,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> with Loads {
       maxWidth: 900,
       tabRoot: true,
       fab: app.isAdmin
-          ? FloatingActionButton.extended(onPressed: _create, icon: const Icon(Icons.add_rounded), label: const Text('New project'))
+          ? FloatingActionButton.extended(heroTag: null, onPressed: _create, icon: const Icon(Icons.add_rounded), label: const Text('New project'))
           : null,
       slivers: [
         if (fromCache) const SliverToBoxAdapter(child: OfflineNote()),

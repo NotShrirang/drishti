@@ -23,37 +23,44 @@ class DrishtiApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Material You: use the wallpaper colours when the phone offers them (Android 12+).
+    // Material You: use the wallpaper colours when the phone offers them (Android 12+),
+    // unless a fixed colour was picked in Settings.
     return DynamicColorBuilder(builder: (lightDynamic, darkDynamic) {
-      final light = buildTheme(schemeFor(Brightness.light, lightDynamic));
-      final dark = buildTheme(schemeFor(Brightness.dark, darkDynamic));
       // AppScope sits above the app, so every screen on the navigator can reach the state.
       return AppScope(
         state: state,
-        child: Themes(
-          light: light,
-          dark: dark,
-          child: ValueListenableBuilder<String>(
-            valueListenable: state.theme,
-            builder: (_, mode, _) => MaterialApp(
-              title: 'Drishti',
-              debugShowCheckedModeBanner: false,
-              navigatorKey: navKey,
-              scaffoldMessengerKey: messengerKey,
-              theme: light,
-              darkTheme: dark,
-              themeMode: switch (mode) {
-                'light' => ThemeMode.light,
-                'dark' => ThemeMode.dark,
-                _ => ThemeMode.system,
-              },
-              themeAnimationDuration: const Duration(milliseconds: Motion.slowMs),
-              themeAnimationCurve: Curves.easeInOutCubic,
-              // App-wide layers on top of every screen: the "sign in again" prompt.
-              builder: (context, child) => _Overlays(child: child!),
-              home: const _Root(),
-            ),
-          ),
+        child: ValueListenableBuilder<String>(
+          valueListenable: state.accent,
+          builder: (_, accent, _) {
+            final light = buildTheme(schemeFor(Brightness.light, lightDynamic, accent: accent));
+            final dark = buildTheme(schemeFor(Brightness.dark, darkDynamic, accent: accent));
+            return Themes(
+              light: light,
+              dark: dark,
+              hasWallpaper: lightDynamic != null,
+              child: ValueListenableBuilder<String>(
+                valueListenable: state.theme,
+                builder: (_, mode, _) => MaterialApp(
+                  title: 'Drishti',
+                  debugShowCheckedModeBanner: false,
+                  navigatorKey: navKey,
+                  scaffoldMessengerKey: messengerKey,
+                  theme: light,
+                  darkTheme: dark,
+                  themeMode: switch (mode) {
+                    'light' => ThemeMode.light,
+                    'dark' => ThemeMode.dark,
+                    _ => ThemeMode.system,
+                  },
+                  themeAnimationDuration: const Duration(milliseconds: Motion.slowMs),
+                  themeAnimationCurve: Curves.easeInOutCubic,
+                  // App-wide layers on top of every screen: the "sign in again" prompt.
+                  builder: (context, child) => _Overlays(child: child!),
+                  home: const _Root(),
+                ),
+              ),
+            );
+          },
         ),
       );
     });
@@ -63,12 +70,15 @@ class DrishtiApp extends StatelessWidget {
 /// Both themes, so the annotate screen can always be dark: photos read best on dark.
 class Themes extends InheritedWidget {
   final ThemeData light, dark;
-  const Themes({super.key, required this.light, required this.dark, required super.child});
+
+  /// The phone offers wallpaper colours (Material You, Android 12+).
+  final bool hasWallpaper;
+  const Themes({super.key, required this.light, required this.dark, this.hasWallpaper = false, required super.child});
 
   static Themes of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<Themes>()!;
 
   @override
-  bool updateShouldNotify(Themes old) => old.light != light || old.dark != dark;
+  bool updateShouldNotify(Themes old) => old.light != light || old.dark != dark || old.hasWallpaper != hasWallpaper;
 }
 
 /// Gives every screen access to the one AppState. Widgets that call [of] rebuild

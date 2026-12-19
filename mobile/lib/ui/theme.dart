@@ -1,7 +1,8 @@
 // Material 3 Expressive theme.
 //
 // - Colour: the phone's wallpaper colours on Android 12+ (Material You), else a
-//   scheme made from the Drishti logo blue. Status colours are harmonised with it.
+//   scheme made from the Drishti logo blue. A fixed colour can be picked in Settings.
+//   Status colours are harmonised with it.
 // - Type: Google Sans Flex. Big text uses its roundness axis, which is the
 //   Expressive look.
 // - Shape: pill buttons that square up when pressed, large rounded containers.
@@ -40,10 +41,27 @@ abstract final class Device {
 // Colour
 // ---------------------------------------------------------------------------
 
-ColorScheme schemeFor(Brightness b, ColorScheme? dynamic) {
-  final base = dynamic?.harmonized() ??
-      ColorScheme.fromSeed(seedColor: drishtiBlue, brightness: b, dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot);
-  return base;
+/// The fixed app colours a person can pick in Settings, by the key saved in the config.
+/// "wallpaper" (not in this map) means the phone's Material You colours.
+const themeAccents = <String, (String, Color)>{
+  'blue': ('Drishti blue', drishtiBlue),
+  'teal': ('Teal', Color(0xFF00897B)),
+  'green': ('Green', Color(0xFF3B8A3E)),
+  'amber': ('Amber', Color(0xFFE09B00)),
+  'rose': ('Rose', Color(0xFFC2185B)),
+  'purple': ('Purple', Color(0xFF6A4FB3)),
+};
+
+/// [accent]: "wallpaper" uses the phone's colours when it has them (Android 12+) and the
+/// Drishti blue when not. Any other key is a fixed colour from [themeAccents].
+ColorScheme schemeFor(Brightness b, ColorScheme? dynamic, {String accent = 'wallpaper'}) {
+  final fixed = themeAccents[accent]?.$2;
+  if (fixed == null && dynamic != null) return dynamic.harmonized();
+  return ColorScheme.fromSeed(
+    seedColor: fixed ?? drishtiBlue,
+    brightness: b,
+    dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
+  );
 }
 
 /// Status colours. Fixed hues, nudged towards the scheme so they sit well with any wallpaper.
@@ -171,6 +189,16 @@ class SpringCurve extends Curve {
 
   @override
   double transformInternal(double t) => SpringSimulation(spring, 0, 1, 0).x(t * settle);
+}
+
+/// Fully visible after the first [end] of the animation. Safe on top of a spring that
+/// overshoots past 1: a plain [Interval] fails its range check there in debug builds.
+class EarlyFade extends Curve {
+  final double end;
+  const EarlyFade(this.end);
+
+  @override
+  double transform(double t) => (t / end).clamp(0.0, 1.0);
 }
 
 abstract final class Motion {
