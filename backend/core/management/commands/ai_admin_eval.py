@@ -165,7 +165,7 @@ class Command(BaseCommand):
                     shown.id = -case_id
                     by_position = {f.position: f for f in frames if f.ready}
                     ctx = FrameContext(
-                        frame=shown, class_names=window.class_names, rules_text=project.ai_review_rules,
+                        frame=shown, class_names=window.class_names, rules_text=store.rules_of(window.batch),
                         doubts=doubts, previous=by_position.get(frame.position - 1),
                         next=by_position.get(frame.position + 1), tracks=tracks,
                         image_path=lambda f, w=window, real=image_id: w.image_path(

@@ -107,7 +107,7 @@ export default function RecheckDialog({ projects, onClose, onDone }) {
             Done. {result.images} image{result.images === 1 ? "" : "s"} wait to be checked again
             {result.skipped ? `. ${result.skipped} left alone because a person changed them` : ""}.{" "}
             {result.mode === "off"
-              ? 'This project is Off. Set it to "Test run" or "Live" to start.'
+              ? 'The AI admin is Off here. Set the batch to "Test run" or "Live" to start.'
               : "The AI admin starts by itself when the judge model is on."}
           </p>
         )}

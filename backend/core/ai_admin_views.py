@@ -2,7 +2,8 @@
 
 GET   /api/ai-admin/status/            the judge model, the worker, GPUs, counters, projects, alerts
 POST  /api/ai-admin/judge/             {"on": true | false}  the on/off switch of the judge model
-PATCH /api/ai-admin/projects/{id}/     {"mode": "off" | "shadow" | "live", "rules": "...", "resume": true}
+PATCH /api/ai-admin/projects/{id}/     {"mode": ..., "rules": "...", "resume": true}  "mode" sets all its batches
+PATCH /api/ai-admin/batches/{id}/      {"mode": "off" | "shadow" | "live", "rules": "..."}  the switch of one batch
 GET   /api/ai-admin/live/              what the AI admin does right now (?after=<last event id>)
 GET   /api/ai-admin/presence/          the image the AI admin is on right now, per work place (?batch=)
 GET   /api/ai-admin/decisions/         the decisions, newest first (?project= ?batch= ?verdict= ?mode= ?page=)
@@ -23,7 +24,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .ai_admin import review, store
-from .models import (AIAdminEvent, AIAdminState, AITicket, BoxFix, FrameNode, Image, Notification, Project,
+from .models import (AIAdminEvent, AIAdminState, AITicket, Batch, BoxFix, FrameNode, Image, Notification, Project,
                      ReviewDecision)
 
 ADMIN_ROLES = {'super_admin', 'ml_engineer', 'data_admin'}
@@ -31,6 +32,8 @@ ADMIN_ROLES = {'super_admin', 'ml_engineer', 'data_admin'}
 WORKER_STALE_SECONDS = 30
 PAGE_SIZE = 30
 MODES = {'off', 'shadow', 'live'}
+# The judge reads the first 3000 characters of the rules (see judge.py). More is not saved.
+RULES_MAX = 3000
 
 
 def _forbidden(request):
@@ -116,18 +119,33 @@ def _counters(since):
     return out
 
 
-def _project_counts(project):
-    """How many images wait and how many are decided. Counted at most every 10 seconds per
-    project: the page asks every few seconds, and these counts read many rows."""
-    key = f'ai_admin_counts:{project.id}:{project.ai_review_mode}'
-    counts = cache.get(key)
-    if counts is None:
-        counts = (ReviewDecision.objects.filter(project=project, mode=project.ai_review_mode)
-                  .aggregate(total=Count('id'), verified=Count('id', filter=Q(verdict='verified')),
-                             needs_human=Count('id', filter=Q(verdict='needs_human'))))
-        counts['waiting'] = store.candidates(project, project.ai_review_mode).count()
-        cache.set(key, counts, 10)
-    return counts
+def _waiting(batch):
+    """How many images of a batch wait. Counted at most every 10 seconds per batch: the
+    page asks every few seconds, and this count reads many rows."""
+    key = f'ai_admin_waiting:{batch.id}:{batch.ai_review_mode}'
+    waiting = cache.get(key)
+    if waiting is None:
+        waiting = store.candidates(batch, batch.ai_review_mode).count()
+        cache.set(key, waiting, 10)
+    return waiting
+
+
+def _batch_row(batch):
+    return {'id': batch.id, 'name': batch.name, 'mode': batch.ai_review_mode, 'rules': batch.ai_review_rules,
+            'images': batch.total_images,
+            'waiting': _waiting(batch) if batch.ai_review_mode != 'off' else None}
+
+
+def _project_row(project, batches):
+    """A project on the page, with its batches. "mode" is the mode of its batches, or 'mixed'."""
+    rows = [_batch_row(batch) for batch in batches]
+    modes = {row['mode'] for row in rows}
+    on = [row for row in rows if row['mode'] != 'off']
+    return {'id': project.id, 'name': project.name,
+            'mode': 'mixed' if len(modes) > 1 else (modes.pop() if modes else 'off'),
+            'rules': project.ai_review_rules, 'paused': project.ai_review_paused,
+            'waiting': sum(row['waiting'] or 0 for row in on) if on else None,
+            'batches': rows}
 
 
 @api_view(['GET'])
@@ -148,14 +166,14 @@ def _status():
     recent = ReviewDecision.objects.filter(created_at__gte=now - dt.timedelta(minutes=10)).count()
 
     projects, alerts = [], []
+    by_project = {}
+    for batch in Batch.objects.filter(is_deleted=False, project__is_deleted=False,
+                                      project__task_type='detection').order_by('name'):
+        by_project.setdefault(batch.project_id, []).append(batch)
     for project in Project.objects.filter(is_deleted=False, task_type='detection').order_by('name'):
-        row = {'id': project.id, 'name': project.name, 'mode': project.ai_review_mode,
-               'rules': project.ai_review_rules, 'paused': project.ai_review_paused, 'waiting': None}
-        if project.ai_review_mode != 'off':
-            row.update(_project_counts(project))
         if project.ai_review_paused:
             alerts.append({'level': 'error', 'text': f'{project.name}: {project.ai_review_paused}'})
-        projects.append(row)
+        projects.append(_project_row(project, by_project.get(project.id, [])))
 
     if not alive:
         alerts.append({'level': 'error', 'text': 'The AI admin worker is not running. Nothing is checked.'})
@@ -213,14 +231,15 @@ def project(request, pk):
         return _error('The AI admin only checks detection projects for now.')
     fields = []
     if 'mode' in request.data:
+        # The mode lives on the batches. Here it is set for all batches of the project at once.
         mode = request.data['mode']
         if mode not in MODES:
             return _error('The mode must be off, shadow or live.')
-        row.ai_review_mode = mode
+        Batch.objects.filter(project=row, is_deleted=False).update(ai_review_mode=mode)
         row.ai_review_paused = ''
-        fields += ['ai_review_mode', 'ai_review_paused']
+        fields.append('ai_review_paused')
     if 'rules' in request.data:
-        row.ai_review_rules = str(request.data['rules'] or '')[:6000]
+        row.ai_review_rules = str(request.data['rules'] or '')[:RULES_MAX]
         fields.append('ai_review_rules')
     if request.data.get('resume'):
         row.ai_review_paused = ''
@@ -228,8 +247,38 @@ def project(request, pk):
     if fields:
         # "updated_at" also moves: the guardrail counts only decisions made after it.
         row.save(update_fields=list(set(fields)) + ['updated_at'])
-    return Response({'id': row.id, 'mode': row.ai_review_mode, 'rules': row.ai_review_rules,
+    return Response({'id': row.id, 'mode': store.project_mode(row), 'rules': row.ai_review_rules,
                      'paused': row.ai_review_paused})
+
+
+@api_view(['PATCH'])
+def batch(request, pk):
+    """Set what the AI admin does in one batch. Body: {"mode": off | shadow | live, "rules": text}, both optional."""
+    denied = _forbidden(request)
+    if denied:
+        return denied
+    row = Batch.objects.filter(pk=pk, is_deleted=False, project__is_deleted=False).select_related('project').first()
+    if row is None:
+        return _error('Batch not found.', 404)
+    if row.project.task_type != 'detection':
+        return _error('The AI admin only checks detection projects for now.')
+    fields = []
+    if 'mode' in request.data:
+        mode = request.data['mode']
+        if mode not in MODES:
+            return _error('The mode must be off, shadow or live.')
+        row.ai_review_mode = mode
+        fields.append('ai_review_mode')
+        if mode == 'live':
+            # A fresh start for the guardrail of the project, like "resume".
+            row.project.ai_review_paused = ''
+            row.project.save(update_fields=['ai_review_paused', 'updated_at'])
+    if 'rules' in request.data:
+        row.ai_review_rules = str(request.data['rules'] or '')[:RULES_MAX]
+        fields.append('ai_review_rules')
+    if fields:
+        row.save(update_fields=fields)
+    return Response({'id': row.id, 'mode': row.ai_review_mode, 'rules': row.ai_review_rules})
 
 
 # ---------------------------------------------------------------- live view
@@ -588,7 +637,12 @@ def recheck(request):
     if chosen is None:
         return _error('Choose a project.')
     result = store.recheck(chosen, batch_id, request.user, dry_run=bool(request.data.get('dry_run')))
-    result['mode'] = chosen.ai_review_mode
+    # "off" tells the page that nothing will start by itself.
+    modes = Batch.objects.filter(project=chosen, is_deleted=False)
+    if batch_id:
+        modes = modes.filter(pk=batch_id)
+    modes = set(modes.values_list('ai_review_mode', flat=True)) - {'off'}
+    result['mode'] = 'off' if not modes else ('live' if modes == {'live'} else 'shadow')
     return Response(result)
 
 

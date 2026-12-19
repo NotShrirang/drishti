@@ -53,6 +53,7 @@ urlpatterns = [
     path('ai-admin/status/', ai_admin_views.status, name='ai-admin-status'),
     path('ai-admin/judge/', ai_admin_views.judge, name='ai-admin-judge'),
     path('ai-admin/projects/<int:pk>/', ai_admin_views.project, name='ai-admin-project'),
+    path('ai-admin/batches/<int:pk>/', ai_admin_views.batch, name='ai-admin-batch'),
     path('ai-admin/live/', ai_admin_views.live, name='ai-admin-live'),
     path('ai-admin/presence/', ai_admin_views.presence, name='ai-admin-presence'),
     path('ai-admin/frames/', ai_admin_views.frames, name='ai-admin-frames'),

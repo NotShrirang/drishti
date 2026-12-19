@@ -267,7 +267,10 @@ export const aiAdminAPI = {
   // Turns the judge model on or off. The worker starts or stops it within seconds.
   setJudge: (on) => api.post('/ai-admin/judge/', { on }),
   // body: { mode: "off" | "shadow" | "live", rules, resume: true }, all optional.
+  // "mode" sets every batch of the project. "rules" are for batches without own rules.
   updateProject: (id, body) => api.patch(`/ai-admin/projects/${id}/`, body),
+  // The switch and the labelling rules of one batch. body: { mode, rules }, both optional.
+  updateBatch: (id, body) => api.patch(`/ai-admin/batches/${id}/`, body),
   // The steps of the AI admin after event id "after". Without it: the last steps.
   live: (after) => api.get('/ai-admin/live/', { params: after ? { after } : {} }),
   presence: (batch) => api.get('/ai-admin/presence/', { params: batch ? { batch } : {} }),

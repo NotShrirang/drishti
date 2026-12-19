@@ -244,7 +244,7 @@ class Pipeline:
 
     def _context(self, window, frame, doubts):
         return FrameContext(
-            frame=frame, class_names=window.class_names, rules_text=window.project.ai_review_rules,
+            frame=frame, class_names=window.class_names, rules_text=store.rules_of(window.batch),
             doubts=doubts, previous=window.neighbour(frame, -1), next=window.neighbour(frame, 1),
             tracks=window.tracks, image_path=window.image_path,
             detector=lambda f: self.detector.boxes(window, f))

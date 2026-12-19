@@ -45,9 +45,17 @@ function summary(status) {
     return { tone: "busy", text: "The judge model is starting. This takes a few minutes." };
   }
   if (!on.length) {
-    return { tone: "idle", text: 'The judge model is on, but no project is switched on. Set a project to "Test run".' };
+    return { tone: "idle", text: 'The judge model is on, but no batch is switched on. Set a batch to "Test run".' };
   }
-  const names = on.map((p) => `${p.name} (${p.mode === "live" ? "live" : "test run"})`).join(", ");
+  // The AI admin is switched on per batch, so a project can be on in only some of them.
+  const names = on
+    .map((p) => {
+      const batches = (p.batches || []).filter((b) => b.mode !== "off");
+      const some = batches.length < (p.batches || []).length ? `${batches.length} of ${p.batches.length} batches` : "";
+      const mode = p.mode === "mixed" ? "" : p.mode === "live" ? "live" : "test run";
+      return `${p.name} (${[some, mode].filter(Boolean).join(", ") || "test run and live"})`;
+    })
+    .join(", ");
   if (queue > 0) {
     return {
       tone: "busy",
@@ -113,8 +121,8 @@ function HowTo({ onClose }) {
       text: "Use the switch below. The first start takes a few minutes.",
     },
     {
-      title: 'Set a project to "Test run"',
-      text: "The AI admin checks the annotated images that nobody reviewed yet. In a test run it changes nothing.",
+      title: 'Set a batch to "Test run"',
+      text: 'Open a project and switch on the batches you want. The AI admin checks their annotated images that nobody reviewed yet. In a test run it changes nothing. Under "Rules" you tell it how that batch is labelled.',
     },
     {
       title: "Review the results and apply them",
@@ -257,7 +265,7 @@ export default function AIAdmin() {
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-4 mb-5">
         <JudgeSwitch judge={status.judge} gpus={status.gpus} onToggle={toggle} busy={busy} />
         <div className={`${CARD} p-4`}>
-          <h2 className="font-semibold text-slate-800 mb-2">Projects</h2>
+          <h2 className="font-semibold text-slate-800 mb-2">Projects and batches</h2>
           <ProjectSettings projects={status.projects} onChanged={load} />
         </div>
       </div>

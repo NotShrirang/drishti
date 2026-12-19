@@ -66,29 +66,43 @@ def ai_tag(image):
 
 # ---------------------------------------------------------------- what to check next
 
-def review_projects():
-    """The projects the AI admin works on now."""
-    return (Project.objects.filter(is_deleted=False, task_type='detection')
-            .exclude(ai_review_mode='off'))
+def review_batches():
+    """The batches the AI admin works on now. It is switched on per batch, because the
+    classes and the labelling rules can differ between the batches of a project."""
+    return (Batch.objects.filter(is_deleted=False, project__is_deleted=False, project__task_type='detection')
+            .exclude(ai_review_mode='off').select_related('project').order_by('project_id', 'id'))
 
 
-def effective_mode(project):
-    """'live' only when the project is live and not paused by a guardrail. Else 'shadow' or 'off'."""
-    if project.ai_review_mode == 'live' and project.ai_review_paused:
+def effective_mode(batch):
+    """'live' only when the batch is live and its project is not paused by a guardrail. Else 'shadow' or 'off'."""
+    if batch.ai_review_mode == 'live' and batch.project.ai_review_paused:
         return 'off'
-    return project.ai_review_mode
+    return batch.ai_review_mode
 
 
-def candidates(project, mode=None):
-    """The images of a project that wait for a decision of the AI admin.
+def rules_of(batch):
+    """The labelling rules the judge reads for this batch: its own, else those of its project."""
+    return (batch.ai_review_rules or '').strip() or (batch.project.ai_review_rules or '').strip()
+
+
+def project_mode(project):
+    """One word for a project on the page: the mode of its batches, or 'mixed' when they differ."""
+    modes = set(Batch.objects.filter(project=project, is_deleted=False).values_list('ai_review_mode', flat=True))
+    if len(modes) > 1:
+        return 'mixed'
+    return modes.pop() if modes else 'off'
+
+
+def candidates(batch, mode=None):
+    """The images of a batch that wait for a decision of the AI admin.
 
     Only annotated images that no reviewer decided yet: not verified and not flagged. This
     is the same in shadow and in live mode. An image a person already verified is never
     checked. An image leaves the list once it has a decision that is newer than its last
     annotation and its last "rectified".
     """
-    mode = mode or effective_mode(project)
-    images = Image.objects.filter(batch__project=project, batch__is_deleted=False, is_active=True,
+    mode = mode or effective_mode(batch)
+    images = Image.objects.filter(batch=batch, is_active=True,
                                   status='annotated', verification_status__in=['pending', 'rectified'])
     decided = ReviewDecision.objects.filter(
         image=OuterRef('pk'), mode=mode,
@@ -98,7 +112,7 @@ def candidates(project, mode=None):
 
 
 def queue_size():
-    return sum(candidates(project).count() for project in review_projects() if effective_mode(project) != 'off')
+    return sum(candidates(batch).count() for batch in review_batches() if effective_mode(batch) != 'off')
 
 
 def ensure_nodes(batch):
@@ -139,19 +153,20 @@ def pick(skip_images=()):
 
     The group is a run of waiting frames of one sequence, in frame order.
     """
-    for project in review_projects():
-        mode = effective_mode(project)
+    for batch in review_batches():
+        project = batch.project
+        mode = effective_mode(batch)
         if mode == 'off':
             continue
-        waiting = candidates(project, mode).exclude(id__in=list(skip_images))
-        first = waiting.order_by('batch_id', 'filename').first()
+        waiting = candidates(batch, mode).exclude(id__in=list(skip_images))
+        first = waiting.order_by('filename').first()
         if first is None:
             continue
         node = FrameNode.objects.filter(image=first).first()
         if node is None:
-            ensure_nodes(first.batch)
+            ensure_nodes(batch)
             node = FrameNode.objects.get(image=first)
-        rows = list(waiting.filter(batch_id=first.batch_id, frame_node__sequence=node.sequence,
+        rows = list(waiting.filter(frame_node__sequence=node.sequence,
                                    frame_node__position__gte=node.position)
                     .order_by('frame_node__position').values_list('id', 'frame_node__position')[:config.WINDOW])
         # Only a run of frames that follow each other. The waiting frames of a batch can lie
@@ -265,7 +280,7 @@ def load_boxes(image_ids):
 
 def load_window(project, mode, batch_id, sequence, target_ids, context=2):
     """Load the frames with these ids, and "context" frames before and after them."""
-    batch = Batch.objects.select_related('yolo_model').get(pk=batch_id)
+    batch = Batch.objects.select_related('yolo_model', 'project').get(pk=batch_id)
     target_nodes = FrameNode.objects.filter(image_id__in=target_ids, batch_id=batch_id, sequence=sequence)
     positions = [n.position for n in target_nodes]
     if not positions:
@@ -551,7 +566,7 @@ def guard(project):
     A sudden wall of flags means something is wrong (a bad model start, a changed class
     list), and every flag costs an annotator time. Returns the pause reason, or ''.
     """
-    if project.ai_review_mode != 'live' or project.ai_review_paused:
+    if project.ai_review_paused:
         return project.ai_review_paused
     # Only decisions since the project was last saved, so a "resume" starts a fresh count.
     verdicts = list(ReviewDecision.objects.filter(project=project, mode='live', created_at__gte=project.updated_at)

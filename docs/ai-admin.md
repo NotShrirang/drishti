@@ -10,7 +10,7 @@ It works on detection projects. Classification projects are planned for later.
 | --- | --- | --- |
 | Worker | container `drishti-ai-admin` (`manage.py ai_admin`) | Picks waiting frames, runs the checks, saves decisions. Also starts and stops the judge model. |
 | Judge model | container `drishti-qwen` (vLLM with Qwen3-VL 4B, fp16) | Looks at one frame with its boxes and gives a verdict per box. |
-| Page | web app, "AI Verification" in the sidebar (admins only) | On/off switch and per-project mode at the top. Two tabs: Review (the checked images on the annotation canvas, with its result per box) and Tickets (disputes raised by annotators). |
+| Page | web app, "AI Verification" in the sidebar (admins only) | On/off switch and the mode of each batch at the top. Two tabs: Review (the checked images on the annotation canvas, with its result per box) and Tickets (disputes raised by annotators). |
 
 The worker talks to the web app only through the database. The web server never touches Docker.
 
@@ -44,13 +44,17 @@ Frames cut from a video are named `<video>_frame_000123.jpg`. So the video name 
 
 Each frame also gets a 64-bit fingerprint of its picture. Two frames whose fingerprints differ in only a few bits look the same. A big difference means a scene change, and no track crosses it.
 
-## Modes, per project
+## Modes and rules, per batch
 
-Set in the "Projects" box at the top of the page. The page calls shadow mode "Test run".
+The AI admin works batch by batch, because the classes and the labelling rules can differ between the batches of one project. Each batch has its own switch and its own rules. Both are in the "Projects and batches" box at the top of the page: open a project to see its batches. The "All batches" switch of a project sets every batch of it at once. A new batch starts as Off.
+
+The judge gets, for each image, the class list of the image's batch and the labelling rules of that batch. A batch without rules uses the rules of its project. The rules are plain text, at most 3,000 characters.
+
+The page calls shadow mode "Test run".
 
 | Mode | What happens |
 | --- | --- |
-| Off | The AI admin does not look at the project. |
+| Off | The AI admin does not look at the batch. |
 | Test run (shadow) | It decides and stores its decisions, but changes no image. Use this first. |
 | Live | It verifies and flags images by itself, as the user `ai_admin`. Annotators get its flags like flags from a person. |
 
@@ -108,7 +112,7 @@ The first start downloads the model (about 9 GB) into the Docker volume `drishti
 
 ## Guardrails
 
-- **Kill switch.** Set a project to Off, or turn the judge model off.
+- **Kill switch.** Set a batch (or all batches of a project) to Off, or turn the judge model off.
 - **Revert.** The "Revert AI changes" button at the top of the page puts images back to how they were before the AI admin changed them. Choose a project, and if you want one batch and a time range. It counts first, then asks. A single image or a single box fix can be reverted in the Review tab. Box fixes are reverted too. Images that a person changed since are skipped. The AI admin does not check a reverted image again unless its boxes change.
 - **Check again.** The "Check again" button at the top of the page makes the AI admin check a project, or one batch, from the start. Its live changes there are put back and its old results are removed. Images that a person reviewed are left alone. Use it after the judge or the labelling rules changed.
 - **Auto pause.** If more than 60% of the last 200 live decisions of a project are flags, the AI admin pauses its live work on that project and the page shows why.
@@ -168,4 +172,4 @@ Every setting has a default and can be changed in `backend/.env`. The full list 
 
 The image table has one new column, `ai_status` ('fixed' or 'disputed'). It stands next to the review status and does not replace it.
 
-The project table has three new columns: `ai_review_mode`, `ai_review_rules`, `ai_review_paused`.
+The batch table has two new columns: `ai_review_mode` and `ai_review_rules`. The project table has two: `ai_review_rules` (for batches without rules) and `ai_review_paused`.

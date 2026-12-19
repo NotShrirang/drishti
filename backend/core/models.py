@@ -60,15 +60,8 @@ class Project(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    # The AI admin (see core/ai_admin/). off: it does not look at this project.
-    # shadow: it writes its decisions but changes no image. live: it verifies and flags.
-    AI_REVIEW_MODES = [
-        ('off', 'Off'),
-        ('shadow', 'Shadow'),
-        ('live', 'Live'),
-    ]
-    ai_review_mode = models.CharField(max_length=10, choices=AI_REVIEW_MODES, default='off')
-    # The labelling rules of this project, in plain text. The AI admin reads them with each image.
+    # The AI admin (see core/ai_admin/) is switched on per batch, see Batch.ai_review_mode.
+    # The labelling rules for the batches of this project that have no rules of their own.
     ai_review_rules = models.TextField(blank=True, default='')
     # Not empty: the AI admin paused its live work on this project by itself, and this says why.
     ai_review_paused = models.CharField(max_length=255, blank=True, default='')
@@ -131,6 +124,19 @@ class Batch(models.Model):
         related_name='batches'
     )
     
+    # The AI admin (see core/ai_admin/). It works batch by batch, because the classes and the
+    # labelling rules can differ between the batches of a project.
+    # off: it does not look at this batch. shadow: it writes its decisions but changes no
+    # image (the page calls this "Test run"). live: it verifies and flags.
+    AI_REVIEW_MODES = [
+        ('off', 'Off'),
+        ('shadow', 'Shadow'),
+        ('live', 'Live'),
+    ]
+    ai_review_mode = models.CharField(max_length=10, choices=AI_REVIEW_MODES, default='off')
+    # The labelling rules of this batch, in plain text. Empty: the rules of the project are used.
+    ai_review_rules = models.TextField(blank=True, default='')
+
     # Metadata
     downloaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='batches')
     downloaded_at = models.DateTimeField(default=timezone.now)
