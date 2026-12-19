@@ -116,11 +116,36 @@ Nginx config equivalent: proxy to `backend:8000` for `/api/*` and `frontend:80` 
 
 ## Backups
 
-Daily logical backups of Postgres:
+The `db-backup` container makes a compressed dump of the database every hour (`scripts/db-backup.sh`). It starts with the rest of the stack.
+
+| Folder | What | Kept |
+|---|---|---|
+| `hourly/` | every dump | 48 (two days) |
+| `daily/` | the first dump of each day | 14 |
+| `weekly/` | the first dump of each week | 8 |
+
+- The same file sits in several folders as hard links, so it uses the disk once.
+- Each dump is checked with `pg_restore --list` before it is kept.
+- `status.json` in the folder says when the last dump worked, and the last error.
+- No dump is made when the disk has less than 20 GB free (`MIN_FREE_GB`).
+- Set `DB_BACKUP_DIR` to a folder on another disk than the database. On ml3 it is `/home/mlvm/drishti-backups` (root disk), while the database is on `/mnt/sdc_data`.
+- The counts can be changed with `KEEP_HOURLY`, `KEEP_DAILY`, `KEEP_WEEKLY` and `BACKUP_EVERY_SECONDS`.
+
+Check that a dump can be restored, without touching the live database:
 
 ```sh
-docker compose -f docker-compose.prod.yml exec -T db \
-  pg_dump -U drishti drishti | gzip > backups/drishti-$(date +%F).sql.gz
+scripts/db-restore-test.sh                     # the newest dump
+scripts/db-restore-test.sh /path/to/file.dump  # a given one
+```
+
+Restore for real (this replaces the live data, so stop the app first):
+
+```sh
+C="docker compose -p drishti-prod -f docker-compose.prod.yml -f docker-compose.ml3.yml"
+$C stop backend celery trainer ai-admin db-backup
+docker cp /home/mlvm/drishti-backups/daily/<file>.dump drishti-db:/tmp/restore.dump
+docker exec drishti-db pg_restore -U postgres -d postgres --clean --if-exists --no-owner /tmp/restore.dump
+$C start backend celery trainer ai-admin db-backup
 ```
 
 Media (if local, not R2):

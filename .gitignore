@@ -238,4 +238,6 @@ backend/training/
 staticfiles/
 frontend/dev-dist/
 *.bash_history
+# Database dumps of the db-backup container, when DB_BACKUP_DIR is not set.
+backups/
 .claude/

@@ -96,6 +96,30 @@ services:
       timeout: 5s
       retries: 5
 
+  # ============== Database backups ==============
+  # A compressed dump of the database every hour, kept as hourly, daily and weekly copies.
+  # See scripts/db-backup.sh, and docs/deployment.md "Backups" for the restore.
+  # Put the folder on another disk than the database (DB_BACKUP_DIR), so a dead disk does
+  # not take the backups with it. The container runs as the host user, so the files are theirs.
+  db-backup:
+    image: postgres:14
+    container_name: "drishti-db-backup"
+    restart: always
+    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: postgres
+      BACKUP_DIR: /backups
+    entrypoint: ["bash", "/scripts/db-backup.sh"]
+    volumes:
+      - ./scripts/db-backup.sh:/scripts/db-backup.sh:ro
+      - ${DB_BACKUP_DIR:-./backups/db}:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *default-logging
+
   # ============== RabbitMQ ==============
   rabbit-mq:
     image: rabbitmq:3.7-management
