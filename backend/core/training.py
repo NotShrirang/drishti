@@ -242,6 +242,8 @@ PARAM_KEYS = {p['key'] for p in PARAMS}
 RESERVED = {'data', 'project', 'name', 'device', 'resume', 'model', 'exist_ok', 'task', 'mode'}
 
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.webp', '.tif', '.tiff'}
+# The highest "fill small classes up to" a classifier job may ask for.
+MAX_FILL = 20000
 
 
 class ConfigError(ValueError):
@@ -278,6 +280,12 @@ def default_config(task='detect'):
             'project_ids': [], 'batch_ids': [], 'statuses': ['verified'],
             'split': {'mode': 'ratio', 'val_ratio': 0.1, 'seed': 0},
             'class_map': {}, 'batch_rules': {}, 'include_empty': task != 'classify', 'reuse_run': None,
+            # Classifiers only: a class with fewer training images than this gets augmented
+            # copies until it has this many. 0 is off. See _fill_small_classes.
+            'min_train_images': 0,
+            # Classifiers only: a class with more training images keeps a random set of
+            # this many. 0 is off. See _cap_large_classes.
+            'max_train_images': 0,
         },
         'model': {'base': 'yolo11n-cls.pt' if task == 'classify' else 'yolo11m.pt'},
         'params': params,
@@ -464,6 +472,22 @@ def clean_config(config, for_run=False, task=None):
     data['batch_rules'] = rules
     # An image without a class can not teach a classifier anything, so it is always left out.
     data['include_empty'] = task != 'classify' and bool(data_in.get('include_empty', True))
+    try:
+        fill = int(data_in.get('min_train_images') or 0)
+    except (TypeError, ValueError):
+        raise ConfigError('"Fill small classes up to" must be a whole number.')
+    if not 0 <= fill <= MAX_FILL:
+        raise ConfigError(f'"Fill small classes up to" must be between 0 and {MAX_FILL}.')
+    data['min_train_images'] = fill if task == 'classify' else 0
+    try:
+        cap = int(data_in.get('max_train_images') or 0)
+    except (TypeError, ValueError):
+        raise ConfigError('"Cap large classes at" must be a whole number.')
+    if cap < 0:
+        raise ConfigError('"Cap large classes at" can not be below 0.')
+    if cap and fill and cap < fill:
+        raise ConfigError('"Cap large classes at" must be at least "Fill small classes up to".')
+    data['max_train_images'] = cap if task == 'classify' else 0
 
     model_base = str((config.get('model') or {}).get('base') or '').strip()
     if not model_base:
@@ -821,6 +845,103 @@ def build_snapshot(run, log=print):
     return manifest
 
 
+def _augment_one(image, rng):
+    """One augmented copy of a crop: flips, a small turn, a zoom-in and colour changes.
+
+    The changes are mild, so the copy still shows the same kind of defect.
+    """
+    from PIL import ImageEnhance, ImageFilter, ImageOps, ImageStat
+    out = image
+    if rng.random() < 0.5:
+        out = ImageOps.mirror(out)
+    if rng.random() < 0.3:
+        out = ImageOps.flip(out)
+    if rng.random() < 0.5:
+        # Turn by a small angle. The corners are filled with the mean colour, not black.
+        mean = tuple(int(v) for v in ImageStat.Stat(out).mean)
+        out = out.rotate(rng.uniform(-15, 15), resample=2, expand=False, fillcolor=mean)
+    if rng.random() < 0.7:
+        # Keep 80% to 100% of each side, at a random place.
+        w, h = out.size
+        keep = rng.uniform(0.8, 1.0)
+        cw, ch = max(1, int(w * keep)), max(1, int(h * keep))
+        x, y = rng.randint(0, w - cw), rng.randint(0, h - ch)
+        out = out.crop((x, y, x + cw, y + ch)).resize((w, h), resample=2)
+    for enhance, low, high in ((ImageEnhance.Brightness, 0.75, 1.25), (ImageEnhance.Contrast, 0.75, 1.25),
+                               (ImageEnhance.Color, 0.7, 1.3)):
+        if rng.random() < 0.7:
+            out = enhance(out).enhance(rng.uniform(low, high))
+    if rng.random() < 0.2:
+        out = out.filter(ImageFilter.GaussianBlur(radius=rng.uniform(0.3, 1.0)))
+    return out
+
+
+def _cap_large_classes(dataset, used, folders, train_files, cap, seed, log=print):
+    """Keep at most [cap] training images per class: a random set, the same for the same seed.
+
+    The links of the other images are removed from dataset/train/<class>/, so they are not
+    trained on. Validation keeps all its images. Returns {class: images left out}.
+    """
+    if cap <= 0:
+        return {}
+    import random
+    removed = {}
+    for name in used:
+        files = train_files.get(name) or []
+        if len(files) <= cap:
+            continue
+        rng = random.Random(f'{seed}:cap:{name}')
+        keep = set(rng.sample(range(len(files)), cap))
+        folder = dataset / 'train' / folders[name]
+        for i, (path, stem) in enumerate(files):
+            if i not in keep:
+                (folder / f'{stem}{os.path.splitext(path)[1].lower()}').unlink(missing_ok=True)
+        train_files[name] = [f for i, f in enumerate(files) if i in keep]
+        removed[name] = len(files) - cap
+        log(f'  {name}: {len(files)} training images, {cap} kept at random.')
+    if removed:
+        log(f'Capped {len(removed)} large classes at {cap} training images, '
+            f'{sum(removed.values())} images left out of training.')
+    return removed
+
+
+def _fill_small_classes(dataset, used, folders, train_files, target, seed, log=print):
+    """Add augmented copies to each class with fewer than [target] training images.
+
+    The copies are real files in dataset/train/<class>/, named aug_<n>_<source>.jpg. The
+    validation images are never touched, so the accuracy is still measured on real images.
+    Each source image gets about the same number of copies. Returns {class: copies added}.
+    """
+    if target <= 0:
+        return {}
+    import random
+    from PIL import Image as PILImage
+    added = {}
+    for name in used:
+        sources = train_files.get(name) or []
+        need = target - len(sources)
+        if need <= 0 or not sources:
+            continue
+        rng = random.Random(f'{seed}:{name}')
+        folder = dataset / 'train' / folders[name]
+        made = failed = 0
+        for k in range(need):
+            path, stem = sources[k % len(sources)]
+            try:
+                with PILImage.open(path) as img:
+                    copy = _augment_one(img.convert('RGB'), rng)
+                copy.save(folder / f'aug_{k}_{stem}.jpg', quality=95)
+                made += 1
+            except Exception:
+                failed += 1
+        added[name] = made
+        log(f'  {name}: {len(sources)} training images, {made} augmented copies added'
+            + (f' ({failed} failed)' if failed else '') + '.')
+    if added:
+        log(f'Filled {len(added)} small classes up to {target} training images with {sum(added.values())} augmented copies.')
+    return added
+
+
 def build_classify_snapshot(run, log=print):
     """The data snapshot of a classification run: one folder per class, with links to the images.
 
@@ -855,6 +976,7 @@ def build_classify_snapshot(run, log=print):
     val_batches = set(split.get('val_batch_ids') or [])
     counts = {name: {'train': 0, 'val': 0} for name in names}
     missing = no_class = sampled_out = 0
+    train_files = {}  # class name: [(file path, file stem)] of its training images
 
     images = (Image.objects
               .filter(batch_id__in=batch_ids, is_active=True, status__in=data['statuses'])
@@ -881,9 +1003,19 @@ def build_classify_snapshot(run, log=print):
         stem = f'{image_id}_{os.path.splitext(os.path.basename(filename))[0]}'.replace(' ', '_')
         os.symlink(file_path, folder / f'{stem}{extension}')
         counts[name][part] += 1
+        if part == 'train':
+            train_files.setdefault(name, []).append((file_path, stem))
 
     # A class with no training image can not be learned, and an empty folder stops the training.
     used = [name for name in names if counts[name]['train'] > 0]
+    removed = _cap_large_classes(dataset, used, folders, train_files, data.get('max_train_images') or 0,
+                                 split.get('seed', 0), log)
+    for name, n in removed.items():
+        counts[name]['train'] -= n
+    added = _fill_small_classes(dataset, used, folders, train_files, data.get('min_train_images') or 0,
+                                split.get('seed', 0), log)
+    for name, n in added.items():
+        counts[name]['train'] += n
     for name in names:
         if name not in used and (dataset / 'val' / folders[name]).exists():
             shutil.rmtree(dataset / 'val' / folders[name])
@@ -911,8 +1043,11 @@ def build_classify_snapshot(run, log=print):
         'task': 'classify',
         'train_images': train, 'val_images': val,
         # The counts keep the names of the box snapshot. Here one "box" is one image.
-        'classes': [{'name': name, 'train_boxes': counts[name]['train'], 'val_boxes': counts[name]['val']}
+        'classes': [{'name': name, 'train_boxes': counts[name]['train'], 'val_boxes': counts[name]['val'],
+                     'augmented': added.get(name, 0), 'capped': removed.get(name, 0)}
                     for name in ordered],
+        'augmented_images': sum(added.values()),
+        'capped_images': sum(removed.values()),
         'batches': len(batch_ids),
         'missing_files': missing, 'skipped_empty': no_class, 'sampled_out': sampled_out,
         'clipped_boxes': 0, 'dropped_boxes': 0,

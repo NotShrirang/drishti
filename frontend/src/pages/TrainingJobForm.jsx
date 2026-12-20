@@ -60,6 +60,8 @@ function formFromConfig(config, job) {
     splitSeed: String(split.seed ?? 0),
     valBatchIds: split.val_batch_ids || [],
     includeEmpty: data.include_empty !== false,
+    minTrainImages: String(data.min_train_images ?? 0),
+    maxTrainImages: String(data.max_train_images ?? 0),
     // Set in the data flow of the job page. The form only carries them along.
     batchRules: data.batch_rules || {},
     classEdits,
@@ -82,6 +84,8 @@ function dataForPreview(form) {
         ? { mode: "batch", val_batch_ids: form.valBatchIds }
         : { mode: "ratio", val_ratio: form.valRatio, seed: form.splitSeed },
     include_empty: form.includeEmpty,
+    min_train_images: form.task === "classify" ? Number(form.minTrainImages) || 0 : 0,
+    max_train_images: form.task === "classify" ? Number(form.maxTrainImages) || 0 : 0,
     batch_rules: form.batchRules || {},
   };
 }
@@ -599,7 +603,43 @@ export default function TrainingJobForm() {
               </fieldset>
 
               {classify ? (
-                <p className="text-xs text-slate-500">Images with no class are always left out.</p>
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-500">Images with no class are always left out.</p>
+                  <label className="block text-sm text-slate-700">
+                    Fill small classes up to
+                    <input
+                      type="number"
+                      min="0"
+                      step="50"
+                      value={form.minTrainImages}
+                      onChange={(e) => set({ minTrainImages: e.target.value })}
+                      className="ml-2 w-24 px-2 py-1 border border-slate-300 rounded-md text-sm"
+                    />
+                    <span className="ml-1">training images</span>
+                    <span className="block text-xs text-slate-500 mt-1">
+                      A class with fewer training images gets changed copies of its images
+                      (flipped, turned, zoomed, other colours) until it has this many. Validation
+                      images are never copied. 0 is off.
+                    </span>
+                  </label>
+                  <label className="block text-sm text-slate-700">
+                    Cap large classes at
+                    <input
+                      type="number"
+                      min="0"
+                      step="100"
+                      value={form.maxTrainImages}
+                      onChange={(e) => set({ maxTrainImages: e.target.value })}
+                      className="ml-2 w-24 px-2 py-1 border border-slate-300 rounded-md text-sm"
+                    />
+                    <span className="ml-1">training images</span>
+                    <span className="block text-xs text-slate-500 mt-1">
+                      A class with more training images keeps a random set of this many, so it
+                      does not drown out the small classes. Validation keeps all its images. 0 is
+                      off.
+                    </span>
+                  </label>
+                </div>
               ) : (
                 <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
                   <input

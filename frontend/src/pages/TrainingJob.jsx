@@ -199,7 +199,15 @@ export default function TrainingJob() {
             <Row label="Images used">
               {(data.statuses || []).map((s) => STATUS_LABELS[s] || s).join(", ")}
               {job.task === "classify"
-                ? ". Images with no class are left out"
+                ? `. Images with no class are left out${
+                    data.min_train_images > 0
+                      ? `. Classes with fewer than ${data.min_train_images} training images get augmented copies`
+                      : ""
+                  }${
+                    data.max_train_images > 0
+                      ? `. Classes with more than ${data.max_train_images} training images keep a random ${data.max_train_images}`
+                      : ""
+                  }`
                 : data.include_empty === false
                   ? ". Images with no boxes are left out"
                   : ""}
