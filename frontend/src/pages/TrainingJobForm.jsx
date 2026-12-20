@@ -62,6 +62,7 @@ function formFromConfig(config, job) {
     includeEmpty: data.include_empty !== false,
     minTrainImages: String(data.min_train_images ?? 0),
     maxTrainImages: String(data.max_train_images ?? 0),
+    maxValImages: String(data.max_val_images ?? 0),
     // Set in the data flow of the job page. The form only carries them along.
     batchRules: data.batch_rules || {},
     classEdits,
@@ -86,6 +87,7 @@ function dataForPreview(form) {
     include_empty: form.includeEmpty,
     min_train_images: form.task === "classify" ? Number(form.minTrainImages) || 0 : 0,
     max_train_images: form.task === "classify" ? Number(form.maxTrainImages) || 0 : 0,
+    max_val_images: form.task === "classify" ? Number(form.maxValImages) || 0 : 0,
     batch_rules: form.batchRules || {},
   };
 }
@@ -635,8 +637,24 @@ export default function TrainingJobForm() {
                     <span className="ml-1">training images</span>
                     <span className="block text-xs text-slate-500 mt-1">
                       A class with more training images keeps a random set of this many, so it
-                      does not drown out the small classes. Validation keeps all its images. 0 is
-                      off.
+                      does not drown out the small classes. 0 is off.
+                    </span>
+                  </label>
+                  <label className="block text-sm text-slate-700">
+                    Cap validation per class at
+                    <input
+                      type="number"
+                      min="0"
+                      step="50"
+                      value={form.maxValImages}
+                      onChange={(e) => set({ maxValImages: e.target.value })}
+                      className="ml-2 w-24 px-2 py-1 border border-slate-300 rounded-md text-sm"
+                    />
+                    <span className="ml-1">validation images</span>
+                    <span className="block text-xs text-slate-500 mt-1">
+                      A class with more validation images keeps a random set of this many. Then one
+                      big class does not decide the accuracy, the best epoch and the early stop.
+                      Small classes keep all theirs. 0 is off.
                     </span>
                   </label>
                 </div>

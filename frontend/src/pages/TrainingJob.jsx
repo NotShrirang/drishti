@@ -207,6 +207,10 @@ export default function TrainingJob() {
                     data.max_train_images > 0
                       ? `. Classes with more than ${data.max_train_images} training images keep a random ${data.max_train_images}`
                       : ""
+                  }${
+                    data.max_val_images > 0
+                      ? `. Classes with more than ${data.max_val_images} validation images keep a random ${data.max_val_images}`
+                      : ""
                   }`
                 : data.include_empty === false
                   ? ". Images with no boxes are left out"

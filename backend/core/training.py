@@ -286,6 +286,9 @@ def default_config(task='detect'):
             # Classifiers only: a class with more training images keeps a random set of
             # this many. 0 is off. See _cap_large_classes.
             'max_train_images': 0,
+            # Classifiers only: a class with more validation images keeps a random set of
+            # this many, so one big class does not decide the accuracy. 0 is off.
+            'max_val_images': 0,
         },
         'model': {'base': 'yolo11n-cls.pt' if task == 'classify' else 'yolo11m.pt'},
         'params': params,
@@ -488,6 +491,13 @@ def clean_config(config, for_run=False, task=None):
     if cap and fill and cap < fill:
         raise ConfigError('"Cap large classes at" must be at least "Fill small classes up to".')
     data['max_train_images'] = cap if task == 'classify' else 0
+    try:
+        val_cap = int(data_in.get('max_val_images') or 0)
+    except (TypeError, ValueError):
+        raise ConfigError('"Cap validation per class at" must be a whole number.')
+    if val_cap < 0:
+        raise ConfigError('"Cap validation per class at" can not be below 0.')
+    data['max_val_images'] = val_cap if task == 'classify' else 0
 
     model_base = str((config.get('model') or {}).get('base') or '').strip()
     if not model_base:
@@ -876,32 +886,34 @@ def _augment_one(image, rng):
     return out
 
 
-def _cap_large_classes(dataset, used, folders, train_files, cap, seed, log=print):
-    """Keep at most [cap] training images per class: a random set, the same for the same seed.
+def _cap_large_classes(dataset, used, folders, files_of, cap, seed, log=print, part='train'):
+    """Keep at most [cap] images per class in [part]: a random set, the same for the same seed.
 
-    The links of the other images are removed from dataset/train/<class>/, so they are not
-    trained on. Validation keeps all its images. Returns {class: images left out}.
+    The links of the other images are removed from dataset/<part>/<class>/, so they are not
+    used. Returns {class: images left out}.
     """
     if cap <= 0:
         return {}
     import random
+    word = 'training' if part == 'train' else 'validation'
     removed = {}
     for name in used:
-        files = train_files.get(name) or []
+        files = files_of.get(name) or []
         if len(files) <= cap:
             continue
-        rng = random.Random(f'{seed}:cap:{name}')
+        # The train cap keeps its old seed text, so old runs pick the same images again.
+        rng = random.Random(f'{seed}:cap:{name}' if part == 'train' else f'{seed}:cap-{part}:{name}')
         keep = set(rng.sample(range(len(files)), cap))
-        folder = dataset / 'train' / folders[name]
+        folder = dataset / part / folders[name]
         for i, (path, stem) in enumerate(files):
             if i not in keep:
                 (folder / f'{stem}{os.path.splitext(path)[1].lower()}').unlink(missing_ok=True)
-        train_files[name] = [f for i, f in enumerate(files) if i in keep]
+        files_of[name] = [f for i, f in enumerate(files) if i in keep]
         removed[name] = len(files) - cap
-        log(f'  {name}: {len(files)} training images, {cap} kept at random.')
+        log(f'  {name}: {len(files)} {word} images, {cap} kept at random.')
     if removed:
-        log(f'Capped {len(removed)} large classes at {cap} training images, '
-            f'{sum(removed.values())} images left out of training.')
+        log(f'Capped {len(removed)} large classes at {cap} {word} images, '
+            f'{sum(removed.values())} images left out of {word}.')
     return removed
 
 
@@ -977,6 +989,7 @@ def build_classify_snapshot(run, log=print):
     counts = {name: {'train': 0, 'val': 0} for name in names}
     missing = no_class = sampled_out = 0
     train_files = {}  # class name: [(file path, file stem)] of its training images
+    val_files = {}  # the same for its validation images
 
     images = (Image.objects
               .filter(batch_id__in=batch_ids, is_active=True, status__in=data['statuses'])
@@ -1003,8 +1016,7 @@ def build_classify_snapshot(run, log=print):
         stem = f'{image_id}_{os.path.splitext(os.path.basename(filename))[0]}'.replace(' ', '_')
         os.symlink(file_path, folder / f'{stem}{extension}')
         counts[name][part] += 1
-        if part == 'train':
-            train_files.setdefault(name, []).append((file_path, stem))
+        (train_files if part == 'train' else val_files).setdefault(name, []).append((file_path, stem))
 
     # A class with no training image can not be learned, and an empty folder stops the training.
     used = [name for name in names if counts[name]['train'] > 0]
@@ -1016,6 +1028,10 @@ def build_classify_snapshot(run, log=print):
                                 split.get('seed', 0), log)
     for name, n in added.items():
         counts[name]['train'] += n
+    val_removed = _cap_large_classes(dataset, used, folders, val_files, data.get('max_val_images') or 0,
+                                     split.get('seed', 0), log, part='val')
+    for name, n in val_removed.items():
+        counts[name]['val'] -= n
     for name in names:
         if name not in used and (dataset / 'val' / folders[name]).exists():
             shutil.rmtree(dataset / 'val' / folders[name])
@@ -1044,10 +1060,12 @@ def build_classify_snapshot(run, log=print):
         'train_images': train, 'val_images': val,
         # The counts keep the names of the box snapshot. Here one "box" is one image.
         'classes': [{'name': name, 'train_boxes': counts[name]['train'], 'val_boxes': counts[name]['val'],
-                     'augmented': added.get(name, 0), 'capped': removed.get(name, 0)}
+                     'augmented': added.get(name, 0), 'capped': removed.get(name, 0),
+                     'val_capped': val_removed.get(name, 0)}
                     for name in ordered],
         'augmented_images': sum(added.values()),
         'capped_images': sum(removed.values()),
+        'val_capped_images': sum(val_removed.values()),
         'batches': len(batch_ids),
         'missing_files': missing, 'skipped_empty': no_class, 'sampled_out': sampled_out,
         'clipped_boxes': 0, 'dropped_boxes': 0,
