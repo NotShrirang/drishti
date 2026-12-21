@@ -862,13 +862,15 @@ impl App {
     }
 
     /// Classification: one button per class. A click (or its number key) sets the class of
-    /// the image and opens the next image.
+    /// the image and opens the next image. The class colour is only on the square. The name
+    /// uses the normal light text colour, because a dark class colour can not be read on the
+    /// dark buttons.
     fn ui_class_buttons(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, classes: &[ClassLabel]) {
         let current = self.ann.detail.as_ref().and_then(|d| d.class_id);
         let ok = self.ann.detail.is_some() && !self.ann.loading;
         ui.label(RichText::new("Class of this image:").strong());
         match current.and_then(|id| classes.iter().find(|c| c.class_id == id)) {
-            Some(c) => ui.label(RichText::new(format!("■ {}", c.name)).color(parse_color(&c.color, c.class_id)).strong().size(18.0)),
+            Some(c) => ui.label(swatch_text("", &c.name, "", parse_color(&c.color, c.class_id), 18.0)),
             None => ui.label(RichText::new("No class yet").color(MUTED).size(16.0)),
         };
         if classes.is_empty() {
@@ -882,10 +884,10 @@ impl App {
                 let color = parse_color(&c.color, c.class_id);
                 let key = if i < 9 { format!("{}  ", i + 1) } else { "    ".into() };
                 let selected = current == Some(c.class_id);
-                let text = RichText::new(format!("{key}■ {}{}", c.name, if selected { "   ✔" } else { "" })).color(color).strong();
+                let text = swatch_text(&key, &c.name, if selected { "   ✔" } else { "" }, color, 14.0);
                 let mut btn = egui::Button::new(text).min_size(egui::vec2(ui.available_width(), 30.0));
                 if selected {
-                    btn = btn.fill(SELECTION).stroke(egui::Stroke::new(1.5, color));
+                    btn = btn.fill(SELECTION).stroke(egui::Stroke::new(1.5, LIGHT_TEXT));
                 }
                 if ui.add_enabled(ok, btn).clicked() {
                     pick = Some(i);
@@ -944,11 +946,11 @@ impl App {
                             k.label(Action::Prev),
                             k.label(Action::Next)
                         );
-                        ui.label(RichText::new(hint).color(DARK_GREEN).strong().small());
+                        ui.label(RichText::new(hint).color(MUTED).strong().small());
                         ui.separator();
                     } else if wide {
                         let hint = format!("DRAG: Draw | DOUBLE-CLICK: Move | CORNER: Resize | RIGHT-CLICK: Edit | {}: Undo | Ctrl+C/V: Copy/Paste", self.keys.label(Action::Undo));
-                        ui.label(RichText::new(hint).color(DARK_GREEN).strong().small());
+                        ui.label(RichText::new(hint).color(MUTED).strong().small());
                         ui.separator();
                     }
                     let (done, total) = self.list.as_ref().map(|l| (l.completed, l.total)).unwrap_or((0, 0));
@@ -965,4 +967,20 @@ impl App {
             self.toggle_notifications();
         }
     }
+}
+
+/// Light text for class names on the dark buttons.
+const LIGHT_TEXT: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
+
+/// "<before>■ <name><after>": only the square has the class colour.
+fn swatch_text(before: &str, name: &str, after: &str, color: Color32, size: f32) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let font = egui::FontId::proportional(size);
+    let plain = TextFormat { font_id: font.clone(), color: LIGHT_TEXT, ..Default::default() };
+    let mut job = LayoutJob::default();
+    job.append(before, 0.0, TextFormat { color: MUTED, ..plain.clone() });
+    job.append("■ ", 0.0, TextFormat { color, ..plain.clone() });
+    job.append(name, 0.0, plain.clone());
+    job.append(after, 0.0, plain);
+    job
 }

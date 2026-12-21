@@ -23,7 +23,6 @@ pub const SELECTION: Color32 = Color32::from_rgb(0x0d, 0x47, 0xa1);
 pub const GREEN: Color32 = Color32::from_rgb(0x00, 0xff, 0x00);
 pub const ORANGE: Color32 = Color32::from_rgb(0xff, 0xaa, 0x00);
 pub const BLUE_INFO: Color32 = Color32::from_rgb(0x00, 0xaa, 0xff);
-pub const DARK_GREEN: Color32 = Color32::from_rgb(0x00, 0x64, 0x00);
 pub const RED: Color32 = Color32::from_rgb(0xf8, 0x71, 0x71);
 pub const AMBER: Color32 = Color32::from_rgb(0xfb, 0xbf, 0x24);
 pub const EMERALD: Color32 = Color32::from_rgb(0x34, 0xd3, 0x99);
