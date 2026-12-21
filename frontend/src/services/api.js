@@ -317,6 +317,12 @@ export const notificationsAPI = {
   read: (body) => api.post('/notifications/', body),
 };
 
+// Claude connections through the MCP server (Profile page).
+export const mcpAPI = {
+  connections: () => api.get('/mcp/connections/'),
+  revoke: (id) => api.post(`/mcp/connections/${id}/revoke/`),
+};
+
 // Installers for the desktop and Android apps. Public, works without a login.
 export const downloadsAPI = {
   get: () => api.get('/downloads/'),

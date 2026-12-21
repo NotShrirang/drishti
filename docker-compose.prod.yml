@@ -249,6 +249,37 @@ services:
               count: all
               capabilities: [gpu]
 
+  # ============== MCP server (tools for Claude) ==============
+  # Runs "manage.py mcp_server" on port 8010. Claude signs in with OAuth and a normal Drishti
+  # login, and each tool calls the API of "backend" as that user. See docs/mcp.md.
+  # Set MCP_PUBLIC_URL in backend/.env to the address clients use, for example
+  # https://mcp.example.com. Only this port should be made public, never the web app.
+  mcp:
+    container_name: "drishti-mcp"
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - ./backend/.env
+    command: python manage.py mcp_server
+    volumes:
+      - ./backend:/opt/
+    ports:
+      - "8010:8010"
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    environment:
+      - DJANGO_SETTINGS_MODULE=drishti.settings
+      - HOME=/opt
+      - ENV=prod
+      - MCP_PORT=8010
+      - MCP_API_URL=http://backend:8000
+    restart: always
+    logging: *default-logging
+
 volumes:
   drishti-db:
 

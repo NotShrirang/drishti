@@ -1,7 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from . import (views, desktop_views, dashboard_views, downtime_views, project_views, training_views,
-               uploads, ai_admin_views, crop_views)
+               uploads, ai_admin_views, crop_views, mcp_views)
 
 router = DefaultRouter()
 router.register(r'users', views.UserViewSet)
@@ -73,5 +73,7 @@ urlpatterns = [
     path('crops/options/', crop_views.options, name='crops-options'),
     path('crops/preview/', crop_views.preview, name='crops-preview'),
     path('crops/', crop_views.create, name='crops-create'),
+    path('mcp/connections/', mcp_views.connections, name='mcp-connections'),
+    path('mcp/connections/<int:pk>/revoke/', mcp_views.revoke, name='mcp-revoke'),
 ]
 

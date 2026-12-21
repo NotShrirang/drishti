@@ -905,3 +905,70 @@ class Notification(models.Model):
         db_table = 'notifications'
         ordering = ['-id']
         indexes = [models.Index(fields=['user', '-id'], name='notifications_user_idx')]
+
+
+# ============== MCP server (tools for Claude) ==============
+# See core/mcp_server/ and docs/mcp.md.
+
+class McpClient(models.Model):
+    """An app that registered itself with the MCP server's OAuth (for example Claude)."""
+    client_id = models.CharField(max_length=64, primary_key=True)
+    # The full registration (OAuthClientInformationFull as JSON).
+    info = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'mcp_clients'
+
+
+class McpGrant(models.Model):
+    """One sign-in of one user in one MCP client. Revoking it ends all its tokens."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='mcp_grants')
+    client_id = models.CharField(max_length=64)
+    client_name = models.CharField(max_length=200, blank=True, default='')
+    scopes = models.JSONField(default=list)
+    created_at = models.DateTimeField(default=timezone.now)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'mcp_grants'
+        ordering = ['-id']
+
+
+class McpToken(models.Model):
+    """A secret of the OAuth flow. Only its SHA-256 is stored.
+
+    'request' is a sign-in in progress (the login page), 'code' an authorization code,
+    'access' and 'refresh' the tokens. A request and a code are used once.
+    """
+    KINDS = [('request', 'Request'), ('code', 'Code'), ('access', 'Access'), ('refresh', 'Refresh')]
+    kind = models.CharField(max_length=10, choices=KINDS)
+    token_hash = models.CharField(max_length=64, unique=True)
+    client_id = models.CharField(max_length=64)
+    grant = models.ForeignKey(McpGrant, on_delete=models.CASCADE, null=True, blank=True, related_name='tokens')
+    # What the step needs later: the PKCE challenge, the redirect address, the scopes.
+    data = models.JSONField(default=dict)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'mcp_tokens'
+        indexes = [models.Index(fields=['expires_at'], name='mcp_tokens_expires_idx')]
+
+
+class McpCallLog(models.Model):
+    """One tool call through the MCP server: who, which tool, with what, and the result."""
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    grant = models.ForeignKey(McpGrant, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    tool = models.CharField(max_length=80)
+    arguments = models.JSONField(default=dict)
+    ok = models.BooleanField(default=True)
+    error = models.TextField(blank=True, default='')
+    duration_ms = models.IntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        db_table = 'mcp_call_logs'
+        ordering = ['-id']

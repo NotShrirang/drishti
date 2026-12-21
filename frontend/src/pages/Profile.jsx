@@ -12,6 +12,9 @@ import {
   CheckCircle,
   AlertCircle,
 } from "lucide-react";
+import ClaudeConnections from "../components/ClaudeConnections";
+
+const ADMIN_ROLES = ["super_admin", "ml_engineer", "data_admin"];
 
 export default function Profile() {
   const { user } = useAuthStore();
@@ -246,6 +249,7 @@ export default function Profile() {
               </div>
             </form>
           </div>
+          {ADMIN_ROLES.includes(user.role) && <ClaudeConnections />}
         </div>
       </div>
     </div>

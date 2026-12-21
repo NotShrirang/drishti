@@ -26,6 +26,7 @@ Welcome to the Drishti docs. This index links to everything you need to operate,
 - [Data Model](data-model.md) — Django models, status machines, indexes
 - [Quality Assurance](quality-assurance.md) — detectors, thresholds, suppression
 - [AI admin](ai-admin.md): checks annotated images by itself (frame graph, judge model, modes, guardrails)
+- [MCP server](mcp.md): tools for Claude, sign-in, security and setup
 
 ### Working with Drishti
 
