@@ -24,11 +24,12 @@ impl App {
         let fill = if online { Color32::from_rgb(0x45, 0x32, 0x0c) } else { Color32::from_rgb(0x5c, 0x1a, 0x1a) };
         egui::TopBottomPanel::top("ribbon").frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(10, 6))).show(ctx, |ui| {
             if !online {
+                let kind = b.down_kind();
                 ui.horizontal_wrapped(|ui| {
                     let text = if pending == 0 {
-                        "Server not reachable. You can keep working. Your changes are saved on this PC.".to_string()
+                        format!("{}. You can keep working. Your changes are saved on this PC.", kind.title())
                     } else {
-                        format!("Server not reachable. Your changes are saved on this PC ({pending} waiting)")
+                        format!("{}. Your changes are saved on this PC ({pending} waiting)", kind.title())
                     };
                     ui.label(RichText::new(text).color(Color32::WHITE).strong().size(15.0));
                     let when = match b.next_check_in() {
@@ -40,6 +41,7 @@ impl App {
                         b.retry_now();
                     }
                 });
+                ui.label(RichText::new(kind.hint()).color(Color32::from_gray(0xdd)));
             }
             if conflicts > 0 {
                 let what = if conflicts == 1 { "1 image has".to_string() } else { format!("{conflicts} images have") };

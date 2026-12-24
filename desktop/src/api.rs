@@ -10,10 +10,104 @@ use serde_json::{json, Value};
 
 use crate::models::*;
 
+/// Why a request did not reach the server, in words an annotator understands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetKind {
+    /// The PC has no working network path at all (cable, Wi-Fi or the office line is down).
+    NoInternet,
+    /// The server's name could not be looked up. Usually also no internet.
+    NoDns,
+    /// The connection took too long. A slow or failing line.
+    TimedOut,
+    /// Something answered and said no. The server may be restarting.
+    Refused,
+    /// The connection started and then broke off. The line dropped.
+    Dropped,
+    Other,
+}
+
+impl NetKind {
+    /// Short, for the red ribbon.
+    pub fn title(self) -> &'static str {
+        match self {
+            NetKind::NoInternet => "No internet connection on this PC",
+            NetKind::NoDns => "No internet connection on this PC (the server's name can not be looked up)",
+            NetKind::TimedOut => "The internet connection is too slow or keeps dropping",
+            NetKind::Refused => "The server is not answering. It may be restarting",
+            NetKind::Dropped => "The connection to the server broke off",
+            NetKind::Other => "Server not reachable",
+        }
+    }
+
+    /// What the annotator can do about it.
+    pub fn hint(self) -> &'static str {
+        match self {
+            NetKind::NoInternet | NetKind::NoDns => {
+                "Check the network cable or Wi-Fi. If other PCs in the office have the same problem, the office internet is down."
+            }
+            NetKind::TimedOut | NetKind::Dropped => "The office internet is unstable. It usually comes back by itself.",
+            NetKind::Refused => "Wait a few minutes. If it stays like this, tell your admin.",
+            NetKind::Other => "Check the network. If it stays like this, tell your admin.",
+        }
+    }
+}
+
+/// A request that did not reach the server: the reason, and the raw error for support.
+#[derive(Debug, Clone)]
+pub struct NetFail {
+    pub kind: NetKind,
+    pub detail: String,
+}
+
+impl std::fmt::Display for NetFail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}. {} (Details: {})", self.kind.title(), self.kind.hint(), self.detail)
+    }
+}
+
+/// Sort an io error by its kind and OS error number. The numbers cover Linux and Windows.
+fn io_kind(e: &std::io::Error) -> NetKind {
+    use std::io::ErrorKind as K;
+    match e.raw_os_error() {
+        // ENETUNREACH, EHOSTUNREACH / WSAENETUNREACH, WSAEHOSTUNREACH, WSAENETDOWN.
+        Some(101) | Some(113) | Some(10051) | Some(10065) | Some(10050) => return NetKind::NoInternet,
+        // ETIMEDOUT / WSAETIMEDOUT.
+        Some(110) | Some(10060) => return NetKind::TimedOut,
+        // ECONNREFUSED / WSAECONNREFUSED.
+        Some(111) | Some(10061) => return NetKind::Refused,
+        // ECONNRESET, ECONNABORTED, EPIPE / WSAECONNRESET, WSAECONNABORTED.
+        Some(104) | Some(103) | Some(32) | Some(10054) | Some(10053) => return NetKind::Dropped,
+        _ => {}
+    }
+    match e.kind() {
+        K::TimedOut | K::WouldBlock => NetKind::TimedOut,
+        K::ConnectionRefused => NetKind::Refused,
+        K::ConnectionReset | K::ConnectionAborted | K::BrokenPipe | K::UnexpectedEof => NetKind::Dropped,
+        _ => NetKind::Other,
+    }
+}
+
+/// Sort a ureq transport error. ureq tries every address of the server (IPv4 and IPv6) and
+/// keeps only the last error, so "network unreachable" on IPv6 can hide an IPv4 timeout.
+/// Both mean the same for the annotator: the PC's network is the problem.
+fn net_fail(t: &ureq::Transport) -> NetFail {
+    let detail = t.to_string();
+    let io = std::error::Error::source(t).and_then(|s| s.downcast_ref::<std::io::Error>());
+    let kind = match t.kind() {
+        ureq::ErrorKind::Dns => NetKind::NoDns,
+        _ => io.map(io_kind).unwrap_or(NetKind::Other),
+    };
+    NetFail { kind, detail }
+}
+
+fn io_fail(e: &std::io::Error) -> NetFail {
+    NetFail { kind: io_kind(e), detail: e.to_string() }
+}
+
 #[derive(Debug, Clone)]
 pub enum ApiError {
     /// Server could not be reached (DNS, refused, timeout, TLS). We treat this as "offline".
-    Network(String),
+    Network(NetFail),
     /// Token missing, expired or invalid. User must log in again.
     Unauthorized(String),
     /// Any other HTTP error. The body text is included.
@@ -41,7 +135,7 @@ impl ApiError {
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ApiError::Network(m) => write!(f, "Server not reachable: {m}"),
+            ApiError::Network(n) => write!(f, "{n}"),
             ApiError::Unauthorized(m) => write!(f, "Session expired, please log in again ({m})"),
             ApiError::Http(c, m) => write!(f, "Server error {c}: {m}"),
             ApiError::Parse(m) => write!(f, "Bad response from server: {m}"),
@@ -128,7 +222,7 @@ impl Api {
                     ApiError::Http(code, msg)
                 }
             }
-            ureq::Error::Transport(t) => ApiError::Network(t.to_string()),
+            ureq::Error::Transport(t) => ApiError::Network(net_fail(&t)),
         }
     }
 
@@ -223,7 +317,7 @@ impl Api {
         resp.into_reader()
             .take(200 * 1024 * 1024)
             .read_to_end(&mut buf)
-            .map_err(|e| ApiError::Network(e.to_string()))?;
+            .map_err(|e| ApiError::Network(io_fail(&e)))?;
         Ok(buf)
     }
 
@@ -396,4 +490,35 @@ fn extract_error_message(body: &str) -> String {
         }
     }
     v.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kind_of(url: &str) -> NetKind {
+        let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(2)).build();
+        match agent.get(url).call() {
+            Err(ureq::Error::Transport(t)) => net_fail(&t).kind,
+            other => panic!("expected a transport error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sorts_real_failures() {
+        // Nothing listens on port 1 of this PC.
+        assert_eq!(kind_of("http://127.0.0.1:1/"), NetKind::Refused);
+        // ".invalid" never resolves (RFC 2606).
+        assert_eq!(kind_of("http://drishti-test.invalid/"), NetKind::NoDns);
+    }
+
+    #[test]
+    fn sorts_os_errors() {
+        let e = |n| std::io::Error::from_raw_os_error(n);
+        assert_eq!(io_kind(&e(101)), NetKind::NoInternet); // Linux: network unreachable
+        assert_eq!(io_kind(&e(10051)), NetKind::NoInternet); // Windows: network unreachable
+        assert_eq!(io_kind(&e(110)), NetKind::TimedOut);
+        assert_eq!(io_kind(&e(10060)), NetKind::TimedOut);
+        assert_eq!(io_kind(&e(10054)), NetKind::Dropped);
+    }
 }

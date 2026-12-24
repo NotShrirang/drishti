@@ -35,9 +35,23 @@ start crop jobs and training runs, and control the AI admin.
 2. Rebuild the backend image (it has the `mcp` package) and start the `mcp` service.
 3. Open the Profile page. The "Claude connections" card shows the address to add.
 
+`MCP_PUBLIC_URL` must be HTTPS, except for `http://localhost:<port>`. The MCP SDK refuses to
+start with a plain http address on any other host, because OAuth over plain http is not safe.
+
 Claude's web and mobile apps call the server from Anthropic's servers, so for them the address
-must be reachable from the internet over HTTPS. Claude Code can use an address on your own
-network.
+must be reachable from the internet over HTTPS.
+
+### Without HTTPS: an SSH tunnel for Claude Code
+
+Until the server has an HTTPS address, set `MCP_PUBLIC_URL=http://localhost:8010` and reach it
+through an SSH tunnel from the PC that runs Claude Code:
+
+```bash
+ssh -N -L 8010:localhost:8010 <server>
+claude mcp add --transport http drishti http://localhost:8010/mcp
+```
+
+Keep the tunnel open while you use the tools. Claude's web and mobile apps can not use this.
 
 ### Making it public
 

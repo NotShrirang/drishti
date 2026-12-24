@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::api::{Api, ApiError};
+use crate::api::{Api, ApiError, NetKind};
 use crate::models::*;
 use crate::store::*;
 
@@ -173,6 +173,8 @@ pub struct Shared {
     pub last_contact: AtomicU64,
     /// Requests in a row that did not reach the server.
     fails: AtomicU32,
+    /// Why the last request did not reach the server. Shown in the red ribbon.
+    down_kind: Mutex<NetKind>,
     /// Unix time of the next check for the server while offline. 0 when none is planned.
     next_probe: AtomicU64,
     /// Set by retry_now(): check for the server right away.
@@ -203,7 +205,14 @@ impl Shared {
     fn note<T>(&self, r: &Result<T, ApiError>) {
         match r {
             Ok(_) => self.mark_up(),
-            Err(e) if e.is_down() => self.mark_down(),
+            Err(e) if e.is_down() => {
+                *self.down_kind.lock().unwrap() = match e {
+                    ApiError::Network(n) => n.kind,
+                    // A gateway error: the proxy is there, the server behind it is not.
+                    _ => NetKind::Refused,
+                };
+                self.mark_down()
+            }
             Err(ApiError::Unauthorized(_)) => {
                 self.mark_up();
                 if !self.auth_failed.swap(true, Ordering::Relaxed) {
@@ -255,6 +264,11 @@ impl Shared {
 
     pub fn is_online(&self) -> bool {
         self.online.load(Ordering::Relaxed)
+    }
+
+    /// Why the server can not be reached right now. Only means something while offline.
+    pub fn down_kind(&self) -> NetKind {
+        *self.down_kind.lock().unwrap()
     }
 
     /// Wake the sync thread right away (after a local save).
@@ -372,8 +386,11 @@ pub fn spawn_login(server: String, username: String, password: String, tx: Sende
         let msg = match api.login(&username, &password) {
             Ok(r) => Msg::LoginOk(Session { server: api.base().to_string(), token: r.token, user: r.user }),
             Err(ApiError::Network(e)) => Msg::LoginErr(format!(
-                "Cannot reach the server at {}.\nCheck the server address under Advanced, or your network.\n({e})",
-                api.base()
+                "Cannot reach the server at {}.\n{}.\n{}\nIf the internet works, check the server address under Advanced.\n(Details: {})",
+                api.base(),
+                e.kind.title(),
+                e.kind.hint(),
+                e.detail
             )),
             Err(ApiError::Http(400, m)) => Msg::LoginErr(if m.contains("Invalid") {
                 "Wrong username or password.".into()
@@ -412,6 +429,7 @@ pub fn start(session: &Session, tx: Sender<Msg>, ctx: egui::Context) -> Arc<Shar
         cancel_validate: AtomicBool::new(false),
         last_contact: AtomicU64::new(0),
         fails: AtomicU32::new(0),
+        down_kind: Mutex::new(NetKind::Other),
         next_probe: AtomicU64::new(0),
         probe_now: AtomicBool::new(false),
         focus_batch: AtomicI64::new(0),
@@ -859,7 +877,7 @@ fn load_image(s: &Shared, image_id: i64, batch_id: i64) -> (Option<ImageDetail>,
             Some(Err(e)) => match s.store.load_image_detail(image_id) {
                 Some(d) => Some(d),
                 None if e.is_down() => {
-                    return (None, None, Some(format!("{OFFLINE_MISS}\n\n({e})")));
+                    return (None, None, Some(format!("{OFFLINE_MISS}\n\n{e}")));
                 }
                 None => return (None, None, Some(e.to_string())),
             },
@@ -884,7 +902,7 @@ fn load_image(s: &Shared, image_id: i64, batch_id: i64) -> (Option<ImageDetail>,
                     s.store.save_image_bytes(image_id, &b);
                     b
                 }
-                Err(e) if e.is_down() => return (detail, None, Some(format!("{OFFLINE_MISS}\n\n({e})"))),
+                Err(e) if e.is_down() => return (detail, None, Some(format!("{OFFLINE_MISS}\n\n{e}"))),
                 Err(e) => return (detail, None, Some(format!("Image file not available: {e}"))),
             }
         }
