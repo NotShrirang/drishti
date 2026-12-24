@@ -175,6 +175,16 @@ def register(server):
                                        'small_object')),
         })
 
+    @server.tool(annotations=READ)
+    @logged
+    async def get_image_history(image_id: int) -> str:
+        """Every change to one image, newest first: who, from which app and device, the action,
+        the status / review / class / boxes before and after, and the outcome. Outcomes other
+        than "applied" are changes the server refused: duplicate (a retry), stale (a late copy
+        of an older change), overtaken (made on an old view after someone else changed the
+        image) and ignored (a status move the rules do not allow)."""
+        return dump(await Caller().get(f'/api/images/{image_id}/history/'))
+
     # ------------------------------------------------------------ training: look
 
     @server.tool(annotations=READ)

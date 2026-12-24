@@ -23,6 +23,7 @@ The monitoring stack is separate from the app stack. The app runs fine without i
 | --- | --- |
 | Drishti - Load overview | How much load, from which client and user, response times, how full the workers are, which endpoints use the most time |
 | Drishti - Slow requests and errors | The requests that took 1 second or more (with their slowest SQL), server errors, client errors, bot traffic, and a search over all container logs |
+| Drishti - Image changes and sync | Who changed which image from which app, classes that were cleared, images that went back and forth, and the changes the server refused (retries, late copies, changes made on an old view). Search by image id or user |
 | Drishti - Database | Connections in use, statements running now, lock waits, the most expensive SQL statements, table sizes |
 | Drishti - Server | CPU, memory, disk space and disk activity of the whole machine |
 

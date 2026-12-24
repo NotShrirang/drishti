@@ -243,6 +243,22 @@ class RequestTimingMiddleware:
             'in_flight': in_flight,
             'pid': os.getpid(),
         }
+        # For searching one image or one person in Grafana: {kind="req"} | json | image_id="123".
+        user = getattr(request, 'user', None)
+        if getattr(user, 'pk', None):
+            entry['user_id'] = user.pk
+        match = getattr(request, 'resolver_match', None)
+        if match is not None and entry['route'].startswith('/api/images/<pk>/'):
+            entry['image_id'] = match.kwargs.get('pk')
+        device = request.headers.get('X-Drishti-Device')
+        if device:
+            entry['device'] = device[:64]
+            entry['seq'] = request.headers.get('X-Drishti-Seq', '')[:20]
+        change = getattr(request, 'drishti_change', None)
+        if change:
+            # What core/image_events.py did with the change: applied, unchanged, duplicate,
+            # stale, overtaken or ignored.
+            entry['change'] = change.get('outcome')
         if entry['route'] == '(no route)' or duration_ms >= self.SLOW_MS:
             entry['path'] = request.path[:200]
         if duration_ms >= self.SLOW_MS:

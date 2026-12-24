@@ -311,14 +311,19 @@ class Image(models.Model):
     
     # Track if stats have been recorded for this image (to avoid double-counting)
     stats_recorded = models.BooleanField(default=False)
-    
+
+    # Goes up by one with every change to the status, the review, the class or the boxes
+    # (see core/image_events.py). An app sends the version it saw with a change, so the
+    # server can tell when someone else changed the image in between.
+    version = models.PositiveIntegerField(default=0)
+
     # Soft delete flag
     is_active = models.BooleanField(default=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
     class Meta:
         db_table = 'images'
         ordering = ['filename']
@@ -341,6 +346,17 @@ class Image(models.Model):
     
     def __str__(self):
         return f"{self.filename} ({self.get_status_display()})"
+
+    def save(self, *args, **kwargs):
+        # "version" only changes through core/image_events.py, with an UPDATE that adds one in
+        # the database. A plain save() of an image that was loaded earlier must not write an
+        # old number back, so it writes every field except the version.
+        if not self._state.adding and not args and kwargs.get('update_fields') is None \
+                and not kwargs.get('force_insert'):
+            kwargs['update_fields'] = [
+                f.name for f in self._meta.concrete_fields if not f.primary_key and f.name != 'version'
+            ]
+        super().save(*args, **kwargs)
 
 
 class Annotation(models.Model):
@@ -972,3 +988,45 @@ class McpCallLog(models.Model):
     class Meta:
         db_table = 'mcp_call_logs'
         ordering = ['-id']
+
+
+class ImageEvent(models.Model):
+    """One change to an image, or one change the server refused. Written by core/image_events.py.
+
+    "before" and "after" hold the status, the review state, the class and (for saves) the
+    boxes. A change from an app that sends a device id and a sequence number is applied only
+    once, and never after a newer change from the same device.
+    """
+
+    OUTCOMES = [
+        ('applied', 'Applied'),
+        ('duplicate', 'Sent again, already applied'),
+        ('stale', 'Older than a change already applied'),
+        ('overtaken', 'Someone else changed the image first'),
+        ('ignored', 'Not allowed in this state'),
+    ]
+
+    image = models.ForeignKey(Image, on_delete=models.CASCADE, related_name='events')
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    action = models.CharField(max_length=32)
+    outcome = models.CharField(max_length=16, choices=OUTCOMES, default='applied')
+    # desktop, web, mobile, ai_admin or other.
+    source = models.CharField(max_length=16, blank=True, default='')
+    # Set by apps that send X-Drishti-Device and X-Drishti-Seq.
+    device = models.CharField(max_length=64, blank=True, default='')
+    seq = models.BigIntegerField(null=True, blank=True)
+    base_version = models.IntegerField(null=True, blank=True)
+    version_after = models.IntegerField(default=0)
+    before = models.JSONField(default=dict, blank=True)
+    after = models.JSONField(default=dict, blank=True)
+    note = models.CharField(max_length=300, blank=True, default='')
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        db_table = 'image_events'
+        ordering = ['-id']
+        indexes = [
+            models.Index(fields=['image', '-id'], name='image_events_image_idx'),
+            models.Index(fields=['image', 'device', 'seq'], name='image_events_device_seq_idx'),
+            models.Index(fields=['user', '-id'], name='image_events_user_idx'),
+        ]

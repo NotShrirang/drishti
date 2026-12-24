@@ -19,6 +19,8 @@ from django.utils import timezone
 from core.models import (AIAdminEvent, Annotation, Batch, BoxFix, BoxTrack, FrameNode, Image, Project,
                          ReviewDecision, User)
 
+from core import image_events
+
 from . import config
 from .frames import (Box, Frame, boxes_hash, fingerprint_number, fingerprint_of, fingerprint_text,
                      parse_filename)
@@ -465,6 +467,7 @@ def save_decision(window, frame, verdict, source, reason, checks=None, trace=Non
                 return None  # a person decided it in the meantime
             decision.round = rounds_so_far(image.id)
             decision.previous = _snapshot(image)
+            old_state = image_events.snapshot(image)
             now = timezone.now()
             if verdict == 'verified':
                 image.status = 'verified'
@@ -488,6 +491,9 @@ def save_decision(window, frame, verdict, source, reason, checks=None, trace=Non
                 decision.applied = True
             if decision.applied:
                 image.save()
+                image_events.record(
+                    image, user=user, action='ai_verify' if verdict == 'verified' else 'ai_flag',
+                    before=old_state, after=image_events.snapshot(image), source='ai_admin')
         decision.save()
     if decision.applied and decision.verdict == 'verified':
         _update_batch_stats(window.batch)
@@ -513,12 +519,17 @@ def undo(decisions, user=None):
                 (image.status == 'verified' and image.verified_by_id == ai.id)
                 or (image.verification_status == 'flagged' and image.flagged_by_id == ai.id))
             if mine:
+                old_state = image_events.snapshot(image)
                 for name in PREVIOUS_FIELDS:
                     value = decision.previous.get(name)
                     if name.endswith('_at') and value:
                         value = dt.datetime.fromisoformat(value)
                     setattr(image, name, value if value is not None or not name == 'flag_reason' else '')
                 image.save()
+                new_state = image_events.snapshot(image)
+                if new_state != old_state:
+                    image_events.record(image, user=user or ai, action='ai_undo', before=old_state,
+                                        after=new_state, source='ai_admin')
                 batches.add(decision.batch_id)
                 undone += 1
             else:

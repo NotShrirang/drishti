@@ -202,7 +202,7 @@ class ImageDetailSerializer(serializers.ModelSerializer):
                   'batch', 'batch_name', 'annotations', 'class_labels',
                   'task_type', 'class_label', 'class_id',
                   'annotated_at', 'verified_at', 'flagged_at', 'rectified_at', 'created_at', 'image_url',
-                  'boxes_hash']
+                  'boxes_hash', 'version']
 
     # A fingerprint of the boxes. Send it back as "base_boxes_hash" with a save, so a
     # save does not overwrite boxes that someone else changed since (see core/box_hash.py).

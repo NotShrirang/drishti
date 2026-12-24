@@ -1,0 +1,135 @@
+{
+  "uid": "drishti-image-history",
+  "title": "Drishti - Image changes and sync",
+  "description": "Who changed which image, from which app, and which changes the server refused (retries, late copies, changes made on an old view). Type an image id or a user to narrow it down.",
+  "tags": ["drishti"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "time": {"from": "now-24h", "to": "now"},
+  "links": [
+    {"title": "Other Drishti dashboards", "type": "dashboards", "tags": ["drishti"], "asDropdown": true, "includeVars": false, "keepTime": true}
+  ],
+  "templating": {
+    "list": [
+      {"name": "image", "label": "Image id (regex, .+ for all)", "type": "textbox", "query": ".+", "current": {"text": ".+", "value": ".+"}},
+      {"name": "user", "label": "User (regex)", "type": "textbox", "query": ".*", "current": {"text": ".*", "value": ".*"}}
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "interval": "5m",
+      "title": "Changes the server refused, per hour",
+      "description": "duplicate: the app sent the same change again (a retry after a dropped line). stale: a copy of an older change arrived after a newer one. overtaken: the change was made on an old view, after someone else changed the image. ignored: a status move the rules do not allow, for example a late 'in progress' on a finished image. None of these were applied.",
+      "gridPos": {"x": 0, "y": 0, "w": 16, "h": 8},
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "range",
+          "legendFormat": "{{outcome}}",
+          "expr": "sum by (outcome) (count_over_time({container=\"drishti-backend\", kind=\"image_event\"} | json | outcome != \"applied\" | image_id=~\"$image\" | user=~\"$user\" [1h]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"unit": "short", "min": 0, "custom": {"drawStyle": "bars", "fillOpacity": 70, "lineWidth": 0, "stacking": {"mode": "normal"}}},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "overtaken"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]},
+          {"matcher": {"id": "byName", "options": "stale"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
+          {"matcher": {"id": "byName", "options": "duplicate"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {"matcher": {"id": "byName", "options": "ignored"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]}
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 2,
+      "type": "bargauge",
+      "title": "Refused changes by person",
+      "description": "Many 'duplicate' or 'stale' for one person usually means their network drops often.",
+      "gridPos": {"x": 16, "y": 0, "w": 8, "h": 8},
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "instant",
+          "legendFormat": "{{user}} ({{outcome}})",
+          "expr": "topk(12, sum by (user, outcome) (count_over_time({container=\"drishti-backend\", kind=\"image_event\"} | json | outcome != \"applied\" | image_id=~\"$image\" | user=~\"$user\" [$__range])))"
+        }
+      ],
+      "options": {"orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": {"values": true, "calcs": [], "fields": "/^Value/"}}
+    },
+    {
+      "id": 3,
+      "type": "logs",
+      "title": "Changes to images, newest first",
+      "description": "One line per change. Type an image id at the top to see the full story of one image. Click a line to see all its fields (device, sequence number, versions).",
+      "gridPos": {"x": 0, "y": 8, "w": 24, "h": 12},
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "range",
+          "maxLines": 500,
+          "expr": "{container=\"drishti-backend\", kind=\"image_event\"} | json | image_id=~\"$image\" | user=~\"$user\" | line_format \"image {{.image_id}}   {{.outcome}}   {{.action}} by {{.user}} ({{.source}})   status {{.before_status}} -> {{.after_status}}   review {{.before_review}} -> {{.after_review}}   class {{.before_class}} -> {{.after_class}}   v{{.version}}   {{.note}}\""
+        }
+      ],
+      "options": {"showTime": true, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true, "dedupStrategy": "none"}
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "Classes cleared",
+      "description": "A class was removed from an image, so it went back to 'in progress'. Shows who did it and from which app.",
+      "gridPos": {"x": 0, "y": 20, "w": 12, "h": 9},
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "range",
+          "maxLines": 300,
+          "expr": "{container=\"drishti-backend\", kind=\"image_event\"} | json | note = \"class cleared\" | outcome = \"applied\" | image_id=~\"$image\" | user=~\"$user\" | line_format \"image {{.image_id}}   by {{.user}} ({{.source}}, device {{.device}})   class {{.before_class}} -> none   status {{.before_status}} -> {{.after_status}}\""
+        }
+      ],
+      "options": {"showTime": true, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true, "dedupStrategy": "none"}
+    },
+    {
+      "id": 5,
+      "type": "bargauge",
+      "title": "Images changed most often",
+      "description": "Applied changes per image, without the 'in progress' status on opening. An image near the top went back and forth. Type its id at the top to see why.",
+      "gridPos": {"x": 12, "y": 20, "w": 12, "h": 9},
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "instant",
+          "legendFormat": "image {{image_id}}",
+          "expr": "topk(15, sum by (image_id) (count_over_time({container=\"drishti-backend\", kind=\"image_event\"} | json | outcome = \"applied\" | action != \"status\" | image_id=~\"$image\" | user=~\"$user\" [$__range])))"
+        }
+      ],
+      "options": {"orientation": "horizontal", "displayMode": "basic", "valueMode": "color", "showUnfilled": true, "reduceOptions": {"values": true, "calcs": [], "fields": "/^Value/"}}
+    },
+    {
+      "id": 6,
+      "type": "logs",
+      "title": "Requests for the image",
+      "description": "Every API request that named an image, with what happened to its change (change=applied, unchanged, duplicate, stale, overtaken or ignored). seq is the app's sequence number for the change.",
+      "gridPos": {"x": 0, "y": 29, "w": 24, "h": 10},
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "range",
+          "maxLines": 500,
+          "expr": "{container=\"drishti-backend\", kind=\"req\"} | json | image_id=~\"$image\" | user=~\"$user\" | route !~ \".*/serve/\" | line_format \"image {{.image_id}}   {{.status}} {{.method}} {{.route}}   user={{.user}}  {{.client}}  {{.ms}} ms   change={{.change}}  seq={{.seq}}  ip={{.ip}}\""
+        }
+      ],
+      "options": {"showTime": true, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true, "dedupStrategy": "none"}
+    }
+  ]
+}

@@ -20,7 +20,7 @@ start crop jobs and training runs, and control the AI admin.
 
 | Look | Change |
 |---|---|
-| `list_projects`, `list_batches`, `get_batch` | `create_training_job`, `update_training_job`, `clone_training_job` |
+| `list_projects`, `list_batches`, `get_batch`, `get_image_history` | `create_training_job`, `update_training_job`, `clone_training_job` |
 | `training_options`, `list_training_jobs`, `get_training_job` | `start_training_run`, `stop_training_run`, `retry_training_run` |
 | `list_training_runs`, `get_training_run`, `get_training_log` | `validate_training_run`, `register_run_model` |
 | `training_status`, `preview_training_data` | `create_crop_job` |

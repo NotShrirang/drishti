@@ -38,6 +38,7 @@ from .utils import (
     run_yolo_inference_batch, get_video_info, count_frames_to_extract
 )
 from .storage import r2_storage, R2Source, R2SourceError
+from .image_events import Change
 from .project_views import project_from_request, client_supports_classification
 from .classification import (
     NO_CLASS_FOLDER, class_distribution as classification_distribution, labels_from_folders,
@@ -3216,6 +3217,12 @@ class ImageViewSet(viewsets.ModelViewSet):
             
             data = serializer.validated_data
 
+            # A retry or a late copy of a save from the same app is not applied again.
+            change = Change(request, image, 'save', boxes=True)
+            refused = change.refused()
+            if refused:
+                return refused
+
             # Save check. A client that sends the fingerprint of the boxes it started from
             # gets a 409 when someone else (a person or the AI admin) changed them since.
             # The answer carries the server's image, so the client can show both versions.
@@ -3286,7 +3293,8 @@ class ImageViewSet(viewsets.ModelViewSet):
                 image.stats_recorded = True
             
             image.save(update_fields=['status', 'annotated_by', 'annotated_at', 'stats_recorded', 'updated_at'])
-            
+            change.done()
+
             # Update user stats atomically - only on first annotation
             if is_first_annotation:
                 User.objects.filter(pk=request.user.pk).update(
@@ -3396,41 +3404,70 @@ class ImageViewSet(viewsets.ModelViewSet):
     
     @action(detail=True, methods=['post'])
     def update_status(self, request, pk=None):
-        """Update image status"""
-        image = self.get_object()
+        """Update image status.
+
+        The apps send "being_annotated" every time an image is opened. On a bad network such a
+        message can arrive late, after the image was finished. So a status only moves forward
+        here:
+
+        - "being_annotated": only from "inferred" (not started).
+        - "inferred": only from "being_annotated" (an image given back untouched).
+        - "annotated": only from "inferred" or "being_annotated".
+        - "verified": reviewers only.
+
+        Anything else is a no-op that answers with the image as it is. Going back is only done
+        by explicit actions: clear class, flag, unskip.
+        """
+        self.get_object()  # Checks that this user may see the image.
         new_status = request.data.get('status')
-        
+
         valid_statuses = ['inferred', 'being_annotated', 'annotated', 'verified']
         if new_status not in valid_statuses:
             return Response(
                 {'error': f'Invalid status. Must be one of: {valid_statuses}'},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        if new_status == 'verified' and getattr(request.user, 'role', None) not in ['data_admin', 'ml_engineer', 'super_admin']:
+            return Response(
+                {'error': 'Only data admins and ML engineers can verify images'},
+                status=status.HTTP_403_FORBIDDEN
+            )
 
-        # A skipped image stays skipped until a reviewer uses "Unskip" or "Verify".
-        # The apps send "being_annotated" when an image is only opened.
-        if image.status == 'skipped':
-            return Response(ImageDetailSerializer(image).data)
+        allowed_from = {
+            'being_annotated': ['inferred'],
+            'inferred': ['being_annotated'],
+            'annotated': ['inferred', 'being_annotated'],
+            'verified': ['inferred', 'being_annotated', 'annotated'],
+        }
+        with transaction.atomic():
+            image = Image.objects.select_for_update(of=('self',)).select_related('batch').get(pk=pk)
+            change = Change(request, image, 'status')
+            refused = change.refused()
+            if refused:
+                return refused
+            if image.status == new_status:
+                return Response(ImageDetailSerializer(image).data)
+            if image.status not in allowed_from[new_status]:
+                return change.ignored(f'{image.status} can not become {new_status} here')
 
-        image.status = new_status
+            image.status = new_status
+            if new_status == 'verified':
+                image.verification_status = 'verified'
+                image.verified_by = request.user
+                image.verified_at = timezone.now()
+            image.save()
+            change.done()
 
-        if new_status == 'verified':
-            image.verified_by = request.user
-            image.verified_at = timezone.now()
-        
-        image.save()
-        
-        # Update batch stats
-        self._update_batch_stats(image.batch)
-        
+        if new_status in ('annotated', 'verified'):
+            self._update_batch_stats(image.batch)
         return Response(ImageDetailSerializer(image).data)
     
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def verify(self, request, pk=None):
         """Verify image annotations (for data admins and ML engineers)"""
-        image = self.get_object()
-        
+        self.get_object()  # Checks that this user may see the image.
+
         # Check permissions - only data admins and ML engineers can verify
         user_role = getattr(request.user, 'role', None)
         if user_role not in ['data_admin', 'ml_engineer', 'super_admin']:
@@ -3438,7 +3475,13 @@ class ImageViewSet(viewsets.ModelViewSet):
                 {'error': 'Only data admins and ML engineers can verify annotations'},
                 status=status.HTTP_403_FORBIDDEN
             )
-        
+
+        image = Image.objects.select_for_update(of=('self',)).select_related('batch').get(pk=pk)
+        change = Change(request, image, 'verify', check_base=True)
+        refused = change.refused()
+        if refused:
+            return refused
+
         # Update verification status
         image.verification_status = 'verified'
         image.status = 'verified'
@@ -3449,9 +3492,10 @@ class ImageViewSet(viewsets.ModelViewSet):
         image.flagged_by = None
         image.flagged_at = None
         image.flag_reason = ''
-        
+
         image.save()
-        
+        change.done()
+
         # Update batch stats
         self._update_batch_stats(image.batch)
         
@@ -3465,12 +3509,17 @@ class ImageViewSet(viewsets.ModelViewSet):
         The image gets the status "skipped". It leaves the annotation and verification
         work lists and counts as done. Its boxes, if any, are kept.
         """
-        image = self.get_object()
+        self.get_object()  # Checks that this user may see the image.
         if getattr(request.user, 'role', None) not in ['data_admin', 'ml_engineer', 'super_admin']:
             return Response(
                 {'error': 'Only data admins and ML engineers can skip images'},
                 status=status.HTTP_403_FORBIDDEN
             )
+        image = Image.objects.select_for_update(of=('self',)).select_related('batch').get(pk=pk)
+        change = Change(request, image, 'skip', check_base=True)
+        refused = change.refused()
+        if refused:
+            return refused
 
         image.status = 'skipped'
         # Not verified, and no open flag: there is nothing left for the annotator to fix.
@@ -3481,6 +3530,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         image.flagged_at = None
         image.flag_reason = ''
         image.save()
+        change.done()
         self._update_batch_stats(image.batch)
         return Response(ImageDetailSerializer(image).data)
 
@@ -3488,18 +3538,24 @@ class ImageViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def unskip(self, request, pk=None):
         """Undo a skip (reviewers only). The image goes back into the work lists."""
-        image = self.get_object()
+        self.get_object()  # Checks that this user may see the image.
         if getattr(request.user, 'role', None) not in ['data_admin', 'ml_engineer', 'super_admin']:
             return Response(
                 {'error': 'Only data admins and ML engineers can unskip images'},
                 status=status.HTTP_403_FORBIDDEN
             )
+        image = Image.objects.select_for_update(of=('self',)).select_related('batch').get(pk=pk)
+        change = Change(request, image, 'unskip', check_base=True)
+        refused = change.refused()
+        if refused:
+            return refused
 
         if image.status == 'skipped':
             # Back to what it was before the skip: annotated if a person had saved it as
             # annotated, else not started. (Boxes alone do not tell: a model can add them.)
             image.status = 'annotated' if image.annotated_by_id else 'inferred'
             image.save()
+            change.done()
             self._update_batch_stats(image.batch)
         return Response(ImageDetailSerializer(image).data)
 
@@ -3541,7 +3597,12 @@ class ImageViewSet(viewsets.ModelViewSet):
                 seconds = float(request.data.get('time_spent_seconds', 0) or 0)
             except (TypeError, ValueError):
                 seconds = 0.0
+            change = Change(request, image, 'classify', check_base=True)
+            refused = change.refused()
+            if refused:
+                return refused
             set_image_class(image, label, request.user, seconds)
+            change.done(note='' if label else 'class cleared')
 
         image = Image.objects.select_related(
             'batch__project', 'assigned_to', 'annotated_by', 'verified_by', 'flagged_by',
@@ -3588,15 +3649,17 @@ class ImageViewSet(viewsets.ModelViewSet):
             if error:
                 return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
             for image in images:
+                change = Change(request, image, 'bulk_classify')
                 set_image_class(image, label, request.user)
+                change.done(note='' if label else 'class cleared')
         return Response({'updated': len(images), 'class_label': label.id if label else None})
 
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def flag(self, request, pk=None):
         """Flag image annotations as wrong (for data admins and ML engineers)"""
-        image = self.get_object()
-        
+        self.get_object()  # Checks that this user may see the image.
+
         # Check permissions - only data admins and ML engineers can flag
         user_role = getattr(request.user, 'role', None)
         if user_role not in ['data_admin', 'ml_engineer', 'super_admin']:
@@ -3604,8 +3667,13 @@ class ImageViewSet(viewsets.ModelViewSet):
                 {'error': 'Only data admins and ML engineers can flag annotations'},
                 status=status.HTTP_403_FORBIDDEN
             )
-        
-        flag_reason = request.data.get('reason', '')
+        image = Image.objects.select_for_update(of=('self',)).select_related('batch').get(pk=pk)
+        change = Change(request, image, 'flag', check_base=True)
+        refused = change.refused()
+        if refused:
+            return refused
+
+        flag_reason = request.data.get('reason', '') or ''
         
         # Update verification status
         image.verification_status = 'flagged'
@@ -3616,17 +3684,23 @@ class ImageViewSet(viewsets.ModelViewSet):
         # Clear rectified status if it was previously rectified
         image.rectified_by = None
         image.rectified_at = None
-        
+
         image.save()
-        
+        change.done(note=flag_reason[:200])
+
         return Response(ImageDetailSerializer(image).data)
     
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def rectify(self, request, pk=None):
         """Mark flagged image as rectified (for data annotators)"""
-        image = self.get_object()
-        
+        self.get_object()  # Checks that this user may see the image.
+        image = Image.objects.select_for_update(of=('self',)).select_related('batch').get(pk=pk)
+        change = Change(request, image, 'rectify', check_base=True)
+        refused = change.refused()
+        if refused:
+            return refused
+
         # Check if image is flagged
         if image.verification_status != 'flagged':
             return Response(
@@ -3648,11 +3722,52 @@ class ImageViewSet(viewsets.ModelViewSet):
         image.verification_status = 'rectified'
         image.rectified_by = request.user
         image.rectified_at = timezone.now()
-        
+
         image.save()
-        
+        change.done()
+
         return Response(ImageDetailSerializer(image).data)
-    
+
+    @action(detail=True, methods=['get'])
+    def history(self, request, pk=None):
+        """Every change to this image, newest first (reviewers only). See core/image_events.py.
+
+        Also lists the changes the server refused: retries (duplicate), late copies (stale),
+        changes made on an old view (overtaken) and moves the status rules do not allow.
+        """
+        if getattr(request.user, 'role', None) not in ['data_admin', 'ml_engineer', 'super_admin']:
+            return Response({'error': 'Only data admins and ML engineers can see the history'},
+                            status=status.HTTP_403_FORBIDDEN)
+        image = self.get_object()
+        names = dict(ClassLabel.objects.filter(batch_id=image.batch_id).values_list('id', 'name'))
+
+        def readable(state):
+            state = dict(state or {})
+            if 'class' in state:
+                state['class_name'] = names.get(state['class']) if state['class'] else None
+            return state
+
+        events = image.events.select_related('user').order_by('-id')[:300]
+        return Response({
+            'image': image.id,
+            'version': image.version,
+            'events': [{
+                'id': e.id,
+                'at': e.created_at,
+                'user': e.user.username if e.user else None,
+                'action': e.action,
+                'outcome': e.outcome,
+                'source': e.source,
+                'device': e.device,
+                'seq': e.seq,
+                'base_version': e.base_version,
+                'version': e.version_after,
+                'before': readable(e.before),
+                'after': readable(e.after),
+                'note': e.note,
+            } for e in events],
+        })
+
     def _update_batch_stats(self, batch):
         """Update batch statistics - only count active images (single query)"""
         active_images = batch.images.filter(is_active=True)

@@ -16,6 +16,8 @@ from django.utils import timezone
 from core.models import (AITicket, Annotation, BoxFix, ClassLabel, Image, Notification,
                          ReviewDecision, User)
 
+from core import image_events
+
 from . import store
 from .frames import boxes_hash
 
@@ -168,6 +170,14 @@ def _remap(checks, old_id, new_id):
         checks['ignored'] = [new_id if i == old_id else i for i in checks['ignored']]
 
 
+def _event(image, user, action, before, note=''):
+    """Write the change to the image's history and raise its version (core/image_events.py)."""
+    after = image_events.snapshot(image, boxes='boxes' in before)
+    if after != before:
+        image_events.record(image, user=user, action=action, before=before, after=after,
+                            source='ai_admin', note=note)
+
+
 def _locked(decision):
     """The image of a decision, locked, after a check that its boxes are still the same."""
     image = Image.objects.select_for_update().filter(pk=decision.image_id, is_active=True).first()
@@ -185,6 +195,7 @@ def apply_fix(decision, box_id, user):
     """Accept the fix of the AI admin for one box. Returns the BoxFix."""
     with transaction.atomic():
         image = _locked(decision)
+        old = image_events.snapshot(image, boxes=True)
         states, _ = box_states(decision)
         state = next((s for s in states if s['id'] == box_id), None)
         if state is None:
@@ -211,6 +222,7 @@ def apply_fix(decision, box_id, user):
         decision.boxes_hash = current_hash(image.id)
         decision.save(update_fields=['boxes_hash'])
         refresh_ai_status(image)
+        _event(image, user, 'ai_fix', old, note=fix_text(fix)[:200])
     if fix.annotator_id and fix.annotator_id != store.ai_user().id:
         notify(fix.annotator, 'ai_fix',
                f'AI Admin {fix_text(fix)} on {image.filename}. {fix.note}'.strip(), image)
@@ -242,6 +254,7 @@ def revert_fix(fix, user, strict=True):
                 raise ReviewError('A person changed the boxes of this image after the fix. '
                                   'It is left as it is.')
             return False
+        old = image_events.snapshot(image, boxes=True)
         before = fix.before
         if fix.kind == 'class':
             Annotation.objects.filter(pk=fix.annotation_id).update(class_label_id=before['class_label_id'])
@@ -261,6 +274,7 @@ def revert_fix(fix, user, strict=True):
         decision.boxes_hash = current_hash(image.id)
         decision.save(update_fields=['boxes_hash', 'checks'])
         refresh_ai_status(image)
+        _event(image, user, 'ai_fix_revert', old)
     return True
 
 
@@ -289,6 +303,7 @@ def apply_verdict(decision, action, user, reason=''):
             raise ReviewError('The image is gone.')
         if image.status != 'annotated' or image.verification_status not in ('pending', 'rectified'):
             raise ReviewError('This image is already reviewed. Revert that first if it was the AI admin.')
+        old = image_events.snapshot(image)
         decision.previous = store._snapshot(image)
         now = timezone.now()
         if action == 'verify':
@@ -309,6 +324,7 @@ def apply_verdict(decision, action, user, reason=''):
         else:
             raise ReviewError('Choose "verify" or "flag".')
         image.save()
+        _event(image, user, 'ai_verify' if action == 'verify' else 'ai_flag', old)
         decision.applied = True
         decision.applied_by = user
         decision.reverted_at = None
