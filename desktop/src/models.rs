@@ -493,6 +493,11 @@ pub struct ImageDetail {
     /// None on an old server: then saves are not checked.
     #[serde(default)]
     pub boxes_hash: Option<String>,
+    /// Goes up with every change on the server. Sent back with a change, so the server can
+    /// refuse it when someone else changed the image after this PC loaded it. 0 on an old
+    /// server.
+    #[serde(default)]
+    pub version: i64,
     /// Set when the AI admin verified or flagged this image.
     #[serde(default)]
     pub ai_review: Option<AiReview>,

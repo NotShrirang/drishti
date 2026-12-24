@@ -89,6 +89,9 @@ pub enum Msg {
     Dropped(i64),
     Synced { image_id: i64, detail: Option<ImageDetail> },
     SyncRejected { image_id: i64, error: String },
+    /// Someone else changed the image before this PC's change arrived. The change was not
+    /// applied. `message` says who and what.
+    Overtaken { image_id: i64, message: String },
     Unauthorized,
     /// The server's answer about planned downtime. None means nothing is planned (any more).
     Downtime(Option<DowntimeInfo>),
@@ -1443,7 +1446,11 @@ fn sync_loop(s: Arc<Shared>) {
 
         let wait = match item {
             Some(item) => {
-                let api = s.api();
+                // The same number for every retry of this change, so the server applies it once.
+                let Some((device, seq)) = s.outbox.lock().unwrap().seq_for(item.image_id, item.rev) else {
+                    continue; // The item changed or left the queue meanwhile. Take the next one.
+                };
+                let api = s.api().for_change(device, seq, item.base_version);
                 let r = match &item.kind {
                     OutboxKind::Save { boxes, status, time_spent, base_hash } => {
                         api.save_annotations(item.image_id, boxes, status, *time_spent, base_hash.as_deref()).map(Some)
@@ -1503,6 +1510,25 @@ fn sync_loop(s: Arc<Shared>) {
                             s.store.save_image_detail(&server);
                             s.send(Msg::Conflict { image_id: item.image_id });
                         }
+                        Duration::ZERO
+                    }
+                    Err(ApiError::Overtaken(message, server)) => {
+                        // Someone else changed the image after the user saw it. The server kept
+                        // their change. Drop this change and the others made on the same old view,
+                        // and show the image as it is now.
+                        let mut server = *server;
+                        keep_ai(&s, &mut server);
+                        let pending = {
+                            let mut ob = s.outbox.lock().unwrap();
+                            ob.complete(item.image_id, item.rev);
+                            ob.drop_overtaken(item.image_id);
+                            ob.has_pending(item.image_id)
+                        };
+                        if !pending {
+                            s.store.save_image_detail(&server);
+                        }
+                        s.send(Msg::Synced { image_id: item.image_id, detail: Some(server) });
+                        s.send(Msg::Overtaken { image_id: item.image_id, message });
                         Duration::ZERO
                     }
                     // First miss: try once more after a second. A second miss in a row puts

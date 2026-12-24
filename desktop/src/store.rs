@@ -460,6 +460,36 @@ pub struct OutboxItem {
     /// Bumped every time the item is merged with a newer change. The sync thread only
     /// removes an item if the rev did not change while it was being sent.
     pub rev: u64,
+    /// The number the server knows this change by (X-Drishti-Seq). Given when the item is
+    /// first sent, kept for retries, and cleared when the item changes. The server applies a
+    /// number from this PC only once, and never after a higher one for the same image.
+    #[serde(default)]
+    pub seq: Option<u64>,
+    /// The image version the user saw when making the change (X-Drishti-Base-Version). If
+    /// someone else changed the image after that, the server refuses the change.
+    #[serde(default)]
+    pub base_version: Option<i64>,
+}
+
+/// This PC's id for the server, and the next sequence number. Kept in sync_device.json.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SyncDevice {
+    device: String,
+    next_seq: u64,
+}
+
+/// A random id for this PC, without an extra crate: the standard library seeds every
+/// RandomState with fresh random keys.
+fn new_device_id() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let part = || {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        h.write_u32(std::process::id());
+        h.finish()
+    };
+    format!("{:016x}{:016x}", part(), part())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -497,6 +527,8 @@ pub struct Outbox {
     failed_path: PathBuf,
     conflicts_path: PathBuf,
     next_rev: u64,
+    device: SyncDevice,
+    device_path: PathBuf,
 }
 
 pub type SharedOutbox = Arc<Mutex<Outbox>>;
@@ -510,7 +542,58 @@ impl Outbox {
         let failed: Vec<FailedItem> = read_json(&failed_path).unwrap_or_default();
         let conflicts: Vec<ConflictItem> = read_json(&conflicts_path).unwrap_or_default();
         let next_rev = items.iter().chain(conflicts.iter().map(|c| &c.mine)).map(|i| i.rev).max().unwrap_or(0) + 1;
-        Arc::new(Mutex::new(Self { items, failed, conflicts, path, failed_path, conflicts_path, next_rev }))
+        let device_path = store.root.join("sync_device.json");
+        let mut device: SyncDevice = read_json(&device_path)
+            .filter(|d: &SyncDevice| !d.device.is_empty())
+            .unwrap_or_else(|| SyncDevice { device: new_device_id(), next_seq: 1 });
+        // Never hand out a number again that a queued item already has.
+        let highest = items.iter().filter_map(|i| i.seq).max().unwrap_or(0);
+        device.next_seq = device.next_seq.max(highest + 1);
+        write_json(&device_path, &device);
+        Arc::new(Mutex::new(Self { items, failed, conflicts, path, failed_path, conflicts_path, next_rev, device, device_path }))
+    }
+
+    /// The device id and sequence number to send the item with. A new number the first time,
+    /// the same number for a retry. None if the item changed or left the queue meanwhile.
+    pub fn seq_for(&mut self, image_id: i64, rev: u64) -> Option<(String, u64)> {
+        let pos = self.items.iter().position(|i| i.image_id == image_id && i.rev == rev)?;
+        if let Some(seq) = self.items[pos].seq {
+            return Some((self.device.device.clone(), seq));
+        }
+        let seq = self.device.next_seq;
+        self.device.next_seq += 1;
+        // The counter is on disk before the number is used, so it never repeats.
+        write_json(&self.device_path, &self.device);
+        self.items[pos].seq = Some(seq);
+        self.persist();
+        Some((self.device.device.clone(), seq))
+    }
+
+    /// After the server refused a change as overtaken: drop the other waiting changes of the
+    /// image that were made on the same old view (class, review, rectify). Saves stay: the
+    /// server checks their boxes on its own and shows a merge if needed.
+    pub fn drop_overtaken(&mut self, image_id: i64) {
+        let before = self.items.len();
+        self.items.retain(|i| !(i.image_id == image_id && i.base_version.is_some()));
+        if self.items.len() != before {
+            self.persist();
+        }
+    }
+
+    /// Remember the image version the user saw, for the changes the server checks against it
+    /// (class, review, rectify). A change that already has one keeps it: merged changes build
+    /// on what the user saw first.
+    pub fn note_base(&mut self, image_id: i64, version: i64) {
+        let mut changed = false;
+        for i in self.items.iter_mut().filter(|i| i.image_id == image_id && i.base_version.is_none()) {
+            if matches!(i.kind, OutboxKind::Classify { .. } | OutboxKind::Rectify) || i.kind.is_review() {
+                i.base_version = Some(version);
+                changed = true;
+            }
+        }
+        if changed {
+            self.persist();
+        }
     }
 
     fn persist(&self) {
@@ -549,6 +632,8 @@ impl Outbox {
             };
             existing.kind = OutboxKind::Save { boxes, status, time_spent: prev_time + time_spent, base_hash: prev_hash };
             existing.rev = rev;
+            // A different change now: it gets a new number when it is sent.
+            existing.seq = None;
         } else {
             self.items.push(OutboxItem {
                 image_id,
@@ -556,6 +641,8 @@ impl Outbox {
                 kind: OutboxKind::Save { boxes, status, time_spent, base_hash },
                 created_at: now_secs(),
                 rev,
+                seq: None,
+                base_version: None,
             });
         }
         self.persist();
@@ -630,7 +717,7 @@ impl Outbox {
             return;
         }
         let rev = self.bump();
-        self.items.push(OutboxItem { image_id, batch_id, kind, created_at: now_secs(), rev });
+        self.items.push(OutboxItem { image_id, batch_id, kind, created_at: now_secs(), rev, seq: None, base_version: None });
         self.persist();
     }
 
@@ -662,6 +749,8 @@ impl Outbox {
             };
             existing.kind = OutboxKind::Classify { class_id, time_spent: prev_time + time_spent };
             existing.rev = rev;
+            // A different change now: it gets a new number when it is sent.
+            existing.seq = None;
         } else {
             self.items.push(OutboxItem {
                 image_id,
@@ -669,6 +758,8 @@ impl Outbox {
                 kind: OutboxKind::Classify { class_id, time_spent },
                 created_at: now_secs(),
                 rev,
+                seq: None,
+                base_version: None,
             });
         }
         self.persist();
@@ -700,6 +791,8 @@ impl Outbox {
             kind: OutboxKind::SetStatus { status: status.into() },
             created_at: now_secs(),
             rev,
+            seq: None,
+            base_version: None,
         });
         self.persist();
     }
@@ -709,7 +802,15 @@ impl Outbox {
             return;
         }
         let rev = self.bump();
-        self.items.push(OutboxItem { image_id, batch_id, kind: OutboxKind::Rectify, created_at: now_secs(), rev });
+        self.items.push(OutboxItem {
+            image_id,
+            batch_id,
+            kind: OutboxKind::Rectify,
+            created_at: now_secs(),
+            rev,
+            seq: None,
+            base_version: None,
+        });
         self.persist();
     }
 
@@ -720,7 +821,7 @@ impl Outbox {
         debug_assert!(kind.is_review());
         self.items.retain(|i| !(i.image_id == image_id && i.kind.is_review()));
         let rev = self.bump();
-        self.items.push(OutboxItem { image_id, batch_id, kind, created_at: now_secs(), rev });
+        self.items.push(OutboxItem { image_id, batch_id, kind, created_at: now_secs(), rev, seq: None, base_version: None });
         self.persist();
     }
 
@@ -802,7 +903,74 @@ mod tests {
             failed_path: dir.join("failed.json"),
             conflicts_path: dir.join("conflicts.json"),
             next_rev: 1,
+            device: SyncDevice { device: "test-device".into(), next_seq: 1 },
+            device_path: dir.join("sync_device.json"),
         }
+    }
+
+    fn seq_of(ob: &mut Outbox, image: i64) -> u64 {
+        let item = ob.items.iter().find(|i| i.image_id == image).cloned().unwrap();
+        ob.seq_for(item.image_id, item.rev).unwrap().1
+    }
+
+    #[test]
+    fn a_retry_keeps_its_number_and_a_change_gets_a_new_one() {
+        let mut ob = outbox("seq-retry");
+        ob.push_classify(5, 1, Some(0), 1.0);
+        let first = seq_of(&mut ob, 5);
+        assert_eq!(seq_of(&mut ob, 5), first, "a retry sends the same number");
+        ob.push_classify(5, 1, Some(1), 1.0);
+        let second = seq_of(&mut ob, 5);
+        assert!(second > first, "a changed item is a new change with a higher number");
+    }
+
+    #[test]
+    fn numbers_follow_the_order_of_sending_not_of_queueing() {
+        // The class choice is queued first, changed after the verify was queued, and keeps
+        // its place. It is sent first, so it must get the lower number, or the server would
+        // drop the verify as older.
+        let mut ob = outbox("seq-order");
+        ob.push_classify(5, 1, Some(0), 1.0);
+        ob.push_review(5, 1, OutboxKind::Verify);
+        ob.push_classify(5, 1, Some(1), 1.0);
+        let front = ob.front().unwrap();
+        assert!(matches!(front.kind, OutboxKind::Classify { .. }));
+        let (_, a) = ob.seq_for(front.image_id, front.rev).unwrap();
+        ob.complete(front.image_id, front.rev);
+        let next = ob.front().unwrap();
+        assert!(matches!(next.kind, OutboxKind::Verify));
+        let (_, b) = ob.seq_for(next.image_id, next.rev).unwrap();
+        assert!(b > a);
+    }
+
+    #[test]
+    fn the_counter_survives_a_restart() {
+        let mut ob = outbox("seq-restart");
+        ob.push_status(9, 1, "being_annotated");
+        let used = seq_of(&mut ob, 9);
+        let saved: SyncDevice = read_json(&ob.device_path).unwrap();
+        assert_eq!(saved.device, "test-device");
+        assert!(saved.next_seq > used, "the next number is on disk before this one is used");
+    }
+
+    #[test]
+    fn the_base_version_is_the_first_one_seen_and_overtaken_changes_go() {
+        let mut ob = outbox("base");
+        ob.push_classify(5, 1, Some(0), 1.0);
+        ob.note_base(5, 3);
+        ob.push_classify(5, 1, Some(1), 1.0);
+        ob.note_base(5, 4);
+        ob.push_review(5, 1, OutboxKind::Verify);
+        ob.note_base(5, 4);
+        ob.push_save(6, 1, bx(0.5), "annotated".into(), 1.0, None);
+        ob.note_base(6, 2);
+        let class = ob.items.iter().find(|i| matches!(i.kind, OutboxKind::Classify { .. })).unwrap();
+        assert_eq!(class.base_version, Some(3), "a merged class choice keeps what the user saw first");
+        let save = ob.items.iter().find(|i| i.image_id == 6).unwrap();
+        assert_eq!(save.base_version, None, "saves are checked by their boxes, not by the version");
+        ob.drop_overtaken(5);
+        assert!(ob.items.iter().all(|i| i.image_id != 5));
+        assert_eq!(ob.items.len(), 1);
     }
 
     fn bx(x: f32) -> Vec<SaveBox> {

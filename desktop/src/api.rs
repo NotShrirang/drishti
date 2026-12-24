@@ -117,6 +117,10 @@ pub enum ApiError {
     /// 409 on a save: someone else changed the boxes after this PC loaded them. Holds the
     /// server's image as it is now.
     Conflict(Box<ImageDetail>),
+    /// 409 on a class, review or rectify: someone else changed the image after this PC loaded
+    /// it, so the change was not applied. The server's text says who and what, and the
+    /// image is how it is now.
+    Overtaken(String, Box<ImageDetail>),
 }
 
 impl ApiError {
@@ -140,6 +144,7 @@ impl std::fmt::Display for ApiError {
             ApiError::Http(c, m) => write!(f, "Server error {c}: {m}"),
             ApiError::Parse(m) => write!(f, "Bad response from server: {m}"),
             ApiError::Conflict(_) => write!(f, "Someone else changed the boxes of this image"),
+            ApiError::Overtaken(m, _) => write!(f, "{m}"),
         }
     }
 }
@@ -152,6 +157,17 @@ pub struct Api {
     /// Base URL ending in "/api", without trailing slash.
     base: String,
     token: Option<String>,
+    /// Set by for_change(): sent with every request of this Api.
+    change: Option<ChangeHeaders>,
+}
+
+/// The headers that make a change safe to send again on a bad network (see the backend's
+/// core/image_events.py).
+#[derive(Clone)]
+struct ChangeHeaders {
+    device: String,
+    seq: u64,
+    base_version: Option<i64>,
 }
 
 /// Normalise what the user typed in the server field.
@@ -171,6 +187,14 @@ pub fn normalize_base_url(input: &str) -> String {
 }
 
 impl Api {
+    /// A copy of this Api that sends one queued change: this PC's id, the change's number,
+    /// and the image version the user saw. The server applies the number only once.
+    pub fn for_change(&self, device: String, seq: u64, base_version: Option<i64>) -> Api {
+        let mut api = self.clone();
+        api.change = Some(ChangeHeaders { device, seq, base_version });
+        api
+    }
+
     pub fn new(base: &str, token: Option<String>) -> Self {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(6))
@@ -182,7 +206,7 @@ impl Api {
             // The full version, so the server log shows which PCs still run an old build.
             .user_agent(concat!("drishti-desktop/", env!("CARGO_PKG_VERSION")))
             .build();
-        Self { agent, base: normalize_base_url(base), token }
+        Self { agent, base: normalize_base_url(base), token, change: None }
     }
 
     pub fn base(&self) -> &str {
@@ -196,7 +220,13 @@ impl Api {
     fn with_auth(&self, req: ureq::Request) -> ureq::Request {
         // Tells the server that this build can show classification batches. Without it the
         // server hides them, because an older app would open them with the box tools.
-        let req = req.set("X-Drishti-Features", "classification");
+        let mut req = req.set("X-Drishti-Features", "classification");
+        if let Some(c) = &self.change {
+            req = req.set("X-Drishti-Device", &c.device).set("X-Drishti-Seq", &c.seq.to_string());
+            if let Some(v) = c.base_version {
+                req = req.set("X-Drishti-Base-Version", &v.to_string());
+            }
+        }
         match &self.token {
             Some(t) => req.set("Authorization", &format!("Bearer {t}")),
             None => req,
@@ -212,6 +242,13 @@ impl Api {
                     if let Ok(v) = serde_json::from_str::<Value>(&body) {
                         if let Some(Ok(d)) = v.get("server").map(|s| serde_json::from_value::<ImageDetail>(s.clone())) {
                             return ApiError::Conflict(Box::new(d));
+                        }
+                        // {"error": "overtaken", "detail": "<who did what>", "image": <image detail>}
+                        if v.get("error").and_then(|e| e.as_str()) == Some("overtaken") {
+                            if let Some(Ok(d)) = v.get("image").map(|s| serde_json::from_value::<ImageDetail>(s.clone())) {
+                                let msg = v.get("detail").and_then(|m| m.as_str()).unwrap_or("Someone else changed this image first").to_string();
+                                return ApiError::Overtaken(msg, Box::new(d));
+                            }
                         }
                     }
                 }
@@ -510,6 +547,35 @@ mod tests {
         assert_eq!(kind_of("http://127.0.0.1:1/"), NetKind::Refused);
         // ".invalid" never resolves (RFC 2606).
         assert_eq!(kind_of("http://drishti-test.invalid/"), NetKind::NoDns);
+    }
+
+    #[test]
+    fn a_change_carries_its_headers_and_overtaken_is_understood() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = sock.read(&mut buf).unwrap();
+            let body = r#"{"error":"overtaken","detail":"aarti verified it at 24 Dec 10:00","by":"aarti","image":{"id":5,"status":"verified","version":7}}"#;
+            let reply = format!("HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            sock.write_all(reply.as_bytes()).unwrap();
+            String::from_utf8_lossy(&buf[..n]).to_lowercase()
+        });
+        let api = Api::new(&format!("http://127.0.0.1:{port}"), Some("t".into())).for_change("dev-1".into(), 42, Some(6));
+        let r = api.classify(5, Some(1), 0.0);
+        let sent = server.join().unwrap();
+        assert!(sent.contains("x-drishti-device: dev-1"), "{sent}");
+        assert!(sent.contains("x-drishti-seq: 42"), "{sent}");
+        assert!(sent.contains("x-drishti-base-version: 6"), "{sent}");
+        match r {
+            Err(ApiError::Overtaken(msg, d)) => {
+                assert!(msg.contains("aarti verified it"));
+                assert_eq!((d.id, d.version, d.status.as_str()), (5, 7, "verified"));
+            }
+            other => panic!("expected Overtaken, got {other:?}"),
+        }
     }
 
     #[test]

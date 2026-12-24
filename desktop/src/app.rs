@@ -803,6 +803,10 @@ impl App {
                             row.annotated_by_name = d.annotated_by_name.clone();
                             row.flag_reason = d.flag_reason.clone();
                             row.flagged_by_name = d.flagged_by_name.clone();
+                            if d.task_type == "classification" {
+                                row.class_id = d.class_id;
+                                row.class_ids = d.class_id.into_iter().collect();
+                            }
                         });
                         // The open image: show who verified or flagged it, as the server says.
                         if self.ann.image_id == Some(image_id) && !self.ann.dirty {
@@ -813,9 +817,18 @@ impl App {
                                 cur.flagged_by_name = d.flagged_by_name.clone();
                                 cur.flag_reason = d.flag_reason.clone();
                                 cur.rectified_by_name = d.rectified_by_name.clone();
+                                // What the user sees now is this version of the image.
+                                cur.version = d.version;
+                                if d.task_type == "classification" {
+                                    cur.class_id = d.class_id;
+                                }
                             }
                         }
                     }
+                }
+                Msg::Overtaken { image_id, message } => {
+                    let name = self.row_name(image_id);
+                    self.toast(ctx, format!("{name}: {message}"), true);
                 }
                 Msg::SyncRejected { image_id, error } => {
                     self.toast(ctx, format!("Server rejected a change for image {image_id}: {error}. It is kept in the failed list on My Work."), true);
@@ -960,7 +973,12 @@ impl App {
         // Boxes first, so the verdict is about what is on screen.
         self.save_current(true);
         if let Some(b) = &self.backend {
-            b.outbox.lock().unwrap().push_review(id, self.batch_id(), kind.clone());
+            let mut ob = b.outbox.lock().unwrap();
+            ob.push_review(id, self.batch_id(), kind.clone());
+            if let Some(v) = self.ann.detail.as_ref().map(|d| d.version) {
+                ob.note_base(id, v);
+            }
+            drop(ob);
             b.kick_sync();
         }
         if let Some(d) = self.ann.detail.as_mut() {
@@ -1294,6 +1312,16 @@ impl App {
         }
     }
 
+    /// The file name of an image for messages, or "Image <id>" when it is not in the list.
+    fn row_name(&self, id: i64) -> String {
+        self.list
+            .as_ref()
+            .and_then(|l| l.data.as_ref())
+            .and_then(|p| p.results.iter().find(|r| r.id == id))
+            .map(|r| r.filename.clone())
+            .unwrap_or_else(|| format!("Image {id}"))
+    }
+
     // -----------------------------------------------------------------------
     // Annotate: editing
     // -----------------------------------------------------------------------
@@ -1488,7 +1516,13 @@ impl App {
         self.track_activity();
         let time = if class_id.is_some() && self.ann.active_secs > 0.5 { self.ann.active_secs } else { 0.0 };
         self.ann.active_secs = 0.0;
-        b.outbox.lock().unwrap().push_classify(id, self.batch_id(), class_id, time);
+        {
+            let mut ob = b.outbox.lock().unwrap();
+            ob.push_classify(id, self.batch_id(), class_id, time);
+            if let Some(v) = self.ann.detail.as_ref().map(|d| d.version) {
+                ob.note_base(id, v);
+            }
+        }
         b.kick_sync();
 
         let mut status = String::new();
@@ -1594,7 +1628,12 @@ impl App {
         let Some(id) = self.ann.image_id else { return };
         self.save_current(true);
         if let Some(b) = &self.backend {
-            b.outbox.lock().unwrap().push_rectify(id, self.batch_id());
+            let mut ob = b.outbox.lock().unwrap();
+            ob.push_rectify(id, self.batch_id());
+            if let Some(v) = self.ann.detail.as_ref().map(|d| d.version) {
+                ob.note_base(id, v);
+            }
+            drop(ob);
             b.kick_sync();
         }
         if let Some(d) = self.ann.detail.as_mut() {
