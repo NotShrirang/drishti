@@ -4284,33 +4284,16 @@ class AssignmentViewSet(viewsets.ModelViewSet):
                     assignment_plan.append((last_annotator, image_ids[idx:]))
         
         elif mode == 'speed_based':
-            # Distribute based on annotator speeds (faster annotators get more)
+            # Split so everyone finishes this batch at about the same time: by images a day,
+            # counting what each person already has pending in this batch.
             annotator_ids = [a['annotator_id'] for a in allocations]
-            
-            # Images per hour of each annotator on this project (the assign dialog shows the same).
-            weights = workload.speed_weights(workload.annotator_speeds(batch, annotator_ids))
-            speeds = {aid: weights.get(aid, 3600 / workload.DEFAULT_SECONDS_PER_IMAGE) for aid in annotator_ids}
-
-            total_speed = sum(speeds.values())
+            counts = workload.plan_fastest_finish(workload.annotator_speeds(batch, annotator_ids), total_images)
             idx = 0
             for annotator_id in annotator_ids:
-                proportion = speeds[annotator_id] / total_speed
-                count = int(total_images * proportion)
-                if count > 0 and idx < total_images:
-                    end_idx = min(idx + count, total_images)
-                    assignment_plan.append((annotator_id, image_ids[idx:end_idx]))
-                    idx = end_idx
-            
-            # Assign remainder to fastest
-            if idx < total_images:
-                fastest = max(speeds, key=speeds.get)
-                if assignment_plan:
-                    for i, (aid, ids) in enumerate(assignment_plan):
-                        if aid == fastest:
-                            assignment_plan[i] = (aid, ids + image_ids[idx:])
-                            break
-                else:
-                    assignment_plan.append((fastest, image_ids[idx:]))
+                count = counts.get(annotator_id, 0)
+                if count > 0:
+                    assignment_plan.append((annotator_id, image_ids[idx:idx + count]))
+                    idx += count
         
         elif mode == 'round_robin':
             # Round robin distribution

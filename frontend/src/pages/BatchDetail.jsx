@@ -3099,11 +3099,13 @@ function AnnotatorSpeedLine({ s, days }) {
       {s.per_day != null ? `${s.per_day.toLocaleString()}/day` : "idle 7d"}
     </span>,
   );
-  parts.push(
-    <span key="backlog" title={`${s.backlog_this_batch.toLocaleString()} of them in this batch`} className={s.backlog > 0 ? "text-amber-600" : ""}>
-      {s.backlog.toLocaleString()} waiting
-    </span>,
-  );
+  if (s.backlog > 0) {
+    parts.push(
+      <span key="backlog" title="Assigned to them in this batch and not done yet" className="text-amber-600">
+        {s.backlog.toLocaleString()} pending here
+      </span>,
+    );
+  }
   return (
     <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap gap-x-2">
       {parts}
@@ -3141,20 +3143,46 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
       .catch((error) => console.error("Failed to load annotator speeds:", error));
   }, []);
 
-  // Images per hour, the same weight the server uses for the speed-based split.
-  const speedWeight = (id) => {
-    const spi = speeds[id]?.seconds_per_image || speedInfo.default_seconds_per_image;
-    return 3600 / spi;
-  };
+  // Images a day used to plan, and what the person already has pending in this batch.
+  const rateOf = (id) => Math.max(speeds[id]?.rate_per_day || 0, 0.1);
+  const pendingOf = (id) => speeds[id]?.backlog || 0;
 
-  // Estimates for one annotator getting `count` more images.
+  // Estimates for one annotator getting `count` more images (this batch only).
   const estimateFor = (id, count) => {
     const s = speeds[id];
     const spi = s?.seconds_per_image || null;
     const workSeconds = spi ? count * spi : null;
-    const queue = (s?.backlog || 0) + count;
-    const days = s?.per_day ? queue / s.per_day : null;
-    return { workSeconds, days, backlog: s?.backlog || 0 };
+    const days = s ? (pendingOf(id) + count) / rateOf(id) : null;
+    return { workSeconds, days, backlog: pendingOf(id), guessed: s?.rate_source !== "recent" };
+  };
+
+  // Same as plan_fastest_finish on the server: find the finish day where the new images
+  // that fit (rate x day - pending) add up to the total, then hand out the rounding rest
+  // to whoever would finish first with one more.
+  const planFastestFinish = (ids, total) => {
+    const counts = Object.fromEntries(ids.map((id) => [id, 0]));
+    if (ids.length === 0 || total <= 0) return counts;
+    let lo = 0;
+    let hi = Math.max(...ids.map((id) => pendingOf(id) + total)) / Math.min(...ids.map(rateOf));
+    for (let i = 0; i < 100; i++) {
+      const mid = (lo + hi) / 2;
+      const fit = ids.reduce((sum, id) => sum + Math.max(0, rateOf(id) * mid - pendingOf(id)), 0);
+      if (fit >= total) hi = mid;
+      else lo = mid;
+    }
+    ids.forEach((id) => {
+      counts[id] = Math.floor(Math.max(0, rateOf(id) * hi - pendingOf(id)));
+    });
+    let rest = total - ids.reduce((sum, id) => sum + counts[id], 0);
+    while (rest > 0) {
+      let best = ids[0];
+      ids.forEach((id) => {
+        if ((pendingOf(id) + counts[id] + 1) / rateOf(id) < (pendingOf(best) + counts[best] + 1) / rateOf(best)) best = id;
+      });
+      counts[best] += 1;
+      rest -= 1;
+    }
+    return counts;
   };
 
   const loadImageStats = async () => {
@@ -3214,20 +3242,11 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
     const preview = [];
 
     if (distributionMode === "speed_based") {
-      // Same as the server: a share by images per hour, the rest to the fastest.
-      const total = selectedAnnotators.reduce((sum, id) => sum + speedWeight(id), 0);
-      const counts = selectedAnnotators.map((id) => Math.floor((imagesToAssign * speedWeight(id)) / total));
-      const left = imagesToAssign - counts.reduce((a, b) => a + b, 0);
-      if (left > 0) {
-        let fastest = 0;
-        selectedAnnotators.forEach((id, i) => {
-          if (speedWeight(id) > speedWeight(selectedAnnotators[fastest])) fastest = i;
-        });
-        counts[fastest] += left;
-      }
-      selectedAnnotators.forEach((id, i) => {
+      // Everyone finishes this batch at about the same time (same plan as the server).
+      const counts = planFastestFinish(selectedAnnotators, imagesToAssign);
+      selectedAnnotators.forEach((id) => {
         const annotator = annotators.find((a) => a.id === id);
-        preview.push({ id, name: annotator?.username || `Annotator ${id}`, count: counts[i] });
+        preview.push({ id, name: annotator?.username || `Annotator ${id}`, count: counts[id] });
       });
     } else if (distributionMode === "equal") {
       const perAnnotator = Math.floor(
@@ -3341,7 +3360,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
       id: "speed_based",
       name: "Speed-Based",
       icon: Zap,
-      description: "More work to faster annotators",
+      description: "Everyone finishes this batch at the same time",
     },
   ];
 
@@ -3548,7 +3567,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
                     <span>Annotator</span>
                     <span className="text-right w-24">New images</span>
                     <span className="text-right w-24">Work time</span>
-                    <span className="text-right w-36">Done in (with backlog)</span>
+                    <span className="text-right w-36">Done with this batch in</span>
                   </div>
                   {preview.map((p, i) => {
                     const est = estimateFor(p.id, p.count);
@@ -3566,9 +3585,11 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
                         </span>
                         <span
                           className="text-slate-700 text-right w-36"
-                          title={`${est.backlog.toLocaleString()} images already waiting`}
+                          title={`${est.backlog.toLocaleString()} images already pending in this batch${
+                            est.guessed ? ". No work in the last days, so this uses their speed over the team's usual hours a day." : ""
+                          }`}
                         >
-                          {est.days != null ? formatDays(est.days) : "no recent work"}
+                          {est.days != null ? `${formatDays(est.days)}${est.guessed ? "*" : ""}` : "–"}
                         </span>
                       </div>
                     );
@@ -3596,8 +3617,10 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
                         Everyone is done in about{" "}
                         <span className="font-semibold text-slate-700">{formatDays(Math.max(...known))}</span>{" "}
                         (the slowest person sets the pace). Work time uses each person's recorded seconds per
-                        image. "Done in" uses their images per working day over the last{" "}
-                        {speedInfo.recent_days} days, plus the images already waiting for them.
+                        image. "Done with this batch in" uses their images per working day over the last{" "}
+                        {speedInfo.recent_days} days, and counts the images already pending for them in this
+                        batch. Other batches are not counted.
+                        {distributionMode !== "speed_based" && " Speed-Based splits so everyone finishes at the same time."}
                       </p>
                     );
                   })()}
