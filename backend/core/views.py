@@ -4222,9 +4222,13 @@ class AssignmentViewSet(viewsets.ModelViewSet):
             # Get all unassigned active images
             images = Image.objects.filter(batch=batch, assigned_to__isnull=True, is_active=True)
         
-        image_ids = list(images.values_list('id', flat=True))
+        # Import order, so each person gets runs of neighbouring images (for video, a
+        # continuous stretch of road).
+        image_ids = list(images.order_by('id').values_list('id', flat=True))
+        if data.get('total_count'):
+            image_ids = image_ids[:data['total_count']]
         total_images = len(image_ids)
-        
+
         if total_images == 0:
             return Response({'error': 'No images available for assignment'}, status=status.HTTP_400_BAD_REQUEST)
         

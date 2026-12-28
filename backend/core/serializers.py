@@ -587,6 +587,10 @@ class SmartAssignmentSerializer(serializers.Serializer):
     
     # For fixed_count mode
     count_per_annotator = serializers.IntegerField(required=False, min_value=1)
+
+    # Assign only this many of the available images (the first ones, in import order).
+    # The distribution mode then splits these. Empty: all of them.
+    total_count = serializers.IntegerField(required=False, min_value=1)
     
     # For percentage/fixed_count modes - list of {annotator_id, percentage/count}
     annotator_allocations = serializers.ListField(

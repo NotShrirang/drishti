@@ -3127,9 +3127,21 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
   const [speeds, setSpeeds] = useState({});
   const [speedInfo, setSpeedInfo] = useState({ recent_days: 7, default_seconds_per_image: 30 });
 
-  const imagesToAssign = assignOnlyUnassigned
+  // How many images to assign now: all, a percent, or a number of the available ones.
+  // The distribution mode then splits only these.
+  const [amountMode, setAmountMode] = useState("all"); // "all" | "percent" | "count"
+  const [amountPercent, setAmountPercent] = useState(50);
+  const [amountCount, setAmountCount] = useState(1000);
+
+  const imagesAvailable = assignOnlyUnassigned
     ? imageStats.unassigned
     : imageStats.total;
+  let imagesToAssign = imagesAvailable;
+  if (amountMode === "percent") {
+    imagesToAssign = Math.round((imagesAvailable * Math.min(100, Math.max(0, amountPercent))) / 100);
+  } else if (amountMode === "count") {
+    imagesToAssign = Math.min(imagesAvailable, Math.max(0, amountCount));
+  }
 
   useEffect(() => {
     loadAnnotators();
@@ -3318,6 +3330,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
         annotator_allocations: allocations,
         count_per_annotator: fixedCount,
         assign_only_unassigned: assignOnlyUnassigned,
+        ...(imagesToAssign < imagesAvailable ? { total_count: imagesToAssign } : {}),
       });
 
       onSuccess();
@@ -3374,7 +3387,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
                 Smart Image Assignment
               </h2>
               <p className="text-sm text-slate-500 mt-1">
-                {imagesToAssign} images available for assignment
+                {imagesAvailable.toLocaleString()} images available for assignment
               </p>
             </div>
             <button
@@ -3412,6 +3425,72 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
                   `(${imageStats.unassigned} unassigned / ${imageStats.total} total)`
                 )}
               </span>
+            </div>
+
+            {/* How many to assign now */}
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-2">
+                How many to assign
+              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex gap-1 p-1 bg-slate-100 rounded-lg">
+                  {[
+                    ["all", "All"],
+                    ["percent", "Percent"],
+                    ["count", "Number"],
+                  ].map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setAmountMode(value)}
+                      className={`px-4 py-1.5 text-sm rounded-md transition-colors ${
+                        amountMode === value
+                          ? "bg-white shadow text-blue-700 font-medium"
+                          : "text-slate-600 hover:text-slate-800"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {amountMode === "percent" && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min="1"
+                      max="100"
+                      value={amountPercent}
+                      onChange={(e) => setAmountPercent(parseInt(e.target.value, 10))}
+                      className="w-40 accent-blue-600"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      value={amountPercent}
+                      onChange={(e) => setAmountPercent(parseInt(e.target.value, 10) || 1)}
+                      className="w-20 px-2 py-1.5 border border-slate-300 rounded-lg text-sm"
+                    />
+                    <span className="text-sm text-slate-500">%</span>
+                  </div>
+                )}
+                {amountMode === "count" && (
+                  <input
+                    type="number"
+                    min="1"
+                    max={imagesAvailable}
+                    value={amountCount}
+                    onChange={(e) => setAmountCount(parseInt(e.target.value, 10) || 1)}
+                    className="w-32 px-2 py-1.5 border border-slate-300 rounded-lg text-sm"
+                  />
+                )}
+              </div>
+              <p className="text-sm text-slate-600 mt-2">
+                <span className="font-semibold text-slate-800">{imagesToAssign.toLocaleString()}</span> of{" "}
+                {imagesAvailable.toLocaleString()} images will be assigned
+                {amountMode !== "all" && ", taken in import order so each person gets neighbouring images"}. The
+                method below splits these.
+              </p>
             </div>
 
             {/* Distribution Mode */}
@@ -3640,7 +3719,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
             <button
               type="submit"
               disabled={
-                isLoading || isLoadingStats || selectedAnnotators.length === 0
+                isLoading || isLoadingStats || selectedAnnotators.length === 0 || imagesToAssign === 0
               }
               className="flex-1 flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-xl font-medium disabled:opacity-50 transition-colors"
             >
