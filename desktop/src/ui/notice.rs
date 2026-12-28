@@ -22,6 +22,11 @@ impl App {
         }
         let (pending, _) = self.outbox_counts();
         let fill = if online { Color32::from_rgb(0x45, 0x32, 0x0c) } else { Color32::from_rgb(0x5c, 0x1a, 0x1a) };
+        // The image on screen already shows its own conflict bar. "Open" is for the others.
+        let here = self.screen == Screen::Annotate
+            && self.ann.image_id.is_some_and(|id| b.outbox.lock().unwrap().conflict_for(id).is_some());
+        let others = conflicts - usize::from(here);
+        let mut open = false;
         egui::TopBottomPanel::top("ribbon").frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(10, 6))).show(ctx, |ui| {
             if !online {
                 let kind = b.down_kind();
@@ -45,13 +50,28 @@ impl App {
             }
             if conflicts > 0 {
                 let what = if conflicts == 1 { "1 image has".to_string() } else { format!("{conflicts} images have") };
-                ui.label(
-                    RichText::new(format!("⚠ {what} a merge conflict: someone else changed the boxes. Open it from the image list (marked \"Merge conflict\") to pick which boxes to keep."))
-                        .color(AMBER)
-                        .strong(),
-                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("⚠ {what} a merge conflict: someone else changed the boxes. Open it to pick which boxes to keep."))
+                            .color(AMBER)
+                            .strong(),
+                    );
+                    if others > 0 {
+                        let text = if here { "Open the next one" } else { "Open" };
+                        if ui
+                            .button(RichText::new(text).strong())
+                            .on_hover_text("Go to the image with the merge conflict")
+                            .clicked()
+                        {
+                            open = true;
+                        }
+                    }
+                });
             }
         });
+        if open {
+            self.open_next_conflict(ctx);
+        }
     }
 
     /// The bell in the top bar, with the number of unread notifications. Hidden on an old

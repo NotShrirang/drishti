@@ -1936,6 +1936,28 @@ impl App {
     pub fn open_notification(&mut self, ctx: &egui::Context, n: &Notification) {
         self.mark_notifications_read(Some(n.id));
         let (Some(image), Some(batch)) = (n.image, n.batch) else { return };
+        self.open_image_in_batch(ctx, batch, image);
+    }
+
+    /// The banner's "Open" button: go to the next image with a merge conflict. The image
+    /// on screen is skipped, so a second click moves on to the next one.
+    pub fn open_next_conflict(&mut self, ctx: &egui::Context) {
+        let Some(b) = &self.backend else { return };
+        let current = if self.screen == Screen::Annotate { self.ann.image_id } else { None };
+        let next = {
+            let ob = b.outbox.lock().unwrap();
+            ob.conflicts
+                .iter()
+                .find(|c| Some(c.mine.image_id) != current)
+                .map(|c| (c.mine.batch_id, c.mine.image_id))
+        };
+        if let Some((batch, image)) = next {
+            self.open_image_in_batch(ctx, batch, image);
+        }
+    }
+
+    /// Open one image of a batch on the annotate screen, if the batch is in this user's work.
+    fn open_image_in_batch(&mut self, ctx: &egui::Context, batch: i64, image: i64) {
         let mb = if self.is_admin() {
             self.work.batches.as_ref().and_then(|l| l.iter().find(|b| b.id == batch)).map(|b| MyWorkBatch {
                 batch: b.clone(),
