@@ -194,7 +194,9 @@ class _AnnotatorRow extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final u = a.o('user');
-    final p = a.o('performance');
+    // Speeds per task: classifying is far faster than drawing boxes, so never mixed.
+    final p = a.o('performance_by_task').o('detection');
+    final c = a.o('performance_by_task').o('classification');
     final name = u.s('first_name').isEmpty ? u.s('username') : u.s('first_name');
     final total = a.i('total_assigned'), done = a.i('total_completed');
     final pct = total == 0 ? 0.0 : done / total;
@@ -229,11 +231,12 @@ class _AnnotatorRow extends StatelessWidget {
                   : Padding(
                       padding: const EdgeInsets.only(top: 12),
                       child: Wrap(spacing: 18, runSpacing: 8, children: [
-                        _Metric('Per image', duration(p.d('avg_seconds_per_frame'))),
-                        _Metric('Per box', duration(p.d('avg_seconds_per_box'))),
+                        _Metric('Per image, boxes', p.i('total_images_annotated') == 0 ? 'N/A' : duration(p.d('avg_seconds_per_frame'))),
+                        _Metric('Per image, classify', c.i('total_images_annotated') == 0 ? 'N/A' : duration(c.d('avg_seconds_per_frame'))),
+                        _Metric('Per box', p.d('avg_seconds_per_box') <= 0 ? 'N/A' : duration(p.d('avg_seconds_per_box'))),
                         _Metric('Boxes a minute', p.d('avg_boxes_per_second') <= 0 ? 'N/A' : (p.d('avg_boxes_per_second') * 60).toStringAsFixed(1)),
                         _Metric('Boxes drawn', groupDigits(p.i('total_boxes_created'))),
-                        _Metric('Time spent', duration(p.d('total_time_spent_seconds'))),
+                        _Metric('Time spent', duration(p.d('total_time_spent_seconds') + c.d('total_time_spent_seconds'))),
                       ]),
                     ),
             ),

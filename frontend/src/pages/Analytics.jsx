@@ -137,6 +137,9 @@ const toIST = (isoString, aggregation = "1day") => {
   return date.toLocaleString("en-IN", { ...options });
 };
 
+const TASK_ORDER = ["detection", "classification"];
+const TASK_LABELS = { detection: "Drawing boxes", classification: "Classification" };
+
 export default function Analytics() {
   const [data, setData] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -152,6 +155,9 @@ export default function Analytics() {
   const [searchParams, setSearchParams] = useSearchParams();
   const batchId = searchParams.get("batch") || "";
   const annotatorId = searchParams.get("annotator") || "";
+  // "detection" or "classification". Classifying is far faster per image, so mixed
+  // numbers say little about either task.
+  const task = searchParams.get("task") || "";
 
   const setFilter = (key, value) => {
     const next = new URLSearchParams(searchParams);
@@ -163,7 +169,7 @@ export default function Analytics() {
 
   useEffect(() => {
     loadAnalytics();
-  }, [timeRange, aggregation, batchId, annotatorId]);
+  }, [timeRange, aggregation, batchId, annotatorId, task]);
 
   const loadAnalytics = async () => {
     try {
@@ -172,6 +178,7 @@ export default function Analytics() {
       const params = { range: timeRange, aggregate: aggregation };
       if (batchId) params.batch = batchId;
       if (annotatorId) params.annotator = annotatorId;
+      if (task) params.task = task;
       const res = await analyticsAPI.get(params);
       setData(res.data);
     } catch (err) {
@@ -245,7 +252,13 @@ export default function Analytics() {
   const filterAnnotators = data.filters?.annotators || [];
   const activeBatch = filterBatches.find((b) => String(b.id) === batchId);
   const activeAnnotator = filterAnnotators.find((a) => String(a.id) === annotatorId);
-  const hasFilters = Boolean(batchId || annotatorId);
+  const hasFilters = Boolean(batchId || annotatorId || task);
+  // Speed rows per task, each coloured against the middle speed of its own task.
+  const perfByTask = TASK_ORDER.map((t) => {
+    const rows = data.annotator_performance.filter((a) => (a.task || "detection") === t);
+    const speeds = rows.map((a) => a.avg_speed).filter((s) => s > 0).sort((a, b) => a - b);
+    return { task: t, rows, median: speeds.length ? speeds[Math.floor(speeds.length / 2)] : 0 };
+  }).filter((g) => g.rows.length > 0);
   const selectClass =
     "px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-[16rem]";
 
@@ -305,6 +318,23 @@ export default function Analytics() {
           <Filter className="w-4 h-4" />
           Filter
         </span>
+        <select
+          value={task}
+          onChange={(e) => {
+            // A batch of the other task would show nothing, so drop the batch filter.
+            const next = new URLSearchParams(searchParams);
+            if (e.target.value) next.set("task", e.target.value);
+            else next.delete("task");
+            next.delete("batch");
+            setSearchParams(next);
+          }}
+          className={selectClass}
+          aria-label="Filter by task"
+        >
+          <option value="">All tasks</option>
+          <option value="detection">Drawing boxes</option>
+          <option value="classification">Classification</option>
+        </select>
         <select
           value={batchId}
           onChange={(e) => setFilter("batch", e.target.value)}
@@ -768,7 +798,7 @@ export default function Analytics() {
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
           <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
             <Users className="w-5 h-5 text-blue-600" />
-            Top Annotators by Volume
+            Annotator speed, per task
             {activeBatch && (
               <span className="text-xs font-normal text-slate-400">
                 in {activeBatch.name}
@@ -797,9 +827,17 @@ export default function Analytics() {
                 </tr>
               </thead>
               <tbody>
-                {data.annotator_performance.map((annotator, idx) => (
+                {perfByTask.map((group) => [
+                  perfByTask.length > 1 || !task ? (
+                    <tr key={`h-${group.task}`}>
+                      <td colSpan={5} className="pt-3 pb-1 px-2 text-xs font-semibold text-slate-500">
+                        {TASK_LABELS[group.task]}
+                      </td>
+                    </tr>
+                  ) : null,
+                  ...group.rows.map((annotator) => (
                   <tr
-                    key={idx}
+                    key={`${group.task}-${annotator.id}`}
                     onClick={() =>
                       setFilter(
                         "annotator",
@@ -831,10 +869,11 @@ export default function Analytics() {
                     </td>
                     <td className="py-2 px-2 text-right">
                       <span
+                        title={`Middle speed for ${TASK_LABELS[group.task].toLowerCase()}: ${group.median}s`}
                         className={`px-2 py-0.5 rounded text-xs font-medium ${
-                          annotator.avg_speed < 10
+                          annotator.avg_speed <= group.median
                             ? "bg-green-100 text-green-700"
-                            : annotator.avg_speed < 30
+                            : annotator.avg_speed <= group.median * 1.5
                               ? "bg-amber-100 text-amber-700"
                               : "bg-red-100 text-red-700"
                         }`}
@@ -843,7 +882,8 @@ export default function Analytics() {
                       </span>
                     </td>
                   </tr>
-                ))}
+                  )),
+                ])}
                 {data.annotator_performance.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-slate-500">

@@ -119,6 +119,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> with Loads {
     final active = d.o('batches').l('active');
     final perf = d.l('annotator_performance');
     final qa = d.l('qa_stats');
+    // One row per person and task. Classifying is far faster than drawing boxes, so each
+    // speed is coloured against the middle speed of its own task.
+    String taskOf(J p) => p.s('task').isEmpty ? 'detection' : p.s('task');
+    final medians = <String, double>{};
+    for (final t in const ['detection', 'classification']) {
+      final s = [for (final p in perf) if (taskOf(p) == t && p.d('avg_speed') > 0) p.d('avg_speed')]..sort();
+      if (s.isNotEmpty) medians[t] = s[s.length ~/ 2];
+    }
 
     return [
       SliverToBoxAdapter(
@@ -214,7 +222,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> with Loads {
         ),
       ),
       if (perf.isNotEmpty) ...[
-        const SliverToBoxAdapter(child: SectionTitle('Top annotators')),
+        const SliverToBoxAdapter(child: SectionTitle('Annotator speed, per task')),
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: SliverList.builder(
@@ -222,6 +230,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> with Loads {
             itemBuilder: (_, i) {
               final p = perf[i];
               final sp = p.d('avg_speed');
+              final task = taskOf(p);
+              final med = medians[task] ?? sp;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 2),
                 child: Material(
@@ -230,8 +240,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> with Loads {
                   child: ListTile(
                     leading: CircleAvatar(child: Text('${i + 1}')),
                     title: Text(p.s('name')),
-                    subtitle: Text('${groupDigits(p.i('images'))} images, ${groupDigits(p.i('boxes'))} boxes, ${p.d('time_hours').toStringAsFixed(1)} h'),
-                    trailing: StatusChip('${sp.toStringAsFixed(1)} s per image', color: sp < 10 ? cs.verified : (sp < 30 ? cs.inProgress : cs.error)),
+                    subtitle: Text(task == 'classification'
+                        ? 'Classification: ${groupDigits(p.i('images'))} images, ${p.d('time_hours').toStringAsFixed(1)} h'
+                        : 'Boxes: ${groupDigits(p.i('images'))} images, ${groupDigits(p.i('boxes'))} boxes, ${p.d('time_hours').toStringAsFixed(1)} h'),
+                    trailing: StatusChip('${sp.toStringAsFixed(1)} s per image',
+                        color: sp <= med ? cs.verified : (sp <= med * 1.5 ? cs.inProgress : cs.error)),
                   ),
                 ),
               );

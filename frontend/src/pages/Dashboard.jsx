@@ -43,14 +43,24 @@ function waited(iso, now) {
   return `${Math.round(hours / 24)} days`;
 }
 
-// "3 days", "half a day": how long the images left last at this person's usual speed.
-function workLeft(left, perDay) {
-  if (!perDay) return "";
-  const days = left / perDay;
+// "3 days", "under a day": how long the images left last at this person's usual speed.
+// The server works it out per task, because classifying is far faster than drawing boxes.
+function workLeft(left, days) {
+  if (days === null || days === undefined) return "";
   if (left === 0) return "none";
   if (days < 0.75) return "under a day";
   if (days < 1.5) return "1 day";
   return `${Math.round(days)} days`;
+}
+
+const TASK_NAMES = { detection: "boxes", classification: "classify" };
+
+// "boxes 180 a day, classify 2,400 a day" from {detection: 180, classification: 2400}.
+function taskText(byTask, format) {
+  return Object.entries(byTask || {})
+    .filter(([, n]) => n > 0)
+    .map(([task, n]) => `${TASK_NAMES[task] || task} ${format(n)}`)
+    .join(", ");
 }
 
 const hourLabel = (h) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? " am" : " pm"}`;
@@ -96,13 +106,15 @@ function HourCells({ hours, range, max, nowHour, label, scale = BLUES, verb = "f
 }
 
 // Today against what this person has usually done by this time of day.
-function Pace({ today, usual, perDay }) {
+// today and usual are parts of a normal day's work, counted per task, so a day of
+// classifying and a day of drawing boxes compare fairly.
+function Pace({ today, usual, title }) {
   if (!usual) return <span className="text-xs text-slate-400">No usual pace yet</span>;
   const part = today / usual;
   const low = part < 0.6;
   const text = part >= 1 ? `+${Math.round((part - 1) * 100)}%` : `-${Math.round((1 - part) * 100)}%`;
   return (
-    <div className="flex items-center gap-2" title={`Usually ${num(usual)} by this time, and ${num(perDay)} in a full day`}>
+    <div className="flex items-center gap-2" title={title}>
       <div className="relative h-2 w-24 rounded-full bg-slate-100">
         <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${Math.min(part / 1.5, 1) * 100}%`, background: low ? "#f59e0b" : "#2563eb" }} />
         <div className="absolute -inset-y-0.5 w-px bg-slate-700" style={{ left: `${(1 / 1.5) * 100}%` }} />
@@ -187,16 +199,17 @@ function attentionItems(data, now) {
     );
 
   // People with too little work, soonest first.
+  // days_left counts each task at its own speed (classifying is far faster than boxes).
   people
-    .filter((a) => a.per_day > 0 && (a.not_started + a.in_progress) / a.per_day < 2)
-    .sort((a, b) => a.not_started + a.in_progress - (b.not_started + b.in_progress))
+    .filter((a) => a.days_left !== null && a.days_left !== undefined && Object.keys(a.per_day_by_task || {}).length > 0 && a.days_left < 2)
+    .sort((a, b) => a.days_left - b.days_left)
     .forEach((a) => {
       const left = a.not_started + a.in_progress;
-      const when = left === 0 ? "has no images left" : left / a.per_day < 1 ? "runs out of images today" : "runs out of images tomorrow";
+      const when = left === 0 ? "has no images left" : a.days_left < 1 ? "runs out of images today" : "runs out of images tomorrow";
       items.push({
         level: "warn",
         title: `${a.name} ${when}`,
-        text: `${plural(left, "image", "images")} left, at about ${num(a.per_day)} a day.${unassigned ? "" : " No image is unassigned, so move some from another person or add a batch."}`,
+        text: `${plural(left, "image", "images")} left, at the usual ${taskText(a.per_day_by_task, (n) => `${num(n)} a day`)}.${unassigned ? "" : " No image is unassigned, so move some from another person or add a batch."}`,
         ...assignLink,
       });
     });
@@ -233,12 +246,16 @@ function attentionItems(data, now) {
       label: "Open users",
     });
   }
-  const slow = people.filter((a) => a.today > 0 && a.usual_by_now >= 40 && a.today < a.usual_by_now * 0.6);
+  // Compared as a part of a normal day, per task, so a switch from classifying to boxes
+  // does not look like a slow day.
+  const slow = people.filter((a) => a.today > 0 && a.usual_by_now >= 40 && a.usual_part > 0 && a.today_part < a.usual_part * 0.6);
   if (slow.length) {
     items.push({
       level: "warn",
       title: `${names(slow.map((a) => a.name))} ${slow.length === 1 ? "is" : "are"} well below the usual pace`,
-      text: slow.map((a) => `${a.name}: ${num(a.today)} so far, usually ${num(a.usual_by_now)} by now.`).join(" "),
+      text: slow
+        .map((a) => `${a.name}: ${Math.round(a.today_part * 100)}% of a normal day so far, usually ${Math.round(a.usual_part * 100)}% by now.`)
+        .join(" "),
       to: "/analytics",
       label: "Open analytics",
     });
@@ -348,7 +365,9 @@ function Shift({ data, now }) {
             <tbody>
               {people.map((p) => {
                 const left = p.not_started + p.in_progress;
-                const short = p.per_day > 0 && left / p.per_day < 2;
+                const short = p.days_left !== null && p.days_left !== undefined && left > 0 && p.days_left < 2;
+                const speeds = taskText(p.per_day_by_task, (n) => `${num(n)} a day`);
+                const leftText = taskText(p.left_by_task, (n) => num(n));
                 return (
                   <tr key={p.id}>
                     <th scope="row" className="text-left font-medium text-slate-800 pl-5 pr-3 whitespace-nowrap">
@@ -361,11 +380,22 @@ function Shift({ data, now }) {
                     </th>
                     <HourCells hours={p.hours} range={range} max={max} nowHour={nowHour} label={p.name} />
                     <td className="text-right px-3 font-semibold tabular-nums text-slate-900">{num(p.today)}</td>
-                    <td className="px-3"><Pace today={p.today} usual={p.usual_by_now} perDay={p.per_day} /></td>
-                    <td className="text-right px-3 tabular-nums text-slate-700" title={`${num(p.not_started)} not started, ${num(p.in_progress)} opened and not finished`}>
+                    <td className="px-3">
+                      <Pace
+                        today={p.today_part}
+                        usual={p.usual_part}
+                        title={`Usually ${Math.round(p.usual_part * 100)}% of a normal day done by this time. Normal day: ${speeds || "not known yet"}`}
+                      />
+                    </td>
+                    <td className="text-right px-3 tabular-nums text-slate-700" title={`${num(p.not_started)} not started, ${num(p.in_progress)} opened and not finished${leftText ? `. ${leftText}` : ""}`}>
                       {num(left)}
                     </td>
-                    <td className={`px-3 whitespace-nowrap ${short ? "text-amber-700 font-semibold" : "text-slate-600"}`}>{workLeft(left, p.per_day)}</td>
+                    <td
+                      className={`px-3 whitespace-nowrap ${short ? "text-amber-700 font-semibold" : "text-slate-600"}`}
+                      title={speeds ? `Each task at its own speed. Normal day: ${speeds}` : "No speed yet for the work left"}
+                    >
+                      {workLeft(left, p.days_left)}
+                    </td>
                     <td className="pl-3 pr-5 text-slate-500 whitespace-nowrap">{p.last ? ago(p.last, now) : "None today"}</td>
                   </tr>
                 );

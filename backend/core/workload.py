@@ -8,11 +8,67 @@ import os
 import random
 from datetime import timedelta
 
-from django.db.models import Count, Max, Sum
+from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from .models import AnnotatorStats, Image, ImageEvent, User
+from .models import AnnotatorStats, Batch, Image, ImageEvent, User
+
+# ---------- Task of a batch ----------
+# Classification is one key press per image (about 1-2 s), drawing boxes takes 30-60 s.
+# Speed numbers are always kept per task, never added together.
+
+TASKS = ('detection', 'classification')
+
+
+def task_q(task, prefix='batch__'):
+    """Filter for rows whose batch belongs to `task`. A batch with no project is detection."""
+    q = Q(**{f'{prefix}project__task_type': task})
+    if task == 'detection':
+        q |= Q(**{f'{prefix}project__isnull': True})
+    return q
+
+
+def batch_tasks():
+    """{batch id: task} for every batch, deleted ones too."""
+    return {bid: task or 'detection' for bid, task in Batch.objects.values_list('id', 'project__task_type')}
+
+
+def speed_by_task(annotator_ids=None):
+    """Speed totals per annotator and task: {user id: {task: {...}}}.
+
+    Summed from the per-batch stats rows. The overall row (no batch) is not used,
+    because it adds classification and detection work together.
+    """
+    tasks = batch_tasks()
+    rows = AnnotatorStats.objects.filter(batch__isnull=False)
+    if annotator_ids is not None:
+        rows = rows.filter(annotator_id__in=list(annotator_ids))
+    out = {}
+    for r in rows.values('annotator_id', 'batch_id', 'total_images_annotated', 'total_boxes_created',
+                         'total_time_spent_seconds', 'last_annotation_at'):
+        t = out.setdefault(r['annotator_id'], {}).setdefault(
+            tasks.get(r['batch_id'], 'detection'), {'images': 0, 'boxes': 0, 'time': 0.0, 'last': None})
+        t['images'] += r['total_images_annotated'] or 0
+        t['boxes'] += r['total_boxes_created'] or 0
+        t['time'] += r['total_time_spent_seconds'] or 0
+        if r['last_annotation_at'] and (t['last'] is None or r['last_annotation_at'] > t['last']):
+            t['last'] = r['last_annotation_at']
+    return out
+
+
+def performance_numbers(t):
+    """The numbers the Users page shows, from one entry of speed_by_task."""
+    images, boxes, time = t['images'], t['boxes'], t['time']
+    return {
+        'avg_seconds_per_frame': round(time / images, 1) if images else 0,
+        'avg_seconds_per_box': round(time / boxes, 2) if boxes else 0,
+        'avg_boxes_per_second': round(boxes / time, 2) if time else 0,
+        'total_boxes_created': boxes,
+        'total_time_spent_seconds': round(time, 0),
+        'total_images_annotated': images,
+        'last_annotation_at': t['last'].isoformat() if t['last'] else None,
+    }
 
 # ---------- Export ----------
 
@@ -85,7 +141,8 @@ def annotator_speeds(batch, annotator_ids=None):
     """Speed and load of each active annotator, for this batch's project.
 
     seconds_per_image: from the time the apps record. Taken from this project's batches
-    when the person has done at least 20 images there, else from all their work.
+    when the person has done at least 20 images there, else from all their work on the
+    same task (detection or classification).
     per_day: images the person saved or classified on this project per working day in
     the last 7 days (days with no work are not counted).
     rate_per_day: images a day used to plan (per_day, else speed over a working day).
@@ -102,12 +159,8 @@ def annotator_speeds(batch, annotator_ids=None):
               .values('annotator_id')
               .annotate(time=Sum('total_time_spent_seconds'), images=Sum('total_images_annotated'))):
         project_rows[r['annotator_id']] = r
-    overall_rows = {}
-    for r in (stats.filter(batch__isnull=True)
-              .values('annotator_id')
-              .annotate(time=Sum('total_time_spent_seconds'), images=Sum('total_images_annotated'),
-                        last=Max('last_annotation_at'))):
-        overall_rows[r['annotator_id']] = r
+    task = batch.task_type
+    overall_rows = {uid: by_task[task] for uid, by_task in speed_by_task(ids).items() if task in by_task}
 
     # Output per day from the person's own changes (saves and class picks) on this
     # project. Not from Image.annotated_by: bulk actions and imports set that too, which

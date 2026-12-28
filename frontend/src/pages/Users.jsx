@@ -27,6 +27,16 @@ import {
   Save,
 } from "lucide-react";
 
+// Speed per task. Classifying (one key per image) is far faster than drawing boxes, so
+// the two are shown apart and never averaged together.
+function taskPerf(stat) {
+  const byTask = stat.performance_by_task || {};
+  const det = byTask.detection?.total_images_annotated ? byTask.detection : null;
+  const cls = byTask.classification?.total_images_annotated ? byTask.classification : null;
+  const totalTime = (det?.total_time_spent_seconds || 0) + (cls?.total_time_spent_seconds || 0);
+  return { det, cls, totalTime };
+}
+
 export default function Users() {
   const { isMLEngineer, isSuperAdmin, hasAdminAccess, isDataAdmin, user: currentUser } =
     useAuthStore();
@@ -248,7 +258,7 @@ export default function Users() {
           {/* Mobile Card View */}
           <div className="md:hidden divide-y divide-slate-100">
             {annotatorStats.map((stat) => {
-              const perf = stat.performance;
+              const { det, cls, totalTime } = taskPerf(stat);
               const progressPercent =
                 stat.total_assigned > 0
                   ? (stat.total_completed / stat.total_assigned) * 100
@@ -331,14 +341,22 @@ export default function Users() {
                   )}
 
                   {/* Performance stats (collapsible) */}
-                  {showPerformanceStats && hasAdminAccess() && perf && (
+                  {showPerformanceStats && hasAdminAccess() && (det || cls) && (
                     <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2">
                       <div className="p-2 bg-blue-50 rounded-lg">
                         <p className="text-[10px] uppercase text-blue-600 font-bold">
-                          Per Frame
+                          Per Image (boxes)
                         </p>
                         <p className="text-sm font-bold text-slate-700">
-                          {formatSpeed(perf.avg_seconds_per_frame)}
+                          {det ? formatSpeed(det.avg_seconds_per_frame) : "N/A"}
+                        </p>
+                      </div>
+                      <div className="p-2 bg-sky-50 rounded-lg">
+                        <p className="text-[10px] uppercase text-sky-600 font-bold">
+                          Per Image (classify)
+                        </p>
+                        <p className="text-sm font-bold text-slate-700">
+                          {cls ? formatSpeed(cls.avg_seconds_per_frame) : "N/A"}
                         </p>
                       </div>
                       <div className="p-2 bg-violet-50 rounded-lg">
@@ -346,17 +364,7 @@ export default function Users() {
                           Per Box
                         </p>
                         <p className="text-sm font-bold text-slate-700">
-                          {formatSpeed(perf.avg_seconds_per_box)}
-                        </p>
-                      </div>
-                      <div className="p-2 bg-emerald-50 rounded-lg">
-                        <p className="text-[10px] uppercase text-emerald-600 font-bold">
-                          Boxes/min
-                        </p>
-                        <p className="text-sm font-bold text-slate-700">
-                          {perf.avg_boxes_per_second > 0
-                            ? (perf.avg_boxes_per_second * 60).toFixed(1)
-                            : "N/A"}
+                          {det ? formatSpeed(det.avg_seconds_per_box) : "N/A"}
                         </p>
                       </div>
                       <div className="p-2 bg-slate-100 rounded-lg">
@@ -364,7 +372,7 @@ export default function Users() {
                           Total Time
                         </p>
                         <p className="text-sm font-bold text-slate-700">
-                          {formatTime(perf.total_time_spent_seconds)}
+                          {formatTime(totalTime)}
                         </p>
                       </div>
                     </div>
@@ -399,8 +407,11 @@ export default function Users() {
                   </th>
                   {showPerformanceStats && hasAdminAccess() && (
                     <>
-                      <th className="text-center px-4 py-3 text-sm font-medium text-blue-600 bg-blue-50/50">
-                        Per Frame
+                      <th className="text-center px-4 py-3 text-sm font-medium text-blue-600 bg-blue-50/50" title="Seconds per image on box drawing (detection) batches">
+                        Per Image (boxes)
+                      </th>
+                      <th className="text-center px-4 py-3 text-sm font-medium text-sky-600 bg-sky-50/50" title="Seconds per image on classification batches. Kept apart, because one key per image is far faster than drawing boxes">
+                        Per Image (classify)
                       </th>
                       <th className="text-center px-4 py-3 text-sm font-medium text-violet-600 bg-violet-50/50">
                         Per Box
@@ -420,7 +431,7 @@ export default function Users() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {annotatorStats.map((stat) => {
-                  const perf = stat.performance;
+                  const { det, cls, totalTime } = taskPerf(stat);
                   const progressPercent =
                     stat.total_assigned > 0
                       ? (stat.total_completed / stat.total_assigned) * 100
@@ -509,37 +520,36 @@ export default function Users() {
                       </td>
                       {showPerformanceStats && hasAdminAccess() && (
                         <>
-                          <td className="px-4 py-3 text-center bg-blue-50/30">
+                          <td className="px-4 py-3 text-center bg-blue-50/30" title={det ? `${det.total_images_annotated} images` : ""}>
                             <span className="text-sm font-medium text-slate-700">
-                              {perf
-                                ? formatSpeed(perf.avg_seconds_per_frame)
-                                : "N/A"}
+                              {det ? formatSpeed(det.avg_seconds_per_frame) : "N/A"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center bg-sky-50/30" title={cls ? `${cls.total_images_annotated} images` : ""}>
+                            <span className="text-sm font-medium text-slate-700">
+                              {cls ? formatSpeed(cls.avg_seconds_per_frame) : "N/A"}
                             </span>
                           </td>
                           <td className="px-4 py-3 text-center bg-violet-50/30">
                             <span className="text-sm font-medium text-slate-700">
-                              {perf
-                                ? formatSpeed(perf.avg_seconds_per_box)
-                                : "N/A"}
+                              {det ? formatSpeed(det.avg_seconds_per_box) : "N/A"}
                             </span>
                           </td>
                           <td className="px-4 py-3 text-center bg-emerald-50/30">
                             <span className="text-sm font-medium text-slate-700">
-                              {perf && perf.avg_boxes_per_second > 0
-                                ? (perf.avg_boxes_per_second * 60).toFixed(1)
+                              {det && det.avg_boxes_per_second > 0
+                                ? (det.avg_boxes_per_second * 60).toFixed(1)
                                 : "N/A"}
                             </span>
                           </td>
                           <td className="px-4 py-3 text-center bg-amber-50/30">
                             <span className="text-sm font-medium text-slate-700">
-                              {perf ? perf.total_boxes_created || 0 : "0"}
+                              {det ? det.total_boxes_created || 0 : "0"}
                             </span>
                           </td>
                           <td className="px-4 py-3 text-center bg-slate-50/50">
                             <span className="text-sm font-medium text-slate-700">
-                              {perf
-                                ? formatTime(perf.total_time_spent_seconds)
-                                : "0s"}
+                              {formatTime(totalTime)}
                             </span>
                           </td>
                         </>

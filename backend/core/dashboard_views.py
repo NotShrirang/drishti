@@ -18,6 +18,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .models import Annotation, Batch, Image, TrainingRun, User
+from .workload import batch_tasks
 
 ADMIN_ROLES = {'super_admin', 'ml_engineer', 'data_admin'}
 BUSY = ['pending', 'downloading', 'extracting', 'splitting_frames', 'inferencing', 'processing']
@@ -147,6 +148,59 @@ def _hours_today(qs, tz, today_start):
     return people
 
 
+def _task_pace(week, left, today):
+    """Usual speed and pace of one person, kept per task.
+
+    week: {task: {day: [images that day, images by this time of day]}} for last week.
+    left: {task: images assigned and not done}. today: {task: images done today}.
+
+    per_day_by_task: images on a normal day of that task (average of the days worked on it).
+    days_left: days the work left lasts, each task at its own speed. None when a task
+    with work left has no speed yet.
+    today_part / usual_part: today's work and the usual work by this time, as a part of
+    a normal day. 1000 classifications and 20 detections can then be compared.
+    per_day / usual_by_now: for the older apps. per_day is chosen so that
+    left / per_day gives days_left.
+    """
+    per_day = {}
+    for task, days in week.items():
+        worked = [d[0] for d in days.values() if d[0] > 0]
+        if worked:
+            per_day[task] = sum(worked) / len(worked)
+
+    total_left = sum(left.values())
+    days_left = None
+    if total_left == 0:
+        days_left = 0.0
+    elif all(per_day.get(task) for task, n in left.items() if n):
+        days_left = sum(n / per_day[task] for task, n in left.items() if n)
+
+    today_part = sum(n / per_day[task] for task, n in today.items() if per_day.get(task))
+    day_parts = {}
+    for task, days in week.items():
+        if per_day.get(task):
+            for day, (_, by_now) in days.items():
+                day_parts[day] = day_parts.get(day, 0.0) + by_now / per_day[task]
+    usual_part = sum(day_parts.values()) / len(day_parts) if day_parts else 0.0
+
+    if days_left and total_left:
+        old_per_day = total_left / days_left
+    else:
+        main = max(per_day, key=lambda t: sum(d[0] for d in week[t].values()), default=None)
+        old_per_day = per_day.get(main, 0)
+    by_now = [d[1] for days in week.values() for d in days.values()]
+    return {
+        'per_day_by_task': {task: round(n) for task, n in per_day.items()},
+        'left_by_task': left,
+        'today_by_task': today,
+        'days_left': round(days_left, 2) if days_left is not None else None,
+        'today_part': round(today_part, 3),
+        'usual_part': round(usual_part, 3),
+        'per_day': round(old_per_day),
+        'usual_by_now': round(sum(by_now) / len(day_parts)) if day_parts else 0,
+    }
+
+
 def _team_detail(user, tz, now, today_start, first_day):
     """What a lead needs to run the day: who works, who runs out of work, what waits."""
     live_batches = {
@@ -159,26 +213,40 @@ def _team_detail(user, tz, now, today_start, first_day):
     # ---- people
     hours = _hours_today(all_images, tz, today_start)
     week_start = today_start - dt.timedelta(days=7)
+    # Classification (one key per image) is many times faster than drawing boxes, so
+    # every speed below is kept per task and never added across tasks.
+    task_of = batch_tasks()
     per_hour = (
         all_images.filter(annotated_at__gte=week_start, annotated_at__lt=today_start, annotated_by__isnull=False)
         .annotate(day=TruncDate('annotated_at', tzinfo=tz), hour=ExtractHour('annotated_at', tzinfo=tz))
-        .values('annotated_by', 'day', 'hour').annotate(n=Count('id'))
+        .values('annotated_by', 'batch_id', 'day', 'hour').annotate(n=Count('id'))
     )
-    # Per person and day of last week: the images of the whole day, and the images done
-    # before the time of day it is now. The second number says how far a person usually is.
+    # Per person, task and day of last week: the images of the whole day, and the images
+    # done before the time of day it is now. The second number says how far a person usually is.
     local_now = now.astimezone(tz)
     week = {}
     for r in per_hour:
-        day = week.setdefault(r['annotated_by'], {}).setdefault(r['day'], [0, 0.0])
+        task = task_of.get(r['batch_id'], 'detection')
+        day = week.setdefault(r['annotated_by'], {}).setdefault(task, {}).setdefault(r['day'], [0, 0.0])
         day[0] += r['n']
         if r['hour'] < local_now.hour:
             day[1] += r['n']
         elif r['hour'] == local_now.hour:
             day[1] += r['n'] * local_now.minute / 60
-    left = {}
+    left, left_task = {}, {}
     for r in (all_images.filter(assigned_to__isnull=False, status__in=['inferred', 'being_annotated'])
-              .values('assigned_to', 'status').annotate(n=Count('id'))):
-        left.setdefault(r['assigned_to'], {})[r['status']] = r['n']
+              .values('assigned_to', 'batch_id', 'status').annotate(n=Count('id'))):
+        person = left.setdefault(r['assigned_to'], {})
+        person[r['status']] = person.get(r['status'], 0) + r['n']
+        tasks = left_task.setdefault(r['assigned_to'], {})
+        task = task_of.get(r['batch_id'], 'detection')
+        tasks[task] = tasks.get(task, 0) + r['n']
+    today_task = {}
+    for r in (all_images.filter(annotated_at__gte=today_start, annotated_by__isnull=False)
+              .values('annotated_by', 'batch_id').annotate(n=Count('id'))):
+        tasks = today_task.setdefault(r['annotated_by'], {})
+        task = task_of.get(r['batch_id'], 'detection')
+        tasks[task] = tasks.get(task, 0) + r['n']
     flagged = {
         r['assigned_to']: r['n'] for r in
         all_images.filter(verification_status='flagged').values('assigned_to').annotate(n=Count('id'))
@@ -204,8 +272,7 @@ def _team_detail(user, tz, now, today_start, first_day):
     for uid, u in users.items():
         name = _name(u['first_name'], u['last_name'], u['username'])
         if uid in hours or uid in left or uid in flagged:
-            days_worked = [d[0] for d in week.get(uid, {}).values()]
-            by_now = [d[1] for d in week.get(uid, {}).values()]
+            pace = _task_pace(week.get(uid, {}), left_task.get(uid, {}), today_task.get(uid, {}))
             annotators.append({
                 'id': uid, 'name': name,
                 'hours': hours.get(uid, {}).get('hours', {}),
@@ -214,9 +281,7 @@ def _team_detail(user, tz, now, today_start, first_day):
                 'not_started': left.get(uid, {}).get('inferred', 0),
                 'in_progress': left.get(uid, {}).get('being_annotated', 0),
                 'flagged': flagged.get(uid, 0),
-                # Images on a normal day: the average of the days this person worked last week.
-                'per_day': round(sum(days_worked) / len(days_worked)) if days_worked else 0,
-                'usual_by_now': round(sum(by_now) / len(by_now)) if by_now else 0,
+                **pace,
             })
         if uid in verified:
             reviewers.append({'id': uid, 'name': name, 'today': verified[uid]['n'], 'last': verified[uid]['last'],

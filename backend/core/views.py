@@ -364,7 +364,8 @@ class UserViewSet(viewsets.ModelViewSet):
         """Get all data annotators with their stats and performance metrics"""
         annotators = User.objects.filter(role='data_annotator', is_active=True)
         stats = []
-        
+        speeds_by_user = workload.speed_by_task([a.id for a in annotators])
+
         for annotator in annotators:
             assigned_images = Image.objects.filter(assigned_to=annotator, is_active=True)
             completed = assigned_images.filter(
@@ -386,28 +387,16 @@ class UserViewSet(viewsets.ModelViewSet):
                 images__assigned_to=annotator
             ).distinct().values('id', 'name')
             
-            # Get overall performance stats
-            try:
-                overall_stats = AnnotatorStats.objects.get(annotator=annotator, batch__isnull=True)
-                performance = {
-                    'avg_seconds_per_frame': round(overall_stats.avg_seconds_per_frame, 1),
-                    'avg_seconds_per_box': round(overall_stats.avg_seconds_per_box, 2),
-                    'avg_boxes_per_second': round(overall_stats.avg_boxes_per_second, 2),
-                    'total_boxes_created': overall_stats.total_boxes_created,
-                    'total_time_spent_seconds': round(overall_stats.total_time_spent_seconds, 0),
-                    'total_images_annotated': overall_stats.total_images_annotated,
-                    'last_annotation_at': overall_stats.last_annotation_at.isoformat() if overall_stats.last_annotation_at else None,
-                }
-            except AnnotatorStats.DoesNotExist:
-                performance = {
-                    'avg_seconds_per_frame': 0,
-                    'avg_seconds_per_box': 0,
-                    'avg_boxes_per_second': 0,
-                    'total_boxes_created': 0,
-                    'total_time_spent_seconds': 0,
-                    'total_images_annotated': 0,
-                    'last_annotation_at': None,
-                }
+            # Speed per task. Classification (one key per image) and detection (drawing
+            # boxes) are never added together: the mix says nothing about either.
+            by_task = {
+                task: workload.performance_numbers(numbers)
+                for task, numbers in speeds_by_user.get(annotator.id, {}).items()
+            }
+            # `performance` stays for the older apps: detection when the person did any,
+            # else classification.
+            performance = by_task.get('detection') or by_task.get('classification') or workload.performance_numbers(
+                {'images': 0, 'boxes': 0, 'time': 0.0, 'last': None})
             
             stats.append({
                 'user': UserSerializer(annotator).data,
@@ -417,7 +406,8 @@ class UserViewSet(viewsets.ModelViewSet):
                 'verified': verified,
                 'pending': assigned_images.count() - completed,
                 'batches': list(batches),
-                'performance': performance
+                'performance': performance,
+                'performance_by_task': by_task,
             })
         
         return Response(stats)
@@ -4969,6 +4959,16 @@ class AnalyticsView(APIView):
         # ?batch=3 or ?batch=3,7 and ?annotator=5. Every number on the page follows them.
         batch_ids = self._id_list(request.query_params.get('batch'))
         annotator_ids = self._id_list(request.query_params.get('annotator'))
+        # ?task=detection or ?task=classification keeps only that task's batches.
+        # Classification is far faster per image, so mixed numbers hide both.
+        task = request.query_params.get('task')
+        requested_batch_ids = batch_ids
+        if task in workload.TASKS:
+            task_batch_ids = set(Batch.objects.filter(workload.task_q(task, prefix='')).values_list('id', flat=True))
+            batch_ids = [b for b in batch_ids if b in task_batch_ids] if batch_ids else sorted(task_batch_ids)
+            batch_ids = batch_ids or [0]  # no batch of this task: match nothing
+        else:
+            task = None
 
         def ann_scope(qs):
             """Apply the filters to an Annotation queryset. The annotator is who made the box."""
@@ -5145,15 +5145,26 @@ class AnalyticsView(APIView):
             annotator_stats_qs = annotator_stats_qs.filter(batch_id__in=batch_ids)
         if annotator_ids:
             annotator_stats_qs = annotator_stats_qs.filter(annotator_id__in=annotator_ids)
-        annotator_stats = annotator_stats_qs.values(
-            'annotator__id',
-            'annotator__username', 'annotator__first_name', 'annotator__last_name'
-        ).annotate(
-            total_images=Sum('total_images_annotated'),
-            total_boxes=Sum('total_boxes_created'),
-            total_time=Sum('total_time_spent_seconds'),
-            avg_speed=Avg('avg_seconds_per_frame')
-        ).order_by('-total_images')[:10]
+        # One row per person and task: classification and detection speeds are never
+        # added together. The speed is total time / total images, not an average of
+        # batch averages (a batch of 5 images would count as much as one of 5,000).
+        tasks_of = workload.batch_tasks()
+        perf = {}
+        for r in annotator_stats_qs.values(
+            'annotator__id', 'annotator__username', 'annotator__first_name', 'annotator__last_name',
+            'batch_id', 'total_images_annotated', 'total_boxes_created', 'total_time_spent_seconds',
+        ):
+            key = (r['annotator__id'], tasks_of.get(r['batch_id'], 'detection'))
+            row = perf.setdefault(key, {**r, 'task': key[1], 'total_images': 0, 'total_boxes': 0, 'total_time': 0.0})
+            row['total_images'] += r['total_images_annotated'] or 0
+            row['total_boxes'] += r['total_boxes_created'] or 0
+            row['total_time'] += r['total_time_spent_seconds'] or 0
+        for row in perf.values():
+            row['avg_speed'] = row['total_time'] / row['total_images'] if row['total_images'] else 0
+        annotator_stats = sorted(
+            (row for row in perf.values() if row['total_images']),
+            key=lambda row: (row['task'] != 'detection', -row['total_images']),
+        )
         
         # === Batch Stats ===
         batch_base_qs = Batch.objects.filter(is_deleted=False)
@@ -5210,11 +5221,12 @@ class AnalyticsView(APIView):
         ]
 
         # === Choices for the filter dropdowns ===
-        filter_batches = list(
-            Batch.objects.filter(
-                is_deleted=False, status__in=['ready', 'in_progress', 'completed']
-            ).order_by('name').values('id', 'name')
+        filter_batches_qs = Batch.objects.filter(
+            is_deleted=False, status__in=['ready', 'in_progress', 'completed']
         )
+        if task:
+            filter_batches_qs = filter_batches_qs.filter(workload.task_q(task, prefix=''))
+        filter_batches = list(filter_batches_qs.order_by('name').values('id', 'name'))
         filter_annotators = [
             {
                 'id': u['id'],
@@ -5283,7 +5295,7 @@ class AnalyticsView(APIView):
             'filters': {
                 'batches': filter_batches,
                 'annotators': filter_annotators,
-                'applied': {'batch': batch_ids, 'annotator': annotator_ids},
+                'applied': {'batch': requested_batch_ids, 'annotator': annotator_ids, 'task': task},
             },
             'by_batch': by_batch,
             'overview': {
@@ -5324,6 +5336,7 @@ class AnalyticsView(APIView):
                     'boxes': item['total_boxes'] or 0,
                     'time_hours': round((item['total_time'] or 0) / 3600, 1),
                     'avg_speed': round(item['avg_speed'] or 0, 1),
+                    'task': item['task'],
                 }
                 for item in annotator_stats
             ],
