@@ -130,11 +130,23 @@ export const batchesAPI = {
   getQualityIssues: (id, params = {}) =>
     api.get(`/batches/${id}/quality_issues/`, { params }),
   getFlaggedImages: (id) => api.get(`/batches/${id}/flagged_images/`),
-  downloadToServer: (id, name, downloadLocally = true, { imageIds, filters } = {}) => {
+  downloadToServer: (id, name, downloadLocally = true, { imageIds, filters, limitCount, pick } = {}) => {
     const payload = { name, download_locally: downloadLocally };
     if (imageIds?.length > 0) payload.image_ids = imageIds;
     if (filters && Object.keys(filters).length > 0) payload.filters = filters;
+    // Export only part of the scope: limitCount images, picked "spread", "random" or "first".
+    if (limitCount != null) {
+      payload.limit_count = limitCount;
+      payload.pick = pick || "spread";
+    }
     return api.post(`/batches/${id}/download_to_server/`, payload);
+  },
+  // How many images an export scope has and about how big they are.
+  getExportEstimate: (id, { imageIds, filters } = {}) => {
+    const payload = {};
+    if (imageIds?.length > 0) payload.image_ids = imageIds;
+    if (filters && Object.keys(filters).length > 0) payload.filters = filters;
+    return api.post(`/batches/${id}/export_estimate/`, payload);
   },
   getServerDownloadStatus: (id) =>
     api.get(`/batches/${id}/server_download_status/`),
@@ -184,6 +196,9 @@ export const assignmentsAPI = {
   reassignImages: (data) => api.post('/assignments/reassign_images/', data),
   getBatchAnnotatorSummary: (batchId) =>
     api.get('/assignments/batch_annotator_summary/', { params: { batch_id: batchId } }),
+  // Speed, images per day and backlog of each annotator, for the assign dialog.
+  getAnnotatorSpeeds: (batchId) =>
+    api.get('/assignments/annotator_speeds/', { params: { batch_id: batchId } }),
 };
 
 // Annotations API

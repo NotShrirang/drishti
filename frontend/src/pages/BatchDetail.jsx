@@ -55,6 +55,7 @@ import {
   FolderInput,
 } from "lucide-react";
 import MoveImagesModal from "../components/MoveImagesModal";
+import ExportAmount from "../components/ExportAmount";
 import { AIMarker, AITag } from "../components/aiadmin/parts";
 import { useAIPresence } from "../components/aiadmin/useAIPresence";
 import { CreateBatchModal, DownloadProgressModal } from "./Batches";
@@ -130,6 +131,8 @@ export default function BatchDetail() {
   const [downloadError, setDownloadError] = useState("");
   const [serverOnly, setServerOnly] = useState(false);
   const [downloadScope, setDownloadScope] = useState("all"); // "all" | "filtered" | "selected"
+  // Export only part of the scope: null for all, else { limitCount, pick }.
+  const [exportLimit, setExportLimit] = useState(null);
   const downloadPollRef = useRef(null);
   const serverOnlyRef = useRef(false);
 
@@ -689,6 +692,15 @@ export default function BatchDetail() {
       setDownloadScope("all");
     }
     setShowDownloadModal(true);
+  };
+
+  // The images the export covers, in the shape the export API takes.
+  const exportScopeOpts = () => {
+    if (downloadScope === "selected") return { imageIds: selectedImages };
+    if (downloadScope === "filtered") return { filters: getFilterParams() };
+    if (downloadScope === "annotated") return { filters: { status: "annotated" } };
+    if (downloadScope === "verified") return { filters: { status: "verified" } };
+    return {};
   };
 
   const handleDeleteSelectedImages = async () => {
@@ -2852,12 +2864,19 @@ export default function BatchDetail() {
                     ))}
                   </div>
 
+                  <ExportAmount
+                    batchId={id}
+                    scopeKey={`${downloadScope}|${downloadScope === "selected" ? selectedImages.length : ""}|${downloadScope === "filtered" ? JSON.stringify(getFilterParams()) : ""}`}
+                    getScopeOpts={exportScopeOpts}
+                    onChange={setExportLimit}
+                  />
+
                   <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 mt-3">
                     <p className="text-xs text-slate-500">
                       Saved to <span className="font-mono font-medium">downloads/{folderPath || batch.name}_&lt;timestamp&gt;/</span> with{" "}
                       <span className="font-mono font-medium">images/</span>,{" "}
                       <span className="font-mono font-medium">labels/</span>, and{" "}
-                      <span className="font-mono font-medium">classes.txt</span> ({{
+                      <span className="font-mono font-medium">classes.txt</span> ({exportLimit?.limitCount ?? {
                         all: batch.total_images,
                         annotated: stats?.status_distribution?.annotated || 0,
                         verified: stats?.status_distribution?.verified || 0,
@@ -3009,16 +3028,7 @@ export default function BatchDetail() {
                     setIsDownloading(true);
                     try {
                       const downloadLocally = !serverOnlyRef.current;
-                      const scopeOpts = {};
-                      if (downloadScope === "selected") {
-                        scopeOpts.imageIds = selectedImages;
-                      } else if (downloadScope === "filtered") {
-                        scopeOpts.filters = getFilterParams();
-                      } else if (downloadScope === "annotated") {
-                        scopeOpts.filters = { status: "annotated" };
-                      } else if (downloadScope === "verified") {
-                        scopeOpts.filters = { status: "verified" };
-                      }
+                      const scopeOpts = { ...exportScopeOpts(), ...(exportLimit || {}) };
                       await batchesAPI.downloadToServer(id, folderPath.trim(), downloadLocally, scopeOpts);
                       // Start polling
                       downloadPollRef.current = setInterval(async () => {
@@ -3061,6 +3071,46 @@ export default function BatchDetail() {
 }
 
 // Smart Assignment Modal with Distribution Algorithms
+function formatDuration(seconds) {
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min`;
+  return `${(seconds / 3600).toFixed(seconds < 36000 ? 1 : 0)} h`;
+}
+
+function formatDays(days) {
+  if (days < 1) return "under 1 day";
+  return `~${days < 10 ? days.toFixed(1) : Math.round(days)} days`;
+}
+
+// One line under an annotator's name: speed, recent output and backlog.
+function AnnotatorSpeedLine({ s, days }) {
+  if (!s) return null;
+  const parts = [];
+  if (s.seconds_per_image) {
+    parts.push(
+      <span key="speed" title={s.speed_source === "project" ? "On this project" : "On all projects (too little work on this one)"}>
+        {s.seconds_per_image} s/img{s.speed_source === "overall" ? "*" : ""}
+      </span>,
+    );
+  } else {
+    parts.push(<span key="speed">no speed yet</span>);
+  }
+  parts.push(
+    <span key="day" title={`${s.done_7d.toLocaleString()} images on ${s.active_days_7d} working day(s) in the last ${days} days`}>
+      {s.per_day != null ? `${s.per_day.toLocaleString()}/day` : "idle 7d"}
+    </span>,
+  );
+  parts.push(
+    <span key="backlog" title={`${s.backlog_this_batch.toLocaleString()} of them in this batch`} className={s.backlog > 0 ? "text-amber-600" : ""}>
+      {s.backlog.toLocaleString()} waiting
+    </span>,
+  );
+  return (
+    <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap gap-x-2">
+      {parts}
+    </p>
+  );
+}
+
 function SmartAssignModal({ batchId, onClose, onSuccess }) {
   const [annotators, setAnnotators] = useState([]);
   const [selectedAnnotators, setSelectedAnnotators] = useState([]);
@@ -3071,6 +3121,9 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
   const [assignOnlyUnassigned, setAssignOnlyUnassigned] = useState(true);
   const [imageStats, setImageStats] = useState({ unassigned: 0, total: 0 });
   const [isLoadingStats, setIsLoadingStats] = useState(true);
+  // Speed, images per day and backlog per annotator id (see workload.py on the server).
+  const [speeds, setSpeeds] = useState({});
+  const [speedInfo, setSpeedInfo] = useState({ recent_days: 7, default_seconds_per_image: 30 });
 
   const imagesToAssign = assignOnlyUnassigned
     ? imageStats.unassigned
@@ -3079,7 +3132,30 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
   useEffect(() => {
     loadAnnotators();
     loadImageStats();
+    assignmentsAPI
+      .getAnnotatorSpeeds(batchId)
+      .then((res) => {
+        setSpeeds(Object.fromEntries(res.data.annotators.map((a) => [a.id, a])));
+        setSpeedInfo(res.data);
+      })
+      .catch((error) => console.error("Failed to load annotator speeds:", error));
   }, []);
+
+  // Images per hour, the same weight the server uses for the speed-based split.
+  const speedWeight = (id) => {
+    const spi = speeds[id]?.seconds_per_image || speedInfo.default_seconds_per_image;
+    return 3600 / spi;
+  };
+
+  // Estimates for one annotator getting `count` more images.
+  const estimateFor = (id, count) => {
+    const s = speeds[id];
+    const spi = s?.seconds_per_image || null;
+    const workSeconds = spi ? count * spi : null;
+    const queue = (s?.backlog || 0) + count;
+    const days = s?.per_day ? queue / s.per_day : null;
+    return { workSeconds, days, backlog: s?.backlog || 0 };
+  };
 
   const loadImageStats = async () => {
     try {
@@ -3137,7 +3213,23 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
 
     const preview = [];
 
-    if (distributionMode === "equal") {
+    if (distributionMode === "speed_based") {
+      // Same as the server: a share by images per hour, the rest to the fastest.
+      const total = selectedAnnotators.reduce((sum, id) => sum + speedWeight(id), 0);
+      const counts = selectedAnnotators.map((id) => Math.floor((imagesToAssign * speedWeight(id)) / total));
+      const left = imagesToAssign - counts.reduce((a, b) => a + b, 0);
+      if (left > 0) {
+        let fastest = 0;
+        selectedAnnotators.forEach((id, i) => {
+          if (speedWeight(id) > speedWeight(selectedAnnotators[fastest])) fastest = i;
+        });
+        counts[fastest] += left;
+      }
+      selectedAnnotators.forEach((id, i) => {
+        const annotator = annotators.find((a) => a.id === id);
+        preview.push({ id, name: annotator?.username || `Annotator ${id}`, count: counts[i] });
+      });
+    } else if (distributionMode === "equal") {
       const perAnnotator = Math.floor(
         imagesToAssign / selectedAnnotators.length,
       );
@@ -3145,6 +3237,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
       selectedAnnotators.forEach((id, i) => {
         const annotator = annotators.find((a) => a.id === id);
         preview.push({
+          id,
           name: annotator?.username || `Annotator ${id}`,
           count: perAnnotator + (i < remainder ? 1 : 0),
         });
@@ -3156,6 +3249,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
         const count = Math.min(fixedCount, remaining);
         remaining -= count;
         preview.push({
+          id,
           name: annotator?.username || `Annotator ${id}`,
           count,
         });
@@ -3165,6 +3259,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
         const annotator = annotators.find((a) => a.id === id);
         const pct = percentages[id] || 0;
         preview.push({
+          id,
           name: annotator?.username || `Annotator ${id}`,
           count: Math.round((imagesToAssign * pct) / 100),
         });
@@ -3177,6 +3272,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
       selectedAnnotators.forEach((id, i) => {
         const annotator = annotators.find((a) => a.id === id);
         preview.push({
+          id,
           name: annotator?.username || `Annotator ${id}`,
           count: perAnnotator + (i < remainder ? 1 : 0),
         });
@@ -3362,7 +3458,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
               <label className="block text-sm font-semibold text-slate-700 mb-3">
                 Select Annotators
               </label>
-              <div className="grid grid-cols-2 gap-3 max-h-48 overflow-y-auto p-1">
+              <div className="grid grid-cols-2 gap-3 max-h-72 overflow-y-auto p-1">
                 {annotators.map((annotator) => (
                   <button
                     key={annotator.id}
@@ -3390,6 +3486,7 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
                       <p className="text-xs text-slate-500">
                         @{annotator.username}
                       </p>
+                      <AnnotatorSpeedLine s={speeds[annotator.id]} days={speedInfo.recent_days} />
                     </div>
                     {selectedAnnotators.includes(annotator.id) && (
                       <CheckCircle className="w-5 h-5 text-blue-600" />
@@ -3447,17 +3544,35 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
                   Assignment Preview
                 </h4>
                 <div className="space-y-2">
-                  {preview.map((p, i) => (
-                    <div
-                      key={i}
-                      className="flex items-center justify-between text-sm"
-                    >
-                      <span className="text-slate-600">{p.name}</span>
-                      <span className="font-semibold text-slate-800">
-                        {p.count} images
-                      </span>
-                    </div>
-                  ))}
+                  <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-4 text-xs text-slate-400">
+                    <span>Annotator</span>
+                    <span className="text-right w-24">New images</span>
+                    <span className="text-right w-24">Work time</span>
+                    <span className="text-right w-36">Done in (with backlog)</span>
+                  </div>
+                  {preview.map((p, i) => {
+                    const est = estimateFor(p.id, p.count);
+                    return (
+                      <div
+                        key={i}
+                        className="grid grid-cols-[1fr_auto_auto_auto] gap-x-4 items-center text-sm"
+                      >
+                        <span className="text-slate-600 truncate">{p.name}</span>
+                        <span className="font-semibold text-slate-800 text-right w-24">
+                          {p.count.toLocaleString()}
+                        </span>
+                        <span className="text-slate-700 text-right w-24">
+                          {est.workSeconds != null ? formatDuration(est.workSeconds) : "–"}
+                        </span>
+                        <span
+                          className="text-slate-700 text-right w-36"
+                          title={`${est.backlog.toLocaleString()} images already waiting`}
+                        >
+                          {est.days != null ? formatDays(est.days) : "no recent work"}
+                        </span>
+                      </div>
+                    );
+                  })}
                   <div className="border-t border-slate-200 pt-2 mt-2 flex items-center justify-between text-sm font-bold">
                     <span className="text-slate-700">Total</span>
                     <span
@@ -3470,6 +3585,22 @@ function SmartAssignModal({ batchId, onClose, onSuccess }) {
                       {totalPreview} / {imagesToAssign}
                     </span>
                   </div>
+                  {(() => {
+                    const known = preview
+                      .filter((p) => p.count > 0)
+                      .map((p) => estimateFor(p.id, p.count).days)
+                      .filter((d) => d != null);
+                    if (known.length === 0) return null;
+                    return (
+                      <p className="text-xs text-slate-500 pt-1">
+                        Everyone is done in about{" "}
+                        <span className="font-semibold text-slate-700">{formatDays(Math.max(...known))}</span>{" "}
+                        (the slowest person sets the pace). Work time uses each person's recorded seconds per
+                        image. "Done in" uses their images per working day over the last{" "}
+                        {speedInfo.recent_days} days, plus the images already waiting for them.
+                      </p>
+                    );
+                  })()}
                 </div>
               </div>
             )}

@@ -38,6 +38,7 @@ from .utils import (
     run_yolo_inference_batch, get_video_info, count_frames_to_extract
 )
 from .storage import r2_storage, R2Source, R2SourceError
+from . import workload
 from .image_events import Change
 from .project_views import project_from_request, client_supports_classification
 from .classification import (
@@ -2063,15 +2064,24 @@ class BatchViewSet(viewsets.ModelViewSet):
         folder_name = f"{safe_name}_{timestamp}"
         folder_path = os.path.join('/downloads', folder_name)
 
-        # Build image queryset based on scope
-        image_qs = batch.images.filter(is_active=True)
-        if image_ids:
-            image_qs = image_qs.filter(id__in=image_ids)
-        elif filters:
-            image_qs = self._apply_image_filters_from_dict(image_qs, filters)
+        # Resolve IDs upfront before spawning thread. Same order as the export (file name).
+        resolved_image_ids = list(
+            self._export_scope(batch, image_ids, filters).order_by('filename').values_list('id', flat=True))
 
-        # Resolve IDs upfront before spawning thread
-        resolved_image_ids = list(image_qs.values_list('id', flat=True))
+        # Optional: export only a part of the scope (a percent or a size limit, worked out
+        # into a number of images by the dialog).
+        limit_count = request.data.get('limit_count')
+        if limit_count not in (None, ''):
+            try:
+                limit_count = int(limit_count)
+            except (TypeError, ValueError):
+                return Response({'error': 'limit_count must be a whole number'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            pick = request.data.get('pick') or 'spread'
+            if pick not in workload.PICKS:
+                return Response({'error': f'pick must be one of {", ".join(workload.PICKS)}'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            resolved_image_ids = workload.pick_subset(resolved_image_ids, limit_count, pick)
         total_images = len(resolved_image_ids)
 
         if total_images == 0:
@@ -2123,6 +2133,34 @@ class BatchViewSet(viewsets.ModelViewSet):
             'message': 'Export started',
             'total_images': total_images,
             'folder_path': folder_path,
+        })
+
+    def _export_scope(self, batch, image_ids=None, filters=None):
+        """The images an export covers: chosen ids, else the filters, else the whole batch."""
+        image_qs = batch.images.filter(is_active=True)
+        if image_ids:
+            image_qs = image_qs.filter(id__in=image_ids)
+        elif filters:
+            image_qs = self._apply_image_filters_from_dict(image_qs, filters)
+        return image_qs
+
+    @action(detail=True, methods=['post'])
+    def export_estimate(self, request, pk=None):
+        """How many images an export scope has, and about how big they are.
+
+        Body: the same image_ids / filters as download_to_server. Answers count,
+        avg_bytes and total_bytes (both null when no file could be measured).
+        """
+        batch = self.get_object()
+        if request.user.role not in ('super_admin', 'ml_engineer', 'data_admin'):
+            return Response({'error': 'Only admins can export batches'}, status=status.HTTP_403_FORBIDDEN)
+        paths = list(self._export_scope(batch, request.data.get('image_ids'), request.data.get('filters'))
+                     .order_by('filename').values_list('file_path', flat=True))
+        avg = workload.estimate_bytes(paths)
+        return Response({
+            'count': len(paths),
+            'avg_bytes': round(avg) if avg else None,
+            'total_bytes': round(avg * len(paths)) if avg else None,
         })
 
     def _download_batch_to_server_async(self, batch_id, folder_path, create_zip=False, image_ids=None):
@@ -4148,6 +4186,21 @@ class AssignmentViewSet(viewsets.ModelViewSet):
         assignments = Assignment.objects.filter(batch_id=batch_id)
         return Response(AssignmentSerializer(assignments, many=True).data)
     
+    @action(detail=False, methods=['get'])
+    def annotator_speeds(self, request):
+        """Speed, daily output and backlog of each annotator, for the assign dialog. ?batch_id=."""
+        if request.user.role not in ('super_admin', 'ml_engineer', 'data_admin'):
+            return Response({'error': 'Only admins can see annotator speeds'}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            batch = Batch.objects.get(id=int(request.query_params.get('batch_id')))
+        except (TypeError, ValueError, Batch.DoesNotExist):
+            return Response({'error': 'Batch not found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({
+            'recent_days': workload.RECENT_DAYS,
+            'default_seconds_per_image': workload.DEFAULT_SECONDS_PER_IMAGE,
+            'annotators': workload.annotator_speeds(batch),
+        })
+
     @action(detail=False, methods=['post'])
     def smart_assign(self, request):
         """Smart image assignment with various distribution algorithms"""
@@ -4234,17 +4287,10 @@ class AssignmentViewSet(viewsets.ModelViewSet):
             # Distribute based on annotator speeds (faster annotators get more)
             annotator_ids = [a['annotator_id'] for a in allocations]
             
-            # Get speeds for each annotator
-            speeds = {}
-            for annotator_id in annotator_ids:
-                try:
-                    stats = AnnotatorStats.objects.get(annotator_id=annotator_id, batch=batch)
-                    # Use boxes per second as speed metric (higher is faster)
-                    speeds[annotator_id] = max(stats.avg_boxes_per_second, 0.01)
-                except AnnotatorStats.DoesNotExist:
-                    # Default speed for new annotators
-                    speeds[annotator_id] = 0.1
-            
+            # Images per hour of each annotator on this project (the assign dialog shows the same).
+            weights = workload.speed_weights(workload.annotator_speeds(batch, annotator_ids))
+            speeds = {aid: weights.get(aid, 3600 / workload.DEFAULT_SECONDS_PER_IMAGE) for aid in annotator_ids}
+
             total_speed = sum(speeds.values())
             idx = 0
             for annotator_id in annotator_ids:
