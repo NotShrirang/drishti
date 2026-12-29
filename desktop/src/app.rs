@@ -1248,6 +1248,8 @@ impl App {
                         self.ann.boxes = d.annotations.clone();
                         self.ann.detail = Some(d);
                     }
+                    // The picture did not load, but a merge conflict can still be resolved.
+                    self.load_conflict();
                 }
             }
         } else if let (Some(d), Some(p)) = (detail, pixels) {
@@ -1941,23 +1943,46 @@ impl App {
 
     /// The banner's "Open" button: go to the next image with a merge conflict. The image
     /// on screen is skipped, so a second click moves on to the next one.
+    /// The conflicts open as their own short list, like the Flagged tab. The image table may
+    /// not hold the image (filters, or the server sorts it onto another page), and then the
+    /// app used to open a nearby image without the conflict bar.
     pub fn open_next_conflict(&mut self, ctx: &egui::Context) {
-        let Some(b) = &self.backend else { return };
+        let Some(b) = self.backend.clone() else { return };
         let current = if self.screen == Screen::Annotate { self.ann.image_id } else { None };
         let next = {
             let ob = b.outbox.lock().unwrap();
-            ob.conflicts
-                .iter()
-                .find(|c| Some(c.mine.image_id) != current)
-                .map(|c| (c.mine.batch_id, c.mine.image_id))
+            ob.conflicts.iter().find(|c| Some(c.mine.image_id) != current).map(|c| {
+                let batch = c.mine.batch_id;
+                let items: Vec<ImageListItem> = ob.conflicts.iter().filter(|o| o.mine.batch_id == batch).map(conflict_row).collect();
+                (batch, c.mine.image_id, items)
+            })
         };
-        if let Some((batch, image)) = next {
-            self.open_image_in_batch(ctx, batch, image);
+        let Some((batch, image, items)) = next else { return };
+        if !self.open_work_batch(ctx, batch) {
+            return;
         }
+        let index = items.iter().position(|i| i.id == image).unwrap_or(0);
+        self.open_review_list(ctx, items, index, "Merge conflicts");
     }
 
     /// Open one image of a batch on the annotate screen, if the batch is in this user's work.
     fn open_image_in_batch(&mut self, ctx: &egui::Context, batch: i64, image: i64) {
+        if !self.open_work_batch(ctx, batch) {
+            return;
+        }
+        if let Some(b) = &self.backend {
+            b.store.save_last_image(batch, image, 1);
+        }
+        if let Some(l) = self.list.as_mut() {
+            l.last_image = Some(image);
+            l.around = Some(image);
+            l.open_after_page = true;
+        }
+        self.request_page();
+    }
+
+    /// Open the image list of a batch from this user's work. False if it is not there.
+    fn open_work_batch(&mut self, ctx: &egui::Context, batch: i64) -> bool {
         let mb = if self.is_admin() {
             self.work.batches.as_ref().and_then(|l| l.iter().find(|b| b.id == batch)).map(|b| MyWorkBatch {
                 batch: b.clone(),
@@ -1970,7 +1995,7 @@ impl App {
         };
         let Some(mb) = mb else {
             self.toast(ctx, "That image is not in your work list.", true);
-            return;
+            return false;
         };
         self.notif_open = false;
         if self.screen == Screen::Annotate {
@@ -1983,15 +2008,7 @@ impl App {
         } else {
             self.open_batch(&mb);
         }
-        if let Some(b) = &self.backend {
-            b.store.save_last_image(batch, image, 1);
-        }
-        if let Some(l) = self.list.as_mut() {
-            l.last_image = Some(image);
-            l.around = Some(image);
-            l.open_after_page = true;
-        }
-        self.request_page();
+        true
     }
 
     // -----------------------------------------------------------------------
@@ -2094,5 +2111,21 @@ impl eframe::App for App {
         if let Some(b) = &self.backend {
             b.shutdown();
         }
+    }
+}
+
+/// A row for the "Merge conflicts" list, from the server's copy saved with the conflict.
+fn conflict_row(c: &ConflictItem) -> ImageListItem {
+    let s = &c.server;
+    ImageListItem {
+        id: c.mine.image_id,
+        filename: s.filename.clone(),
+        status: s.status.clone(),
+        verification_status: s.verification_status.clone(),
+        annotated_by_name: s.annotated_by_name.clone(),
+        annotation_count: s.annotations.len() as i64,
+        width: s.width,
+        height: s.height,
+        ..Default::default()
     }
 }
