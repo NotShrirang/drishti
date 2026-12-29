@@ -253,7 +253,8 @@ services:
   # Runs "manage.py mcp_server" on port 8010. Claude signs in with OAuth and a normal Drishti
   # login, and each tool calls the API of "backend" as that user. See docs/mcp.md.
   # Set MCP_PUBLIC_URL in backend/.env to the address clients use, for example
-  # https://mcp.example.com. Only this port should be made public, never the web app.
+  # https://mcp.example.com. Or share the web app's address: the web app's nginx sends /mcp
+  # here, with MCP_AUTH_PREFIX=/mcp (see docs/mcp.md).
   mcp:
     container_name: "drishti-mcp"
     build:

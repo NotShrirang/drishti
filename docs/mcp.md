@@ -65,6 +65,22 @@ Make only the MCP server public, never the web app or the API:
 3. Check that the data may pass through the Claude apps. Tool results go to the Claude client
    that called them.
 
+### Making it public on the web app's host name
+
+When the web app already has a public HTTPS address, the MCP server can share it at `/mcp`.
+The web app's nginx (`frontend/nginx.conf`) sends `/mcp`, `/mcp/...` and the two OAuth
+discovery documents under `/.well-known/` to the `mcp` service.
+
+1. Set `MCP_PUBLIC_URL` to the web app's address, for example `https://drishti.example.com`.
+2. Set `MCP_AUTH_PREFIX=/mcp`. The sign-in pages are then `/mcp/authorize`, `/mcp/token`,
+   `/mcp/register`, `/mcp/revoke` and `/mcp/login`, so they do not clash with the web app's
+   own `/login`. nginx cuts the prefix off before it passes them on.
+3. Set `MCP_TRUST_PROXY=1`, because the requests now come through nginx.
+4. Restart the `mcp` and `backend` services. The connector address is
+   `https://drishti.example.com/mcp`.
+
+Port 8010 then does not need to be public at all.
+
 ## Connecting
 
 - **claude.ai and the apps:** Settings, Connectors, add a custom connector with the address from
@@ -89,6 +105,7 @@ Make only the MCP server public, never the web app or the API:
 | Variable | Default | Meaning |
 |---|---|---|
 | `MCP_PUBLIC_URL` | `http://localhost:8010` | The address clients use. |
+| `MCP_AUTH_PREFIX` | none | A path for the sign-in pages, for example `/mcp` when the server shares the web app's host name. |
 | `MCP_PORT` | `8010` | The port the server listens on. |
 | `MCP_API_URL` | `http://backend:8000` | Where the tools reach the REST API. |
 | `MCP_TRUST_PROXY` | off | `1` to read the caller's address from proxy headers. |

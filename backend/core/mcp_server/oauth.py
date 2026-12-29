@@ -71,6 +71,16 @@ def public_url():
     return os.environ.get('MCP_PUBLIC_URL', 'http://localhost:8010').rstrip('/')
 
 
+def issuer_url():
+    """The address of the sign-in pages (/authorize, /token, /register, /revoke, /login).
+    MCP_AUTH_PREFIX puts them under a path, for example "/mcp" when the server shares the web
+    app's host name: the web app's own /login stays free, and its proxy strips the prefix."""
+    prefix = os.environ.get('MCP_AUTH_PREFIX', '').strip().rstrip('/')
+    if prefix and not prefix.startswith('/'):
+        prefix = '/' + prefix
+    return public_url() + prefix
+
+
 def db(fn):
     """Run a database step from async code. This process lives for days, so a connection
     that died (for example after a database restart) is replaced first."""
@@ -224,7 +234,7 @@ class DrishtiOAuthProvider:
             'client_name': client.client_name or 'An MCP client',
         }
         await db(_save_token)('request', raw, client.client_id, REQUEST_SECONDS, None, data)
-        return f'{public_url()}/login?request={raw}'
+        return f'{issuer_url()}/login?request={raw}'
 
     async def load_authorization_code(self, client, authorization_code):
         row = await db(_live_row)('code', authorization_code, client.client_id)
@@ -322,7 +332,7 @@ button.cancel {{ background: #fff; color: #334155; border-color: #cbd5e1; }}
 <li>start crop jobs, create and change training jobs, start and stop runs, and control the AI admin</li></ul>
 <p>It can not delete anything or manage users. You can end this access any time on your Drishti Profile page.</p>
 {error}
-<form method="post" action="/login">
+<form method="post" action="login">
 <input type="hidden" name="request" value="{request}">
 <label>Username<input name="username" autocomplete="username" required autofocus value="{username}"></label>
 <label>Password<input name="password" type="password" autocomplete="current-password" required></label>

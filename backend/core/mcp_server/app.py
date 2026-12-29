@@ -8,7 +8,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .oauth import SCOPE, DrishtiOAuthProvider, login_page, public_url
+from .oauth import SCOPE, DrishtiOAuthProvider, issuer_url, login_page, public_url
 from .tools import register
 
 INSTRUCTIONS = """Tools for Drishti, an image annotation and model training tool.
@@ -47,7 +47,7 @@ def build():
         instructions=INSTRUCTIONS,
         auth_server_provider=DrishtiOAuthProvider(),
         auth=AuthSettings(
-            issuer_url=url,
+            issuer_url=issuer_url(),
             resource_server_url=f'{url}/mcp',
             required_scopes=[SCOPE],
             client_registration_options=ClientRegistrationOptions(
