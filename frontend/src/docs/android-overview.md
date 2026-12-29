@@ -6,11 +6,24 @@ To install it, see [Install on Android](/docs/install-android). To sign in, see 
 
 ## Moving around
 
-**Bottom bar**: **Home**, **Projects**, **My Work**. Admins also get **Users**.
+**Bottom bar**: the third tab is the main job of your role.
 
-**Top bar**: the menu button, the **Search** field, the sync pill and your avatar.
+| Role | Bottom bar |
+|---|---|
+| Data Annotator | **Home**, **Projects**, **My Work** |
+| Data Admin, Super Admin | **Home**, **Projects**, **Review**, **Users** |
+| ML Engineer | **Home**, **Projects**, **Training**, **Users** |
 
-**Drawer** (menu button): the same pages, plus **Profile** and **Settings**. Admins also get **Models** and **Trash**. ML Engineers and Super Admins also get **Analytics**.
+**Top bar**: the menu button, the **Search** field, the bell for [notifications](#notifications), the sync pill and your avatar.
+
+**Drawer** (menu button): the tabs of the bottom bar, then two groups.
+
+| Group | Items |
+|---|---|
+| **Manage** (admins) | **My Work** (for roles without a My Work tab), **Training** (Super Admins), **AI Verification**, **Models**, **Analytics** (ML Engineers and Super Admins), **Trash** |
+| **You** (everyone) | **Profile**, **Settings**, **Help** and **Downloads** |
+
+**Help** and **Downloads** open these pages of the web app in the phone's browser.
 
 Tips:
 
@@ -35,7 +48,31 @@ The heading says "Hi" with your name. Your role is below it.
 - **Where the images are**: Not assigned, Waiting to start, Being annotated, Waiting for review, Verified.
 - **Needs attention**: batches that are busy or failed, images that are not assigned, images flagged as wrong. Or "All clear".
 - **Team today** and **Recent batches**.
+- **Team dashboard**: opens the full team view. See [Admin tools](/docs/android-admin#team-dashboard).
 - The button **New batch**.
+
+For Data Admins and Super Admins, a tap on flagged images opens the **Review** tab.
+
+## Notifications
+
+The bell is in the top bar. A badge on it shows the number of unread messages.
+
+1. Tap the bell. The **Notifications** page opens.
+2. Unread messages have a coloured background and a dot.
+3. Tap a message. If it is about an image, the image opens on the annotate screen. If it is about a training run, the run opens.
+4. **Mark all as read** clears the badge.
+
+Messages are about AI admin fixes, tickets and finished training runs. Annotators also see a card at the top, for example "The AI admin fixed 3 of your boxes and flagged 1 of your images. You raised 1 ticket and won 0."
+
+The app checks for new messages once a minute while it runs. New messages can also show in the phone's notification shade. See [Settings](/docs/android-settings#phone-notifications).
+
+## Review (Data Admins and Super Admins)
+
+The **Review** tab lists the work waiting for you to check. See [Admin tools](/docs/android-admin#the-review-tab).
+
+## Training (ML Engineers)
+
+The **Training** tab lists training jobs and runs. Super Admins open it from the drawer. See [Admin tools](/docs/android-admin#training).
 
 ## Projects
 
@@ -76,7 +113,7 @@ Long press a thumbnail to start selecting. Then tap more, or tap **All N**. The 
 
 ## My Work
 
-My Work lists the projects with images assigned to you. Tap a project to see your batches in it.
+My Work lists the projects with images assigned to you. Tap a project to see your batches in it. Annotators find it in the bottom bar. Other roles find it in the drawer, under **Manage**.
 
 - The card **Left to annotate** shows "N of M done, in K batches".
 - Each project card shows the number of batches and "N of M done".
@@ -88,6 +125,7 @@ My Work lists the projects with images assigned to you. Tap a project to see you
 - The chips **All**, **Not started**, **In progress** and **Annotated** filter the list. **Flagged** shows the images a reviewer sent back.
 - Annotators do not see verified images here. Admins also get a **Verified** chip.
 - Each row shows the number, the file name, the status, the box count and the size. A red line shows the flag reason. An icon shows that the image is on this phone.
+- A line "Merge conflict: open the image to pick a version" means someone else changed the boxes after you edited them. See [Merge conflicts](/docs/android-annotate#merge-conflicts).
 - Tap a row to annotate that image.
 - The list has 100 images per page. The pager is at the bottom.
 - **Continue annotating** opens the image you had open last in this batch. If you have not opened one yet, it opens the first image that is not done. This is the same for reviewers.

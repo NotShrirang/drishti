@@ -11,8 +11,10 @@ To install it, see [Windows](/docs/install-windows) or [Linux](/docs/install-lin
 | Draw and edit boxes | Create batches or upload data |
 | Work offline and sync later | Add or edit classes |
 | Fix flagged images | Assign or reassign images |
-| Admins: verify, flag, quality check, stats | Export |
-| Update itself | Manage users or models |
+| See the AI admin's results and raise tickets | Change the AI admin's settings |
+| Show notifications | Export |
+| Admins: verify, flag, quality check, stats | Manage users or models |
+| Update itself | |
 
 For everything in the right column, use the web app.
 
@@ -38,11 +40,14 @@ This screen shows the batches of the project you opened. Annotators see **My Wor
 
 **Top bar, right side**
 
-- The connection badge: **Online** (green) or **Offline** (red), and **N to sync** or **All synced**.
+- **Update to v...**: only when a new version is out. See [Updates](/docs/desktop-updates).
+- The connection badge: **Online** (green) when the server answers, and **N to sync** or **All synced**. When the server does not answer, a red ribbon shows at the top of the window. See [The ribbon at the top](#the-ribbon-at-the-top).
 - Your name and role.
+- The bell (🔔). See [Notifications](#notifications).
+- **Shortcuts**: see and change the keys.
+- **⚙ Settings**: the disk space that each batch uses on this PC. See [Offline and sync](/docs/desktop-offline#free-up-disk-space).
 - **Refresh**: loads the list again from the server.
 - **Log out**.
-- **Update to v...**: only when a new version is out. See [Updates](/docs/desktop-updates).
 
 **Summary line**
 
@@ -50,7 +55,7 @@ This screen shows the batches of the project you opened. Annotators see **My Wor
 |---|---|
 | **Assigned**, **Completed**, **Pending** and a progress bar | **N batches**, **Images**, **Annotated**, **Verified**, **QA issues** |
 
-Then, for everyone: **Offline cache** (size of the images kept on this PC), **Clear cache**, **N rejected changes** (only if there are any), **App v...** and **Check for updates**.
+Then, for everyone: **Offline cache** (size of the images kept on this PC), **Manage** (opens **Settings**), **N rejected changes** (only if there are any), **App v...** and **Check for updates**.
 
 **The table**
 
@@ -72,7 +77,7 @@ If the list says "No assignments yet", no images are assigned to you. Ask your a
 
 ## The image list of a batch
 
-**Top bar**: **My Work** (or **Batches**) goes back to the batches of the project. Then the batch name, "done/total done", **Refresh**, and **Continue**.
+**Top bar**: **My Work** (or **Batches**) goes back to the batches of the project. Then the batch name, "done/total done", **Refresh**, and **Continue**. On the right: the connection badge and the bell.
 
 **Continue** opens the image you had open last in this batch, also when it is on another page. The app remembers it when you go back to the list or to My Work, and after a restart. If that image has left your list, the next one after it opens. If you have not opened an image yet, the first image on this page that still needs work opens. This is the same for reviewers.
 
@@ -111,11 +116,34 @@ Columns: **#**, **Filename**, **Status**, **Review**, **Boxes**, **Classes**, **
 
 - In a classification batch the **Classes** column is named **Class** and shows the one class of the image. **Boxes** shows "-".
 - Click a column header to sort. Click again to reverse. A third click goes back to the normal order.
-- **On this PC** shows **Saved** when the image is kept offline, and **Not synced** when it has changes that are not sent yet.
+- **On this PC** shows **Saved** when the image is kept offline, and **Not synced** when it has changes that are not sent yet. It shows **⚠ Merge conflict** (amber) when someone else changed the boxes and you must pick which boxes to keep. See [Merge conflicts](/docs/desktop-annotate#merge-conflicts).
+- A small blue **AI** mark next to the review state means the AI admin did something to the image. Point at it to see what: "Flagged by the AI admin", "Verified by the AI admin", "The AI admin fixed boxes of this image", or "You raised a ticket against the AI admin".
 - Double-click a row, or select it and press Enter, to open the image.
 - Up and Down move the selection.
 
 The list has 100 images per page. Use **Previous page** and **Next page** at the bottom.
+
+## The ribbon at the top
+
+A coloured ribbon shows across the top of every screen (after sign-in) in two cases.
+
+| Ribbon | Meaning |
+|---|---|
+| Red, with the reason the server cannot be reached | The app is offline. Your changes are saved on this PC. **Try now** checks for the server at once. See [Offline and sync](/docs/desktop-offline#why-the-server-cannot-be-reached). |
+| Amber, "⚠ N images have a merge conflict" | Someone else changed the boxes of images you edited. **Open** goes to them. See [Merge conflicts](/docs/desktop-annotate#merge-conflicts). |
+
+The ribbon goes away by itself when the server is back and no merge conflict is left.
+
+## Notifications
+
+The bell (🔔) is in the top bar of the project list, the work list and the image list, and in the status bar of the annotate screen. When you have unread messages, it shows the number in amber.
+
+1. Click the bell. The **Notifications** window opens.
+2. Unread messages are in bold on a blue background.
+3. Click a message that says "Click to open the image". The app opens that image.
+4. **Mark all as read** clears the number.
+
+The app asks the server for new messages once a minute. Typical messages: the AI admin changed your work, or your ticket was answered. On an older server without notifications, the bell is hidden.
 
 ## The annotate screen
 

@@ -26,10 +26,10 @@ See [Roles](/docs/roles) for what each role can do. Any admin can create a user 
 The web app has no screen for these:
 
 - Reset the password of another user.
-- Turn off or delete an account.
+- Delete an account. You can only switch it off. See [Deactivate a user](#deactivate-a-user).
 - Change a role, a name or an email.
 
-The Android app can edit a user and turn an account off with the switch **Can sign in**. See [Android app: admin tools](/docs/android-admin#users). For a password reset, ask the person who runs the server.
+The Android app can edit a user. See [Android app: admin tools](/docs/android-admin#users). For a password reset, ask the person who runs the server.
 
 A username can be changed with the pencil icon in the table, on a wide screen. Only Data Admins and ML Engineers see the pencil.
 
@@ -49,14 +49,20 @@ One row for each annotator, over all batches.
 | **Pending** | Their images that are not done yet. |
 | **Progress** | Done as a percent of assigned. |
 
-Click **Show Speeds** for more columns:
+Click **Show Speeds** for more columns. **Hide Speeds** hides them again.
 
 | Column | Meaning |
 |---|---|
-| **Per Frame** | Average time for one image. |
+| **Per Image (boxes)** | Average time for one image in box batches. |
+| **Per Image (classify)** | Average time for one image in classification batches. |
 | **Per Box** | Average time for one box. |
 | **Boxes/min** | Boxes per minute. |
-| **Total Boxes**, **Total Time** | Sums over all their work. |
+| **Total Boxes** | Boxes made in box batches. |
+| **Total Time** | Work time of both tasks together. |
+
+"N/A" means the person has no recorded work of that kind. Hover over a per image number to see how many images it is based on.
+
+The two tasks are kept apart because classifying is one key per image. It takes a second or two. Drawing boxes takes much longer. One average of both would be wrong for both tasks.
 
 > **Note:** Breaks longer than 60 seconds are not counted as work time. In the web app, time is only recorded when the annotator saves by hand with Ctrl+S. The desktop and Android apps send the time with every save. So speed numbers of people who annotate in the browser can be too low or missing.
 

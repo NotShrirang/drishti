@@ -54,6 +54,10 @@ Go to the next image without changing anything. There is no skip button. The ima
 
 After fixing, mark the image as fixed. See [the flag and fix loop](/docs/web-review#the-flag-and-fix-loop).
 
+### What does the blue "Flagged by AI Admin" tag mean?
+
+The AI admin (a program that checks images) found a problem on your image. If you think it is wrong, raise a ticket. See [What annotators see](/docs/web-ai-admin#what-annotators-see).
+
 ### I deleted an image by mistake
 
 It is in Trash. Ask an admin to restore it.
@@ -72,11 +76,35 @@ In the web app, no. It needs the network to save.
 
 Breaks longer than 60 seconds are not counted. In the web app, time is only recorded when you save by hand with `Ctrl+S`.
 
+### Why do I see a merge conflict?
+
+Someone changed the boxes of the image after you opened it. It can be a reviewer, the AI admin, or you in another tab or app. The server refused your save, so nothing was overwritten. Pick **Keep mine**, **Take theirs** or **Keep both**. See [Merge conflict](/docs/web-annotate#merge-conflict).
+
+### What is the bell in the sidebar?
+
+**Notifications**. It tells you when the AI admin changed a box on your image, when your ticket is closed, and when your training run is done or failed. Click a message to open the image or the run. See [Notifications](/docs/web-dashboard#notifications).
+
 ## For admins
 
 ### Annotators do not see the new batch
 
 Assign images to them. Annotators only see batches in which they have images. See [Assigning work](/docs/web-assign#assign-images).
+
+### Can I assign only some of the images now?
+
+Yes. In **Assign**, under **How many to assign**, pick **Percent** or **Number**. The images are taken in import order, and the rest stay unassigned for later. See [Assign images](/docs/web-assign#assign-images).
+
+### How does Speed-Based assigning decide?
+
+It splits the images so that everyone finishes this batch at about the same time. It uses each person's images per day on this project, and the images they already have pending in this batch. See [Speed-Based](/docs/web-assign#speed-based).
+
+### Why are classification speeds shown apart from box speeds?
+
+Classifying is one key per image and takes a second or two. Drawing boxes takes much longer per image. One average of both would be wrong for both tasks. So the Users page, Analytics, the Dashboard and the assign window keep each task apart. See [Users](/docs/web-users#annotator-progress-performance) and [Analytics](/docs/web-analytics#annotator-speed-per-task).
+
+### Who changed this image?
+
+The server keeps a record of every change to every image. The web app has no screen for it yet. Ask the person who runs the server. See [Image history](/docs/web-annotate#image-history).
 
 ### My upload fails or stops
 
@@ -100,7 +128,11 @@ No. YOLO is the only export format.
 
 ### The export has fewer images than I expected
 
-**Annotated Images** leaves out verified images. Pick **Verified Images** or **All Images**. See [Export](/docs/web-export).
+**Annotated Images** leaves out verified images. Pick **Verified Images** or **All Images**. Also check that **How much** is set to **All**. See [Export](/docs/web-export).
+
+### The batch is too big to export
+
+Export a part of it. In **Download**, under **How much**, pick **Percent** or **Size limit**. See [Export a part of a batch](/docs/web-export#export-a-part-of-a-batch).
 
 ### The quality check stopped
 
@@ -108,7 +140,11 @@ It runs in your browser tab, or in the app that started it. Closing the tab or t
 
 ### How do I turn off an account?
 
-In the Android app: **Users**, tap the user, turn off **Can sign in**. The web app has no screen for this.
+On the web: **Users**, then **Deactivate** in the user's row. See [Deactivate a user](/docs/web-users#deactivate-a-user). In the Android app: **Users**, tap the user, turn off **Can sign in**.
+
+### Can Claude work with Drishti?
+
+Yes, for admins. Connect Claude with the address on your Profile page. See [Use Drishti from Claude (MCP)](/docs/mcp).
 
 ### How do I undo "Mark Completed"?
 

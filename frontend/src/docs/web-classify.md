@@ -14,6 +14,14 @@ Open the project and press **New Batch**. A classification project takes image b
 - If the zip has **one folder per class**, the folder names become the classes. Each image gets the class of its folder as a first draft. Its status stays "Not started" until a person confirms it.
 - A zip with only one folder is read as a plain wrapper, not as a class.
 
+## Make a batch from the boxes of a detection project
+
+A detection project can fill a classification batch for you. Each box is cut out and saved as one image with the class of the box. Open the detection project and click **Make classification data**. See [Classification data from boxes](/docs/web-crops).
+
+## Train a classifier
+
+The **Training** page can train a classifier on the images of classification projects. See [Train a classifier](/docs/web-training#train-a-classifier).
+
 ## Classify images
 
 **Start Annotating**, an image tile, or **Continue** on My Work opens the classify screen.

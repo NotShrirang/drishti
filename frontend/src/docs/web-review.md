@@ -7,6 +7,8 @@ There are two ways to check the work in a batch:
 
 Only admins can verify, flag and run the quality check.
 
+In detection projects, the AI admin can also check annotated images and verify or flag them. Its flags reach the annotator like flags from a person. See [AI Verification](/docs/web-ai-admin).
+
 ## Verify an image
 
 Open the image in the annotate screen.

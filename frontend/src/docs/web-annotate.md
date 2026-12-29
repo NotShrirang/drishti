@@ -81,6 +81,8 @@ On a Mac, use Cmd in place of Ctrl. The keys do nothing while the cursor is in a
 
 The badge **Verified**, **Flagged** or **Rectified** shows the review state. Admins also see who the image is assigned to.
 
+A blue tag such as **Flagged by AI Admin** means the AI admin checked the image. Its box colours and the **AI Admin** panel then show on the picture. See [AI Verification](/docs/web-ai-admin#on-the-annotation-screen-admins).
+
 ## The right panel
 
 - **Images**: all images of the list with a coloured mark. Click one to jump to it.
@@ -107,7 +109,47 @@ The badge **Verified**, **Flagged** or **Rectified** shows the review state. Adm
 - Going to another image always saves first, also when **Auto** is off.
 - **Clear All** is not saved by itself. It is saved with your next edit, with Ctrl+S, or when you go to another image.
 
-> **Warning:** The web app does not warn you when you close the tab with unsaved work, and it shows no message if a save fails. With **Auto** off, press Ctrl+S before you click Back or close the tab.
+> **Warning:** The web app does not warn you when you close the tab with unsaved work, and it shows no message if a save fails. With **Auto** off, press Ctrl+S before you click Back or close the tab. The one exception is a merge conflict, below.
+
+## Merge conflict
+
+A merge conflict means two versions of the same image's boxes: yours, and a newer one on the server. It happens when someone changed the boxes of the image after you opened it. That "someone" can be:
+
+- another person, for example a reviewer who fixed a box,
+- the AI admin (the program that checks annotated images by itself, see [AI Verification](/docs/web-ai-admin)),
+- you, in another browser tab or in the desktop or Android app.
+
+How it works:
+
+1. When you open an image, the app remembers which version of the boxes you started from.
+2. Every save tells the server that version.
+3. If the boxes on the server changed since then, the server refuses the save. Nothing of yours is lost and nothing on the server is overwritten.
+4. The window **Merge conflict** opens. If your boxes are already the same as the server's, there is no conflict.
+
+The window shows the image twice. **Mine** has your boxes in blue. **Server** has the server's boxes in orange. Each side shows the number of boxes. If the AI admin or a person saved last, the window says so. Pick one:
+
+| Button | What happens |
+|---|---|
+| **Keep mine** | Your boxes replace the server's boxes. They are saved at once. |
+| **Take theirs** | The server's boxes are shown. Your changes are dropped. Nothing is saved. |
+| **Keep both** | Both sets of boxes are put on the image. Delete the double boxes, then save. |
+
+- The window has no close button. You must pick one.
+- While the window is open, nothing is saved, and you can not go to another image. This keeps your boxes safe.
+- Admins: **Verify Annotations**, Ctrl+E and **Skip** save first. If that save hits a conflict, they stop. Pick a version, then click them again.
+- After **Keep both**, the boxes are not saved until your next edit, Ctrl+S, or when you go to another image.
+
+> **Note:** Only box saves are checked this way in the web app. A save that sends no version (for example from an old app) is not checked, and the last save wins.
+
+## Image history
+
+The server keeps a record of every change to an image: who made it, when, from which app, and what changed (boxes, status, class, review). Each change also gives the image a new version number. The server uses these to make the apps safe on a bad network:
+
+- A change that the app sends twice (for example after a timeout) is applied only once.
+- A late copy of an older change is dropped. It does not undo newer work.
+- The status of an image only moves forward by itself. Opening a finished image does not make it **In Progress** again. Only clear actions move it back, such as **Flag as Wrong** or clearing a class.
+
+There is no screen in the web app to see this history yet. If you need to know who changed an image, ask the person who runs the server.
 
 ## When an image counts as done
 

@@ -60,6 +60,21 @@ If the new version cannot start, the installed version starts in its place.
 
 As a last resort, download the installer from the [Downloads](/downloads) page and install it over the old version. Your work stays.
 
+## What came in recent versions
+
+The newest version is 0.1.16. Update to get all of these.
+
+| From version | What is new |
+|---|---|
+| 0.1.11 | The AI admin's colours and results on the boxes, `Ctrl+I`, tickets against the AI admin, the bell with notifications, merge conflicts, batches saved on the PC by themselves, and the **⚙ Settings** window with the disk use per batch. |
+| 0.1.12 | Class buttons in classification batches are easier to read. |
+| 0.1.13 | The red ribbon says why the server cannot be reached. |
+| 0.1.14 | Changes are sent safely on a bad network, so a retry never doubles a change. |
+| 0.1.15 | The merge conflict ribbon has an **Open** button. |
+| 0.1.16 | **Open** opens a **Merge conflicts** list, so the conflict bar always shows on the image. |
+
+If you see a merge conflict ribbon but no conflict bar on the image, you have an older version. Update the app.
+
 ## The app never goes back
 
 The app only moves to a higher version number. If a release was bad, the fix comes as a new, higher version.

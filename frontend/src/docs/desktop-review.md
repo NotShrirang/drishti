@@ -16,6 +16,8 @@ Open an image. The right panel shows who the image is assigned to, and a **Revie
 
 Verify and Flag save your box edits first. They also work offline, and are sent later.
 
+If someone else changed the image before your review arrived (for example, another admin verified it), the server refuses your review. The app shows the image as it is now, with a message that says who changed it. See [When someone else changed the image first](/docs/desktop-annotate#when-someone-else-changed-the-image-first).
+
 ### Flag with a reason
 
 1. Click **Flag…**.
@@ -46,6 +48,16 @@ Use **Skip & Next** (Ctrl+K) when there is nothing to annotate in an image, so i
 - It leaves the annotators' lists and your own review list. It counts as done.
 - To see skipped images, set the **Status** filter to **Skipped**. Open one and click **Unskip** to put it back.
 - The Stats tab still counts them, as "Skipped".
+
+## AI admin results
+
+When the AI admin has checked an image, admins see the same blue **AI admin** box and box colours as annotators. See [AI admin results](/docs/desktop-annotate#ai-admin-results). In the image list, a blue **AI** mark next to the review state shows the images it flagged, verified or fixed, and images with a ticket.
+
+The desktop app only shows these results. To apply or undo the AI admin's fixes, answer tickets, or change its settings, use the web app.
+
+## Merge conflicts
+
+Admins can get merge conflicts too, for example when an annotator and an admin edit the same image. They work the same as for annotators. See [Merge conflicts](/docs/desktop-annotate#merge-conflicts).
 
 ## The Flagged tab
 
@@ -104,4 +116,4 @@ If the tab is empty, run **Check quality** on the Stats tab first.
 
 ## What needs the web app
 
-The desktop app cannot create batches, edit classes, assign images or export. Use the web app for those. See [How a batch moves from start to end](/docs/workflow).
+The desktop app cannot create batches, edit classes, assign images, export or manage the AI admin. Use the web app for those. See [How a batch moves from start to end](/docs/workflow).

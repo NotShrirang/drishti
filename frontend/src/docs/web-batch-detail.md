@@ -8,12 +8,12 @@ Open a project on the **Projects** page, then click a batch to open it. The link
 |---|---|---|
 | **Back** | Returns to the batch list. | Everyone |
 | **Start Annotating** | Opens the annotate screen at the first image of the batch. | Everyone |
-| **Assign** | Gives images to annotators. See [Assigning work](/docs/web-assign). | Admins |
+| **Assign** | Gives all or some of the unassigned images to annotators, and shows how long each person will take. See [Assigning work](/docs/web-assign#assign-images). | Admins |
 | **Reassign** | Moves images from one annotator to others. | Admins |
 | **Labels** | Edits the classes of the batch. | Admins |
 | **Add data** | Adds more images or videos to this batch. See [Add data to a batch](/docs/web-batches). | Admins |
 | **Validate** | Runs the quality check. See [Review](/docs/web-review). | Admins |
-| **Download** | Exports the batch. See [Export](/docs/web-export). | Admins |
+| **Download** | Exports the batch, or a part of it (a percent or a size limit). See [Export](/docs/web-export). | Admins |
 | Green tick (**Mark Completed**) | Sets the batch status to Completed. | Admins |
 | Red bin (**Delete Batch**) | Moves the batch to Trash. | ML Engineers, Super Admins |
 
@@ -89,7 +89,7 @@ Rules:
 ### Stats
 
 - **Instance Distribution Histogram**: a bar chart of boxes per class, with the total number of boxes and classes. The chart toolbar can save it as a PNG.
-- **Annotator Progress & Performance** (admins): assigned, annotated, verified and pending images per annotator, average time per frame, total boxes, and speed in boxes per second.
+- **Annotator Progress & Performance** (admins): assigned, annotated, verified and pending images per annotator, average time per frame, total boxes, and speed in boxes per second. These numbers are for this batch only. A batch has one task, so box and classification speeds are never mixed here.
 - **Annotator QA Performance** (admins, only when quality issues exist): boxes that are okay, blurry, pixelated or small, and the error rate per annotator.
 
 ### QA Issues

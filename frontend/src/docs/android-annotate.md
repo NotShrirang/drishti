@@ -81,6 +81,7 @@ The chip in the top bar shows the state:
 
 | Chip | Meaning |
 |---|---|
+| **Conflict** | The image has a merge conflict. See [Merge conflicts](#merge-conflicts). |
 | **Editing** | You have changes that are not saved yet. |
 | **Sending** | The change is on its way to the server. |
 | **On phone** | Saved on the phone. It will be sent when the server is reachable. |
@@ -100,11 +101,75 @@ The Back button returns to the list and saves.
 
 When a reviewer flags one of your images, Home shows it under **Needs attention**, and the batch lists it on the **Flagged** tab.
 
-1. Open the image. A red banner says "Flagged by ..." with the reason.
+1. Open the image. A red banner says "Flagged by ..." with the name of the reviewer, or "the AI admin", and the reason.
 2. Fix the boxes.
 3. Tap **Mark as fixed**.
 
 The banner then says "Marked as fixed. Waiting for review." This also works offline.
+
+## AI admin results
+
+The AI admin is a model on the server that checks annotated images. It can verify an image, flag it, or fix boxes. When it has a result for the open image, a dark strip with a sparkle icon shows under the top bar. It does not show in classification batches.
+
+The strip shows a short summary, for example "Flagged by AI, 2 wrong, 1 not sure". When you tap a box, it shows the result of that box. The eye button on the strip hides or shows the AI colours.
+
+While the colours are on, each box has the colour of its result:
+
+| Colour | Meaning |
+|---|---|
+| Green | correct |
+| Red | wrong. The label says why, for example "should be person". |
+| Yellow | not sure |
+| Grey | no result |
+
+A box that the AI admin deleted shows as a red dashed outline, with the label "...: deleted by AI".
+
+The colours are hidden while you edit, and when the boxes changed after the AI admin checked the image.
+
+Tap the strip to open the **AI admin** sheet. It shows:
+
+1. The reason and a summary.
+2. The selected box: its result, a **Suggested class** and a note. Or **Boxes to look at**: the wrong and unsure boxes.
+3. **It thinks these have no box**: objects you may have missed.
+4. **Changed by the AI admin**: boxes it deleted or changed.
+5. **Tickets**: the tickets on this image and their state.
+
+### Raise a ticket
+
+A ticket tells a data admin that you think the AI admin is wrong.
+
+1. Tap a red box, or a box the AI admin fixed. Open the **AI admin** sheet.
+2. Tap **The AI admin is wrong, raise a ticket**. Or tap **Ticket** next to a change under **Changed by the AI admin**.
+3. Under **Why is the AI admin wrong here?**, type a short reason, for example "this is a pothole, not a crack".
+4. Tap **Send ticket**.
+
+The app says "Ticket sent. A data admin will look at it." A ticket needs the network. You get a notification when it is answered.
+
+Admins get other buttons in this sheet. See [Admin tools](/docs/android-admin#ai-admin-on-the-annotate-screen).
+
+## Merge conflicts
+
+A merge conflict happens when someone else (a person or the AI admin) changed the boxes of an image after you opened it, and you then saved your own boxes. The server refuses your save, so nothing is overwritten. Your boxes are kept on the phone.
+
+You see it in these places:
+
+- A message: "Someone else changed the boxes of this image. Open Merge conflict to pick a version." For an image that is not open, the message says it is marked in the image list.
+- In the image list of My Work: the line "Merge conflict: open the image to pick a version".
+- On the annotate screen: the save chip says **Conflict**, and a bar says "Boxes changed on the server." with a **Merge conflict** button.
+
+To resolve it:
+
+1. Tap **Merge conflict**. The sheet **Merge conflict** opens.
+2. Tap **Mine (n)** or **Server (n)** to see each set of boxes on the image. The number is the box count.
+3. Pick one:
+
+| Button | What it does |
+|---|---|
+| **Keep mine** | Your boxes replace the server's boxes. |
+| **Take theirs** | Your changes to this image are dropped. |
+| **Keep both** | Both sets go on the image. Delete the doubles, then save. |
+
+> **Note:** Admins cannot verify or flag an image with a merge conflict. Solve it first.
 
 ## Classification batches
 

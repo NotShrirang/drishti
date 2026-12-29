@@ -8,10 +8,30 @@ Open the drawer and tap **Settings**. Or open **Profile** and tap **Settings**.
 |---|---|
 | Account | Your account and the sync pill. |
 | **Server** | The server address, and **Check and switch**. |
-| **Appearance** | **System**, **Light** or **Dark**. The annotate screen is always dark. |
+| **Appearance** | **System**, **Light** or **Dark**, and the app **Colour**. The annotate screen is always dark. |
 | **Annotating** | The **Auto save** switch. On by default. |
+| **Notifications** | The **Phone notifications** switch. On by default. |
 | **On this phone** | The size of the downloaded images, the number of changes waiting to send, and **Remove downloads**. |
 | **Log out** | Signs you out. |
+
+### App colour
+
+Under **Appearance**, **Colour** sets the main colour of the app. Tap a round swatch:
+
+| Swatch | Colour |
+|---|---|
+| The wallpaper icon | **Phone wallpaper**: the colours of your phone's wallpaper (Android 12 and newer). On an older phone this gives **Drishti blue**, and the name says so. |
+| The others | A fixed colour: **Drishti blue**, **Teal**, **Green**, **Amber**, **Rose** or **Purple**. |
+
+The swatch you picked has a check mark, and its name shows above the swatches. The change shows at once.
+
+### Phone notifications
+
+With **Phone notifications** on, new messages from the bell also show in the phone's notification shade, for example a finished model or an answered ticket. Tap one to open its image or training run. If the message is for another account on this phone, the app switches to that account first.
+
+The first time after sign-in, Android asks if Drishti may show notifications. Allow it, or nothing shows in the shade.
+
+> **Note:** The app checks for messages once a minute, only while it runs. Phone notifications work while the app is open or was used in the last few minutes. When Android has stopped the app, nothing arrives.
 
 ### Auto save
 
@@ -89,6 +109,22 @@ See [Install on Android](/docs/install-android#update). Do not uninstall before 
 ### "Your role is not allowed to do this."
 
 Your account does not have the right for this action. See [Roles](/docs/roles).
+
+### A message says "Someone else changed the boxes"
+
+The image has a merge conflict. Open it and tap **Merge conflict**, then pick **Keep mine**, **Take theirs** or **Keep both**. See [Merge conflicts](/docs/android-annotate#merge-conflicts).
+
+### I get no phone notifications
+
+1. Check that **Phone notifications** is on in Settings.
+2. Check that Android allows notifications for Drishti (Android settings, Apps, Drishti, Notifications).
+3. Open the app now and then. It only checks for messages while it runs.
+
+The bell in the top bar always has all messages.
+
+### Help in the app
+
+The drawer has **Help** and **Downloads**. They open these help pages and the download page in the phone's browser.
 
 ## What to tell your admin
 

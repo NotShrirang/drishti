@@ -1,6 +1,13 @@
 # Model training
 
-The **Training** page trains YOLO detection models on the data in Drishti. It is for ML engineers and super admins.
+The **Training** page trains models on the data in Drishti. It is for ML engineers and super admins.
+
+It trains two kinds of model:
+
+| Kind | What the model does | What it reads |
+| --- | --- | --- |
+| **YOLO object detection** | Finds objects and draws a box around each | The boxes of detection projects |
+| **YOLO classification** | Gives a whole image one class | The images of classification projects. See [Train a classifier](#train-a-classifier) |
 
 Training works with three things:
 
@@ -35,17 +42,22 @@ The colours mean the same everywhere:
 ## Create a job
 
 1. Open **Training** and click **New job**.
-2. Give the job a name.
-3. **Data**: tick the projects or the single batches to train on.
-4. Pick the image statuses to use. The default is **Verified** only.
-5. Choose how to pick the validation images (see below).
-6. Check the counts and the class list on the right.
-7. **Model**: pick the model to start from.
-8. **Compute**: pick the number of GPUs and the priority.
-9. **Parameters**: change what you need. Each field explains itself.
-10. Click **Save job**, or **Save and run** to start the first run at once.
+2. **Kind of model**: pick **YOLO object detection** or **YOLO classification**.
+3. Give the job a name.
+4. **Data**: tick the projects or the single batches to train on.
+5. Pick the image statuses to use. The default is **Verified** only.
+6. Choose how to pick the validation images (see below).
+7. Check the counts and the class list on the right.
+8. **Model**: pick the model to start from.
+9. **Compute**: pick the number of GPUs and the priority.
+10. **Parameters**: change what you need. Each field explains itself.
+11. Click **Save job**, or **Save and run** to start the first run at once.
 
-> **Note:** Only detection projects can be picked. Classification projects are not trained here yet.
+### Kind of model
+
+- A detection job lists only detection projects. A classification job lists only classification projects.
+- When you switch the kind in a new job, the form starts again with the defaults of that kind.
+- The kind of a saved job cannot be changed. Make a new job for the other kind.
 
 ### Projects or single batches
 
@@ -77,9 +89,10 @@ The line under the list shows the classes the model will get.
 
 | Group | What it is |
 | --- | --- |
-| **Standard models** | The public YOLO models. "n" is the smallest and fastest, "x" the largest. The server downloads one the first time it is used |
-| **Uploaded models** | The `.pt` models of the **Models** page |
-| **Best weights of a run** | The result of an earlier run. Use this to train further on new data |
+| **YOLO** | The public YOLO models. "n" is the smallest and fastest, "x" the largest. The server downloads one the first time it is used |
+| **ResNet (torchvision)** and other families | Classification jobs only. See [Start models for a classifier](#start-models-for-a-classifier) |
+| **Uploaded models** | The `.pt` models of the **Models** page of the same kind |
+| **Best weights of a run** | The result of an earlier run of the same kind. Use this to train further on new data |
 
 ### Parameters and extra arguments
 
@@ -87,6 +100,76 @@ The line under the list shows the classes the model will get.
 - **Reset to default** appears next to a field you changed.
 - **Extra arguments** takes any other training argument of ultralytics. Write one `name: value` per line, for example `copy_paste: 0.1`.
 - The server checks the names. A wrong name gives an error when you save.
+
+## Train a classifier
+
+A classifier gives a whole image one class. It learns from classification projects, where each image has one class. A batch of crops is a good source. See [Classification data from boxes](/docs/web-crops).
+
+1. Click **New job** and pick **YOLO classification** under **Kind of model**.
+2. Tick the classification projects or batches.
+3. Pick the image statuses. **Not started (draft class only)** takes images whose class is only a first draft that no person has confirmed yet.
+4. Set the class balance if some classes are much bigger than others. See [Balance the classes](#balance-the-classes).
+5. Pick a start model. See below.
+6. Click **Save job** or **Save and run**.
+
+What is different from a detection job:
+
+- Images with no class are always left out.
+- The class list on the right counts **images**, not boxes.
+- The defaults are smaller: **Image size** 224 and **Batch size** 64. The default start model is `yolo11n-cls.pt`.
+- A classifier needs at least two classes with training images.
+
+### Start models for a classifier
+
+| Group | Models |
+| --- | --- |
+| **YOLO** | `yolo11n-cls.pt` to `yolo11x-cls.pt`, and `yolov8n-cls.pt` to `yolov8x-cls.pt` |
+| **(torchvision)** groups | Networks from torchvision (the model library of PyTorch), with their ImageNet weights |
+
+ImageNet weights are weights learned on ImageNet, a large public set of photos. The model then starts with a good idea of what pictures look like.
+
+The torchvision families are: ResNet, ResNeXt, Wide ResNet, EfficientNet (B0 to B7), EfficientNet V2, MobileNet (V2 and V3), MnasNet, ShuffleNet, SqueezeNet, RegNet, ConvNeXt, DenseNet, VGG and Swin Transformer. Each family is its own group in the list, with every size that torchvision has, for example `resnet18` to `resnet152`.
+
+- A torchvision network keeps its body (the layers that read the picture).
+- Its last layers are replaced by the YOLO classification head (the part that gives the class).
+- So the training, the charts and the validation work the same way as for a YOLO classifier.
+- ViT, MaxViT, GoogLeNet and Inception are not offered. Their last layers cannot be cut off cleanly.
+- The server downloads the weights the first time a model is used.
+
+### Balance the classes
+
+Often one class has many more images than another. The model then learns mostly the big class. Three fields under **Data** help with this. They show only for a classification job. Each is 0 (off) by default.
+
+| Field | What it does |
+| --- | --- |
+| **Cap large classes at** | A class with more training images keeps a random set of this many. The rest are not used for training |
+| **Fill small classes up to** | A class with fewer training images gets changed copies of its images until it has this many |
+| **Cap validation per class at** | A class with more validation images keeps a random set of this many. Small classes keep all theirs |
+
+**How the copies are made**
+
+Each copy is a training image with a few random, mild changes:
+
+- a left-right mirror, and sometimes an up-down flip
+- a small turn, up to 15 degrees
+- a small zoom in (80% to 100% of each side is kept)
+- other brightness, contrast and colour, and sometimes a light blur
+
+Every image of the class gets about the same number of copies. The copies exist only in the snapshot of the run. The images in Drishti are not changed.
+
+**Why cap validation**
+
+The accuracy is measured on the validation images. When one class has most of them, that class alone decides the accuracy, the best epoch and the early stop (the stop after **Patience** epochs with no better result). A cap gives each class a fairer say.
+
+**Good to know**
+
+- Validation images are never copied. The accuracy is always measured on real images.
+- The random choices follow the **Split seed**. The same seed picks the same images every time.
+- **Cap large classes at** must be at least **Fill small classes up to** when both are on.
+- **Fill small classes up to** can be at most 20000.
+- The counts on the right of the form do not include the cap and the copies yet. The **Data snapshot** of a run shows the real numbers.
+- The job page shows these settings in the line **Images used**.
+- The log of the run lists each class that was capped or filled.
 
 ## Run a job
 
@@ -129,7 +212,7 @@ When a run starts, it first freezes its data. This is the **Snapshot data** step
 
 | Part | What it shows |
 | --- | --- |
-| **Top** | Status, GPUs, duration, epoch and the best mAP50-95 so far |
+| **Top** | Status, GPUs, duration, epoch and the best mAP50-95 so far (the best top-1 accuracy for a classifier) |
 | **Steps** | **Snapshot data**, **Train**, then **Validate**, with the time each took |
 | **Charts** | One chart per number, per epoch. See below |
 | **Log** | Everything the run prints, live |
@@ -173,6 +256,22 @@ After training, the **Validate** step checks the best weights (`best.pt`) on the
 - A validation needs one GPU and takes a few minutes. When all GPUs are busy it waits, and starts by itself when one is free. Training runs go first. The page updates by itself.
 - A stopped or failed run can be validated too, when it saved weights.
 
+**The run page of a classifier**
+
+A classifier has no boxes, so some numbers are different.
+
+| Part | What it shows |
+| --- | --- |
+| **Charts** | Top-1 and top-5 accuracy (higher is better), and one loss with a train line and a dashed validation line (lower is better) |
+| **Data snapshot** | Train and validation **images** per class, after the cap and the copies. **No class** counts the images left out because they have no class |
+| **Validation numbers** | Top-1 accuracy with the number of right and wrong images, top-5 accuracy, and precision, recall and F1 as the mean of the classes |
+| **By class** | Images, precision, recall and F1 for every class. The weakest class is the one with the lowest F1 |
+| **Confusion matrix** | Counts images. It has no **background** row or column |
+
+- **Top-1 accuracy** is the share of validation images where the first guess of the model is the right class.
+- **Top-5 accuracy** is the share where the right class is among the first 5 guesses.
+- **F1** combines precision and recall in one number. 1 is perfect.
+
 **Add to Models**
 
 A finished run with weights has an **Add to Models** button on top.
@@ -182,7 +281,12 @@ A finished run with weights has an **Add to Models** button on top.
 3. Choose **Best epoch** (normally what you want) or **Last epoch**.
 4. Click **Add to Models**.
 
-The weights are copied to the **Models** page with the class list of the run. After that the model can be picked when you create a batch or add data, and as a start model of a new job. The copy stays when the run is deleted.
+The weights are copied to the **Models** page with the class list of the run. The copy stays when the run is deleted.
+
+| Kind | After that |
+| --- | --- |
+| Detection model | It can be picked when you create a batch or add data, and as a start model of a new detection job |
+| Classifier | It gets the tag **Classifier** on the **Models** page, where you can download it. It can be a start model of a new classification job. It is never offered for finding boxes in a batch |
 
 **Log**
 
@@ -196,13 +300,26 @@ The weights are copied to the **Models** page with the class list of the run. Af
 - `train/weights/last.pt` is the model of the last epoch.
 - `train.log` is the full log.
 
+## When a run ends
+
+The person who started the run gets a message under **Notifications** in the sidebar. A number on the bell shows how many messages are unread.
+
+| Result | Message |
+| --- | --- |
+| Succeeded | "Model ready", with the job name, the run number and its best score (mAP50-95, or top-1 accuracy for a classifier) |
+| Failed | "Training failed", with the job name, the run number and the first line of the error |
+
+- Click the message to open the run.
+- A stopped run sends no message, because the person who stopped it already knows.
+- The score in the message comes from the best epoch of the training. The **Validate** step that follows can give a slightly different number.
+
 ## The data flow of a job
 
 The job page starts with a picture of the job. It reads from left to right, and you can change it there.
 
 | Part | What it shows |
 | --- | --- |
-| **Batches going in** (left) | Every batch of the job, with its classes and the number of boxes |
+| **Batches going in** (left) | Every batch of the job, with its classes and the number of boxes (of images, for a classifier) |
 | **Model** (middle) | The start model, the number of images going in and the number of classes coming out |
 | **Classes of the model** (right) | The class list the model will have, with the class id of each |
 
@@ -251,6 +368,8 @@ Runs belong to the project their images come from. The **Runs** tab lists them p
 
 Green in the table marks the best value among the shown runs. A run that failed before its first epoch is listed, but it has no line.
 
+For a classification project, the table and the charts show top-1 and top-5 accuracy, and the validation and training loss.
+
 The tab loads the newest 40 runs of a project.
 
 ## Stop and continue
@@ -284,6 +403,9 @@ A run cannot be deleted while another run uses its snapshot or starts from its w
 | --- | --- |
 | A run stays **Queued** | Open **Compute**. Either all GPUs are busy, or the trainer is not running |
 | "The snapshot has no validation images" | Raise the validation share, or pick a validation batch |
-| "The snapshot has no training images" | Check the picked batches and statuses. Maybe no image is verified yet |
+| "The snapshot has no training images" | Check the picked batches and statuses. Maybe no image is verified yet. For a classifier, check that the images have a class |
+| "A classifier needs at least two classes with training images" | Add a batch with another class, or check that the classes are not all left out |
+| A class "has the same folder name as another class" | Two class names become the same folder name. Rename one of them in the class list |
+| The log says "no validation image for" a class | The accuracy says nothing about that class. Raise the validation share, or pick a validation batch that has it |
 | The loss becomes NaN | Turn off **Mixed precision** under **Optimizer**, or lower the start learning rate |
 | The run fails with "out of memory" | Lower the batch size or the image size, or pick a smaller model |

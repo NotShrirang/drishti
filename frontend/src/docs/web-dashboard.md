@@ -7,12 +7,31 @@ These are the first two pages you see after signing in to the web app.
 | Item | Who sees it |
 |---|---|
 | Dashboard, Projects, My Work | Everyone |
-| Models, Users, Trash | Admins |
-| Analytics | ML Engineers and Super Admins |
+| Models, AI Verification, Users, Trash | Admins |
+| Training, Analytics | ML Engineers and Super Admins |
 | Downloads, Help | Everyone |
-| Your name (opens Profile), Logout | Everyone |
+| **Notifications**, your name (opens Profile), **Logout** | Everyone |
 
 The menu icon at the top makes the sidebar narrow or wide. On a phone, the menu icon in the top bar opens the sidebar.
+
+## Notifications
+
+**Notifications** is the bell at the bottom of the sidebar. A blue number shows how many messages you have not read. The app checks for new messages every 30 seconds.
+
+You get a message when one of the things below happens. The "AI admin" is the program that checks annotated images by itself. See [AI Verification](/docs/web-ai-admin).
+
+| Message | Who gets it | A click opens |
+|---|---|---|
+| The AI admin changed a box on your image | The annotator of the image | The image |
+| Your ticket about an AI admin result is closed | The person who raised the ticket | The image |
+| A training run you started is done, with its score | The person who started the run | The run page |
+| A training run you started failed, with the reason | The person who started the run | The run page |
+
+- Click a message to open it. It is then marked as read.
+- **Mark all as read** marks every message as read.
+- Unread messages have a blue dot.
+- Annotators also see one line at the top of the list: how many of their boxes the AI admin fixed, how many of their images it flagged, and how many tickets they raised and won.
+- A stopped training run does not send a message.
 
 ## Dashboard
 
@@ -35,17 +54,25 @@ The columns next to the hours:
 |---|---|
 | **Today** | Images finished today. |
 | **Against usual** | Today compared with what this person has usually done by this time of day. The line in the bar marks the usual amount. "Usual" is the average of the days the person worked in the last week. |
-| **Left** | Assigned images that are not done yet. |
+| **Left** | Assigned images that are not done yet. Hover to see how many are not started, how many were opened, and how many are boxes or classification. |
 | **Enough for** | How long the images left last at this person's usual speed. |
 | **Last image** | How long ago this person finished an image. |
+
+**Against usual** and **Enough for** count each task at its own speed. Classifying an image is much faster than drawing its boxes. So the dashboard works out a normal day for each task apart:
+
+- **Enough for** adds up the days for the box images left and the days for the classification images left.
+- **Against usual** compares today's work as a part of a normal day. So 1,000 classified images and 20 images with boxes can be compared. A person who moves from classifying to drawing boxes does not look slow.
+- Hover over the bar or the days to see the person's normal day, for example "boxes 180 a day, classify 2,400 a day".
+- **Enough for** is empty when a task with work left has no speed yet.
 
 What **Needs a decision** can list:
 
 | Item | When it shows |
 |---|---|
-| An annotator runs out of images | The images left are enough for less than 2 days. |
+| An annotator runs out of images | The images left are enough for less than 2 days, each task at its own speed. |
 | Review is falling behind | Images wait for more than a day, or far more were annotated than verified today, or the queue is longer than a usual day of review. |
-| Someone has not finished an image today, or is well below the usual pace | Today is under 60% of what the person has usually done by this time. |
+| Someone has not finished an image today | The person has images left, and usually has done at least 40 by this time. |
+| Someone is well below the usual pace | Today is under 60% of what the person has usually done by this time, as a part of a normal day of each task. |
 | Flagged images are not fixed | With the names of the people who have them. |
 | Images were opened and not finished | There are more of them than images finished today. |
 | Images are not assigned to anyone | Always, when there are some. |

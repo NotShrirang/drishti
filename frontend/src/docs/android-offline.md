@@ -34,9 +34,10 @@ Only batches in My Work can be downloaded. Every image you open while online is 
 | My Work and image lists from the saved copy | Sign in |
 | Open and annotate any image that is on the phone | Open an image that is not on the phone |
 | Save, auto save, **Mark as fixed** | Verify, flag, delete (admins) |
-| Set or clear the class of an image (classification) | |
+| Set or clear the class of an image (classification) | Raise a ticket against the AI admin |
+| Solve a merge conflict that is already on the phone | Notifications |
 | Read the last saved copy of Home, Batches, Users, Models and Analytics | Assign, new batch, export, quality check |
-| | Trash, change password |
+| | Trash, change password, AI Verification actions, training |
 
 When a page shows an old copy, it says "You are offline. This is the copy saved on this phone."
 
@@ -48,6 +49,8 @@ If you open an image that is not on the phone while offline, the app says so, an
 2. The app sends the oldest change first.
 3. If the server does not answer, the app tries again after 3 seconds, then waits longer each time, up to 30 seconds.
 4. When the network returns, a message says "Back online. Syncing your work."
+
+A box save also carries a short fingerprint of the boxes you started from. If someone else changed the boxes on the server since, the server refuses the save. Nothing is overwritten. Your boxes stay on the phone, and the image gets a merge conflict. See [Merge conflicts](/docs/android-annotate#merge-conflicts).
 
 ## Planned server maintenance
 
@@ -88,5 +91,6 @@ A box **Sign in again** covers the app and says your work is saved on the phone.
 1. Open the app with network on.
 2. Wait until the pill says **Synced**.
 3. Check that My Work shows no card "changes were not accepted".
+4. Check that no image in your lists shows "Merge conflict". Solve those first.
 
 Uninstalling the app deletes unsent work.

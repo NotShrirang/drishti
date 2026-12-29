@@ -21,7 +21,9 @@ The desktop keys below are the defaults. In the desktop app each user can [set t
 | Paste boxes (replaces all) | none | `Ctrl+V` |
 | Reset the zoom | none (use **Reset**) | `Ctrl+0` |
 | Choose the class for new boxes | none | `1` to `9` |
+| Show or hide the AI admin's colours | none | `Ctrl+I` |
 | Verify and go to next (admins) | `Ctrl+E` | `Ctrl+E` |
+| Skip and go to next (admins) | none | `Ctrl+K` |
 
 In the web app on a Mac, use Cmd in place of Ctrl.
 

@@ -173,6 +173,10 @@ What happens to the batch:
 - You can close the progress window. The batch page then shows a blue line **Adding data** with **View progress** until it ends.
 - If it fails, the batch is not changed and the batch page shows the error in a red line.
 
+## Make a classification batch from boxes
+
+A detection project has the button **Make classification data** next to **New Batch**. It cuts every box out of its image and saves the crops as a new batch of a classification project. See [Classification data from boxes](/docs/web-crops).
+
 ## What to do next
 
 1. Open the batch and check the classes: [Classes and assigning work](/docs/web-assign).

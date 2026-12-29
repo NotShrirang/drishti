@@ -43,7 +43,9 @@ export const GROUPS = [
       { slug: "web-assign", title: "Classes and assigning work" },
       { slug: "web-annotate", title: "Annotate in the browser" },
       { slug: "web-classify", title: "Classification projects" },
+      { slug: "web-crops", title: "Classification data from boxes" },
       { slug: "web-review", title: "Review, flags and quality checks" },
+      { slug: "web-ai-admin", title: "AI Verification (AI admin)" },
       { slug: "web-export", title: "Export and download" },
       { slug: "web-models", title: "Models and auto annotation" },
       { slug: "web-training", title: "Model training" },
@@ -78,6 +80,7 @@ export const GROUPS = [
     pages: [
       { slug: "shortcuts", title: "All keyboard shortcuts" },
       { slug: "faq", title: "Common questions" },
+      { slug: "mcp", title: "Use Drishti from Claude (MCP)" },
     ],
   },
 ];

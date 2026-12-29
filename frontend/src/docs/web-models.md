@@ -1,6 +1,8 @@
 # Models and auto annotation
 
-A model here is a YOLO detection model file. Drishti uses it to draw the first boxes on video frames, so annotators only have to correct them.
+A model here is a YOLO model file. Most models are detection models. Drishti uses them to draw the first boxes on video frames, so annotators only have to correct them.
+
+A model can also be a **classifier**, which gives a whole image one class. Classifiers come from the **Training** page. See [Classifiers](#classifiers).
 
 The **Models** page is for admins.
 
@@ -36,6 +38,15 @@ The order of the lines gives the class numbers. Line 1 is class 0, line 2 is cla
 ## Add a model you trained here
 
 A model that was trained on the **Training** page does not need an upload. Open its run and click **Add to Models**. See "The run page" in the Model training help.
+
+## Classifiers
+
+A classifier is added from a classification run of the **Training** page, with **Add to Models**. An uploaded model always counts as a detection model.
+
+- Its card has a purple **Classifier** tag.
+- It is not offered when you create a batch or add data, because it does not find boxes.
+- It is not offered in **Make classification data** either. That needs a detection model. See [Classification data from boxes](/docs/web-crops).
+- It can be the start model of a new classification job on the **Training** page.
 
 ## The model cards
 

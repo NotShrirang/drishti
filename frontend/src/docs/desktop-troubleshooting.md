@@ -4,16 +4,23 @@
 
 | Message | Cause | Fix |
 |---|---|---|
-| "Cannot reach the server at ..." | Wrong server address, no network, or the server is down. | Click **Advanced** and check the address. It must be `{{SERVER}}`. Open that address in a browser to see if the server is up. |
+| "Cannot reach the server at ..." | Wrong server address, no network, or the server is down. The next lines say which one. See [Why the server cannot be reached](/docs/desktop-offline#why-the-server-cannot-be-reached). | Follow the hint in the message. If the internet works, click **Advanced** and check the address. It must be `{{SERVER}}`. Open that address in a browser to see if the server is up. |
 | "Wrong username or password." | The login is not right. | Check Caps Lock. Try the same login on the website. Ask an admin. |
 | "Server error ..." | The server had a problem. | Try again in a minute. Tell your admin if it stays. |
 | The **Log in** button is grey | A field is empty. | Fill in the username, the password and the server address under **Advanced**. |
 
-## The badge says Offline
+## A red ribbon is at the top
 
-1. Check the network of the PC. Open `{{SERVER}}` in a browser.
-2. If the website works but the app stays Offline, check the server address: log out, click **Advanced** on the sign-in screen and compare.
-3. You can keep working on images that are on this PC. See [Offline and sync](/docs/desktop-offline).
+The app cannot reach the server. The first line of the ribbon says why.
+
+| Ribbon starts with | What to do |
+|---|---|
+| "No internet connection on this PC" | Check the network cable or Wi-Fi. Ask a colleague if their PC has internet. If not, the office internet is down. |
+| "The internet connection is too slow or keeps dropping" or "The connection to the server broke off" | The network is unstable. Keep working. The app sends your work when the line is stable again. |
+| "The server is not answering. It may be restarting" | Wait a few minutes. Tell your admin if it stays. |
+| "Server not reachable" | Open `{{SERVER}}` in a browser. If the website works but the app does not, check the server address: log out, click **Advanced** on the sign-in screen and compare. |
+
+Click **Try now** to check again at once. You can keep working on images that are on this PC. See [Offline and sync](/docs/desktop-offline).
 
 ## "N to sync" does not go down
 
@@ -22,6 +29,16 @@
 - The server has a problem with one change. Changes are sent in order, so the others wait behind it. Tell your admin if the number stays for more than a few minutes while you are online.
 
 Do not delete any app folder to "fix" this. The waiting work is in there.
+
+## An amber ribbon says "merge conflict"
+
+Someone else changed the boxes of an image after you opened it. Your boxes are kept on this PC. Click **Open** in the ribbon, then pick **Keep mine**, **Take theirs** or **Keep both** in the **⚠ Merge conflict** bar above the image. See [Merge conflicts](/docs/desktop-annotate#merge-conflicts).
+
+If you do not see the bar, update the app. From version 0.1.16, **Open** opens the image in a **Merge conflicts** list, so the bar always shows.
+
+## A message says someone else changed the image
+
+The message starts with the file name and says who changed the image and what they did, for example that a reviewer verified it. Your change came after their change to the same image, so the server did not take it. The image now shows the server's version. Look at it again and redo your change if it is still needed.
 
 ## An image does not load
 
@@ -72,11 +89,11 @@ The app writes no log file.
 
 ## Reset the app
 
-Try these in order. Close the app before you delete anything.
+Try these in order. Close the app before you delete a folder.
 
 ### 1. Clear the cache
 
-On the work list, click **Clear cache**. This deletes saved images and lists. Unsent work is kept. This is safe.
+On the work list, click **⚙ Settings** (or **Manage** next to **Offline cache**). Click **Remove** on one batch, or **Clear everything**. This deletes saved images and lists. Unsent work is kept. This is safe.
 
 ### 2. Forget the login and settings
 
@@ -109,7 +126,7 @@ Delete the whole data folder:
 | Linux | `~/.local/share/drishti-desktop/` |
 | Windows | `%LOCALAPPDATA%\drishti-desktop\` |
 
-> **Warning:** This folder holds the work that is not on the server yet. Deleting it loses that work for good. Only do this when the badge says **All synced**, or when an admin tells you to.
+> **Warning:** This folder holds the work that is not on the server yet, and your boxes of images with a merge conflict. Deleting it loses that work for good. Only do this when the badge says **All synced** and there is no merge conflict ribbon, or when an admin tells you to.
 
 ## What to tell your admin
 
@@ -119,4 +136,4 @@ When you ask for help, send:
 2. Your system: Windows 10, Windows 11, or the Linux distro.
 3. The exact message on screen. A photo or screenshot is best.
 4. The batch name and the image file name.
-5. What the connection badge says.
+5. What the connection badge says, and the full text of the ribbon at the top, with the "(Details: ...)" part if there is one.
